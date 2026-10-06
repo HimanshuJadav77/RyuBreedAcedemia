@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import 'pricing_tier_modal.dart';
 
 class ReportsView extends StatefulWidget {
   final AppState state;
@@ -142,11 +143,7 @@ class _ReportsViewState extends State<ReportsView> {
               ),
               icon: const Icon(Icons.add, size: 16),
               label: const Text('New Notice', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-              onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Create Notice modal opened!')),
-                );
-              },
+              onPressed: () => _showCreateNoticeModal(context),
             ),
           ],
         ),
@@ -363,6 +360,15 @@ class _ReportsViewState extends State<ReportsView> {
             icon: const Icon(Icons.file_download_rounded, size: 18),
             label: const Text('Export Monthly Institute Report (PDF)', style: TextStyle(fontWeight: FontWeight.w700)),
             onPressed: () {
+              if (!widget.state.hasSmartLicense) {
+                showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: Colors.transparent,
+                  builder: (c) => PricingTierModal(state: widget.state),
+                );
+                return;
+              }
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(content: Text('Monthly Performance PDF exported successfully!')),
               );
@@ -454,6 +460,15 @@ class _ReportsViewState extends State<ReportsView> {
           sub: 'Generate itemized fee clearance receipt for parents',
           icon: Icons.receipt_long_rounded,
           onTap: () {
+            if (!widget.state.hasSmartLicense) {
+              showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                backgroundColor: Colors.transparent,
+                builder: (c) => PricingTierModal(state: widget.state),
+              );
+              return;
+            }
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Fee Receipt Template ready for export!')),
             );
@@ -583,6 +598,16 @@ class _ReportsViewState extends State<ReportsView> {
                   icon: const Icon(Icons.print_rounded, size: 18),
                   label: const Text('Export Print-Ready PDF', style: TextStyle(fontWeight: FontWeight.w700)),
                   onPressed: () {
+                    if (!widget.state.hasSmartLicense) {
+                      Navigator.pop(ctx);
+                      showModalBottomSheet(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
+                        builder: (c) => PricingTierModal(state: widget.state),
+                      );
+                      return;
+                    }
                     Navigator.pop(ctx);
                     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ID Card PDF downloaded!')));
                   },
@@ -640,6 +665,16 @@ class _ReportsViewState extends State<ReportsView> {
                   icon: const Icon(Icons.download_rounded, size: 18),
                   label: const Text('Download High-Res Certificate', style: TextStyle(fontWeight: FontWeight.w700)),
                   onPressed: () {
+                    if (!widget.state.hasSmartLicense) {
+                      Navigator.pop(ctx);
+                      showModalBottomSheet(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
+                        builder: (c) => PricingTierModal(state: widget.state),
+                      );
+                      return;
+                    }
                     Navigator.pop(ctx);
                     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Certificate downloaded!')));
                   },
@@ -647,6 +682,124 @@ class _ReportsViewState extends State<ReportsView> {
               ),
             ],
           ),
+        );
+      },
+    );
+  }
+
+  void _showCreateNoticeModal(BuildContext context) {
+    final isDark = widget.state.isDarkMode;
+    final titleCtrl = TextEditingController();
+    final messageCtrl = TextEditingController();
+    bool isUrgent = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? AppColors.darkSurfaceElevated : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(20, 16, 20, MediaQuery.of(context).viewInsets.bottom + 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40, height: 4,
+                      decoration: BoxDecoration(
+                        color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Post New Notice',
+                    style: TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w800,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Title *',
+                      hintText: 'e.g. Holiday Announcement',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: messageCtrl,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      labelText: 'Message *',
+                      hintText: 'Enter notice details...',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Checkbox(
+                        value: isUrgent,
+                        activeColor: AppColors.accent,
+                        onChanged: (v) => setModalState(() => isUrgent = v ?? false),
+                      ),
+                      const Text('Mark as Urgent', style: TextStyle(fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      icon: const Icon(Icons.send_rounded, size: 18),
+                      label: const Text('Post Notice', style: TextStyle(fontWeight: FontWeight.w800)),
+                      onPressed: () {
+                        final title = titleCtrl.text.trim();
+                        final message = messageCtrl.text.trim();
+                        if (title.isEmpty || message.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Please enter Title and Message.')),
+                          );
+                          return;
+                        }
+                        widget.state.addNoticeLocally(NoticeModel(
+                          id: 'N-${DateTime.now().millisecondsSinceEpoch}',
+                          title: title,
+                          message: message,
+                          date: 'Today',
+                          target: 'All Students',
+                          isUrgent: isUrgent,
+                        ));
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Notice "$title" posted!'),
+                            backgroundColor: const Color(0xFF10B981),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
         );
       },
     );

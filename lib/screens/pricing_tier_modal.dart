@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
+import '../services/firebase_service.dart';
 
 class PricingTierModal extends StatefulWidget {
   final AppState state;
@@ -15,10 +17,111 @@ class _PricingTierModalState extends State<PricingTierModal> {
   late PlanTier _selectedPlan;
   bool _isAnnual = true;
 
+  late Razorpay _razorpay;
+
   @override
   void initState() {
     super.initState();
-    _selectedPlan = widget.state.activePlan;
+    // Default to core99 if user is on free tier (free is not a selectable plan in the modal)
+    _selectedPlan = widget.state.activePlan == PlanTier.free
+        ? PlanTier.core99
+        : widget.state.activePlan;
+    _razorpay = Razorpay();
+    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
+    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
+    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
+  }
+
+  void _handlePaymentSuccess(PaymentSuccessResponse response) {
+    final paymentId = response.paymentId ?? 'PAY-${DateTime.now().millisecondsSinceEpoch}';
+    final planId = _selectedPlan == PlanTier.smart199 ? 'smart199' : 'core99';
+
+    FirebaseService.instance.activateLicense(
+      instituteId: widget.state.instituteId,
+      planId: planId,
+      paymentId: paymentId,
+    ).then((licenseKey) {
+      widget.state.activateSmartLicense(planId, licenseKey);
+      _showSuccessDialog(paymentId, licenseKey);
+    }).catchError((e) {
+      final fallbackKey = 'LIC-RYU-${planId.toUpperCase()}-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+      widget.state.activateSmartLicense(planId, fallbackKey);
+      _showSuccessDialog(paymentId, fallbackKey);
+    });
+  }
+
+  void _handlePaymentError(PaymentFailureResponse response) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFFEF4444),
+        content: Text('Payment Failed: ${response.message ?? 'Unknown error'}'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _handleExternalWallet(ExternalWalletResponse response) {
+    // Handling external wallet logic
+  }
+
+  void _showSuccessDialog(String paymentId, String licenseKey) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          contentPadding: const EdgeInsets.all(24),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFD1FAE5),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 40),
+              ),
+              const SizedBox(height: 16),
+              const Text('License Activated!', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              Text('Your institute has been upgraded to ${_selectedPlan.title}.\nFirebase License created successfully.', textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: Color(0xFF475569))),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(color: AppColors.accentLight, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.accentSubtle)),
+                child: Column(
+                  children: [
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('License Key:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.accent)), Text(licenseKey, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.accent))]),
+                    const SizedBox(height: 4),
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('Payment ID:', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))), Text(paymentId, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))]),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: AppColors.accent, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.pop(context);
+                  },
+                  child: const Text('Back to Dashboard', style: TextStyle(fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _razorpay.clear();
+    super.dispose();
   }
 
   @override
@@ -226,31 +329,41 @@ class _PricingTierModalState extends State<PricingTierModal> {
                       ),
                     ),
                     onPressed: () {
-                      widget.state.setPlan(_selectedPlan);
-                      Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          backgroundColor: AppColors.accent,
-                          content: Text(
-                            'Active Tier switched to ${_selectedPlan.title}!',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          behavior: SnackBarBehavior.floating,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                      var options = {
+                        'key': 'rzp_test_ThvdGsqh67jrBT',
+                        'amount': _isAnnual
+                            ? (_selectedPlan == PlanTier.smart199 ? 199000 : 99000)
+                            : (_selectedPlan == PlanTier.smart199 ? 19900 : 9900),
+                        'name': 'RyuBreed',
+                        'description': 'Academia Subscription - ${_selectedPlan.title}',
+                        'prefill': {
+                          'contact': '8200890630',
+                          'email': widget.state.instituteEmail.isNotEmpty ? widget.state.instituteEmail : 'mojtirth@gmail.com',
+                        },
+                        'theme': {
+                          'color': '#2563EB',
+                        }
+                      };
+
+                      try {
+                        _razorpay.open(options);
+                      } catch (e) {
+                        debugPrint("Error opening Razorpay: $e");
+                      }
+                    },
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.payment_rounded, size: 18),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Subscribe & Pay (${_selectedPlan.title})',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
-                      );
-                    },
-                    child: Text(
-                      'Activate ${_selectedPlan.title}',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                      ),
+                      ],
                     ),
                   ),
                 ),

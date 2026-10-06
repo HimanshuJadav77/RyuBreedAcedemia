@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../services/firebase_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 
@@ -40,12 +42,39 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     );
 
     _animController.forward();
+    _checkActiveSession();
 
     _timer = Timer(const Duration(milliseconds: 2400), () {
       if (mounted) {
         widget.onFinished();
       }
     });
+  }
+
+  Future<void> _checkActiveSession() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        final profile = await FirebaseService.instance.getInstituteProfile(user.uid);
+        final license = await FirebaseService.instance.fetchLicense(user.uid);
+        final name = profile?['name']?.toString() ?? 'RyuBreed Institute';
+        final licenseKey = license?['licenseKey'] as String?;
+        final planTierStr = license?['planId'] ?? profile?['planTier'] ?? 'core99';
+        final plan = planTierStr == 'smart199' ? PlanTier.smart199 : PlanTier.core99;
+
+        widget.state.loginInstitute(
+          id: user.uid,
+          name: name,
+          email: user.email ?? '',
+          licenseKey: licenseKey,
+          plan: plan,
+        );
+
+        await widget.state.loadInstituteFromFirestore(user.uid);
+      }
+    } catch (e) {
+      debugPrint('Error restoring session: $e');
+    }
   }
 
   @override

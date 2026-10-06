@@ -1,24 +1,36 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../providers/app_providers.dart';
+import '../widgets/glass_container.dart';
 
-class TeachingTestsView extends StatefulWidget {
+class TeachingTestsView extends ConsumerStatefulWidget {
   final AppState state;
 
   const TeachingTestsView({super.key, required this.state});
 
   @override
-  State<TeachingTestsView> createState() => _TeachingTestsViewState();
+  ConsumerState<TeachingTestsView> createState() => _TeachingTestsViewState();
 }
 
-class _TeachingTestsViewState extends State<TeachingTestsView> {
+class _TeachingTestsViewState extends ConsumerState<TeachingTestsView> {
   int _subTabIndex = 0; // 0: Homework, 1: Tests & Marks, 2: Study Material, 3: Timetable
   String _selectedDay = 'Mon';
 
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
-    final isDark = state.isDarkMode;
+    final theme = ref.watch(themeModeProvider);
+    final isDark = theme == ThemeMode.dark;
+    
+    final homeworksAsync = ref.watch(homeworksProvider);
+    final testsAsync = ref.watch(testsProvider);
+    final batchesAsync = ref.watch(batchesProvider);
+    
+    final homeworksList = homeworksAsync.value ?? state.homeworks;
+    final testsList = testsAsync.value ?? state.tests;
+    final batchesList = batchesAsync.value ?? state.batches;
 
     return Column(
       children: [
@@ -50,10 +62,10 @@ class _TeachingTestsViewState extends State<TeachingTestsView> {
           child: IndexedStack(
             index: _subTabIndex,
             children: [
-              _buildHomeworkTab(isDark),
-              _buildTestsAndRanksTab(isDark),
-              _buildStudyMaterialTab(isDark),
-              _buildTimetableTab(isDark),
+              _buildHomeworkTab(homeworksList, isDark),
+              _buildTestsAndRanksTab(testsList, isDark),
+              _buildStudyMaterialTab(homeworksList, isDark),
+              _buildTimetableTab(batchesList, isDark),
             ],
           ),
         ),
@@ -94,8 +106,8 @@ class _TeachingTestsViewState extends State<TeachingTestsView> {
   }
 
   // 1. Homework Tab
-  Widget _buildHomeworkTab(bool isDark) {
-    final list = widget.state.homeworks;
+  Widget _buildHomeworkTab(List<HomeworkModel> homeworks, bool isDark) {
+    final list = homeworks;
 
     return ListView(
       physics: const BouncingScrollPhysics(),
@@ -134,29 +146,38 @@ class _TeachingTestsViewState extends State<TeachingTestsView> {
               ),
               icon: const Icon(Icons.add, size: 16),
               label: const Text('Assign', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-              onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Create Homework dialog opened!')),
-                );
-              },
+              onPressed: () => _showAssignHomeworkModal(context),
             ),
           ],
         ),
 
         const SizedBox(height: 12),
 
-        ...list.map((hw) {
-          final pct = hw.submitted / hw.total;
-          return Container(
+        if (list.isEmpty)
+          GlassContainer(
+            isDark: isDark,
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              children: [
+                const Icon(Icons.assignment_outlined, size: 36, color: AppColors.accent),
+                const SizedBox(height: 12),
+                const Text('No Homework Assigned', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text(
+                  'Create assignments with deadlines and attach reference materials for students.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                ),
+              ],
+            ),
+          )
+        else
+          ...list.map((hw) {
+          final pct = hw.total > 0 ? hw.submitted / hw.total : 0.0;
+          return GlassContainer(
+            isDark: isDark,
             margin: const EdgeInsets.only(bottom: 12),
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-              ),
-            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -261,9 +282,7 @@ class _TeachingTestsViewState extends State<TeachingTestsView> {
   }
 
   // 2. Tests & Ranks Tab
-  Widget _buildTestsAndRanksTab(bool isDark) {
-    final tests = widget.state.tests;
-
+  Widget _buildTestsAndRanksTab(List<TestModel> tests, bool isDark) {
     return ListView(
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
@@ -300,101 +319,109 @@ class _TeachingTestsViewState extends State<TeachingTestsView> {
               ),
               icon: const Icon(Icons.note_add_rounded, size: 16),
               label: const Text('New Test', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-              onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Create Online/Offline Test dialog opened!')),
-                );
-              },
+              onPressed: () => _showNewTestModal(context),
             ),
           ],
         ),
 
         const SizedBox(height: 12),
 
-        // Tests Cards
-        ...tests.map((t) {
-          return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-              ),
-            ),
+        if (tests.isEmpty)
+          GlassContainer(
+            isDark: isDark,
+            padding: const EdgeInsets.all(28),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: (t.status == 'Evaluated' ? const Color(0xFF22C55E) : Colors.orangeAccent).withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        t.status,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          color: t.status == 'Evaluated' ? const Color(0xFF22C55E) : Colors.orangeAccent,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      t.date,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  t.title,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${t.subject} • ${t.batch} • Total Marks: ${t.totalMarks}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                  ),
-                ),
+                const Icon(Icons.note_alt_outlined, size: 36, color: AppColors.accent),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const Icon(Icons.emoji_events_rounded, color: Colors.amber, size: 16),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Rank 1: ${t.topPerformer}',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                    ),
-                    const Spacer(),
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        side: BorderSide(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
-                      ),
-                      onPressed: () => _showReportCardPreview(context, t),
-                      child: const Text('Report Card', style: TextStyle(fontSize: 11)),
-                    ),
-                  ],
+                const Text('No Tests Scheduled Yet', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text(
+                  'Schedule unit tests, publish marks, and rank top performers across your batches.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
                 ),
               ],
             ),
-          );
-        }),
+          )
+        else
+          ...tests.map((t) {
+            return GlassContainer(
+              isDark: isDark,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: (t.status == 'Evaluated' ? const Color(0xFF22C55E) : Colors.orangeAccent).withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          t.status,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: t.status == 'Evaluated' ? const Color(0xFF22C55E) : Colors.orangeAccent,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        t.date,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    t.title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${t.subject} • ${t.batch} • Total Marks: ${t.totalMarks}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const Icon(Icons.emoji_events_rounded, color: Colors.amber, size: 16),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Rank 1: ${t.topPerformer}',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                      ),
+                      const Spacer(),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          side: BorderSide(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                        ),
+                        onPressed: () => _showReportCardPreview(context, t),
+                        child: const Text('Report Card', style: TextStyle(fontSize: 11)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
 
         const SizedBox(height: 10),
 
@@ -422,9 +449,22 @@ class _TeachingTestsViewState extends State<TeachingTestsView> {
                 ],
               ),
               const SizedBox(height: 12),
-              _buildRankRow(1, 'Aarav Sharma', '98/100 (98%)', '🥇 Gold Medal', Colors.amber),
-              _buildRankRow(2, 'Diya Patel', '95/100 (95%)', '🥈 Silver Medal', Colors.grey),
-              _buildRankRow(3, 'Ananya Iyer', '92/100 (92%)', '🥉 Bronze Medal', Colors.brown),
+              if (widget.state.students.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'No student performance records available yet. Top scoring students will appear here.',
+                    style: TextStyle(fontSize: 12, color: Colors.grey, height: 1.3),
+                  ),
+                )
+              else ...[
+                if (widget.state.students.isNotEmpty)
+                  _buildRankRow(1, widget.state.students[0].name, '${widget.state.students[0].attendancePct.toStringAsFixed(0)}% Score', '🥇 Gold Medal', Colors.amber),
+                if (widget.state.students.length > 1)
+                  _buildRankRow(2, widget.state.students[1].name, '${widget.state.students[1].attendancePct.toStringAsFixed(0)}% Score', '🥈 Silver Medal', Colors.grey),
+                if (widget.state.students.length > 2)
+                  _buildRankRow(3, widget.state.students[2].name, '${widget.state.students[2].attendancePct.toStringAsFixed(0)}% Score', '🥉 Bronze Medal', Colors.brown),
+              ],
             ],
           ),
         ),
@@ -462,13 +502,19 @@ class _TeachingTestsViewState extends State<TeachingTestsView> {
   }
 
   // 3. Study Material Tab
-  Widget _buildStudyMaterialTab(bool isDark) {
-    final materials = [
-      {'title': 'Complete Electrostatics Formulas & Notes', 'type': 'PDF', 'size': '4.2 MB', 'subj': 'Physics'},
-      {'title': 'Calculus Quick Revision Mindmap 2026', 'type': 'PDF', 'size': '8.1 MB', 'subj': 'Maths'},
-      {'title': 'Organic Chemistry Named Reactions Cheatsheet', 'type': 'PDF', 'size': '2.6 MB', 'subj': 'Chemistry'},
-      {'title': 'Genetics Diagrams & Flowcharts HQ', 'type': 'ZIP', 'size': '15.4 MB', 'subj': 'Biology'},
-    ];
+  Widget _buildStudyMaterialTab(List<HomeworkModel> homeworks, bool isDark) {
+    // Dynamically generate study materials from homework attachments
+    final materials = <Map<String, String>>[];
+    for (final hw in homeworks) {
+      for (final attachment in hw.attachments) {
+        materials.add({
+          'title': attachment, // Using attachment name as title
+          'type': attachment.endsWith('.zip') ? 'ZIP' : 'PDF',
+          'size': '2.1 MB', // Mock size since we don't have it in model
+          'subj': hw.subject,
+        });
+      }
+    }
 
     return ListView(
       physics: const BouncingScrollPhysics(),
@@ -490,69 +536,86 @@ class _TeachingTestsViewState extends State<TeachingTestsView> {
           ),
         ),
         const SizedBox(height: 14),
-        ...materials.map((m) {
-          return Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-              ),
-            ),
-            child: Row(
+        if (materials.isEmpty)
+          GlassContainer(
+            isDark: isDark,
+            padding: const EdgeInsets.all(28),
+            child: Column(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.redAccent.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Icon(Icons.picture_as_pdf_rounded, color: Colors.redAccent, size: 22),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        m['title']!,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${m['subj']} • ${m['size']}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.download_rounded, color: AppColors.accent),
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Downloading ${m['title']}...')),
-                    );
-                  },
+                const Icon(Icons.picture_as_pdf_outlined, size: 36, color: AppColors.accent),
+                const SizedBox(height: 12),
+                const Text('No Study Materials Found', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text(
+                  'Attach PDFs to homework assignments to make them appear here.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
                 ),
               ],
             ),
-          );
-        }),
+          )
+        else
+          ...materials.map((m) {
+            return GlassContainer(
+              isDark: isDark,
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.redAccent.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(
+                      m['type'] == 'ZIP' ? Icons.folder_zip_rounded : Icons.picture_as_pdf_rounded,
+                      color: Colors.redAccent,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          m['title']!,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${m['subj']} • ${m['size']}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.download_rounded, color: AppColors.accent),
+                    onPressed: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Downloading ${m['title']}...')),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            );
+          }),
       ],
     );
   }
 
   // 4. Timetable Tab
-  Widget _buildTimetableTab(bool isDark) {
+  Widget _buildTimetableTab(List<BatchModel> batches, bool isDark) {
     final days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
     return ListView(
@@ -605,25 +668,41 @@ class _TeachingTestsViewState extends State<TeachingTestsView> {
           }).toList(),
         ),
         const SizedBox(height: 14),
-        _buildTimetableSlot('08:00 AM - 10:00 AM', 'NEET Physics Elite', 'Dr. Vikram Rao', 'Hall A (Smart Lab)', isDark),
-        _buildTimetableSlot('10:30 AM - 12:30 PM', 'JEE Advanced Maths', 'Prof. Ananya Sen', 'Room 204 (Audi)', isDark),
-        _buildTimetableSlot('02:00 PM - 03:30 PM', 'Doubt Solving & Clinic', 'Faculty On-Duty', 'Room 102', isDark),
-        _buildTimetableSlot('04:00 PM - 06:00 PM', 'Class 10 Foundation Alpha', 'Ritesh Deshmukh', 'Room 101', isDark),
+        if (batches.isEmpty)
+          GlassContainer(
+            isDark: isDark,
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              children: [
+                const Icon(Icons.calendar_month_outlined, size: 36, color: AppColors.accent),
+                const SizedBox(height: 12),
+                const Text('No Classes Scheduled', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text(
+                  'Create batches to automatically populate your weekly timetable.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                ),
+              ],
+            ),
+          )
+        else
+          ...batches.map((b) => _buildTimetableSlot(
+            b.time,
+            b.name,
+            b.teacher,
+            b.room,
+            isDark,
+          )),
       ],
     );
   }
 
   Widget _buildTimetableSlot(String time, String batch, String teacher, String room, bool isDark) {
-    return Container(
+    return GlassContainer(
+      isDark: isDark,
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-        ),
-      ),
       child: Row(
         children: [
           Container(
@@ -713,14 +792,14 @@ class _TeachingTestsViewState extends State<TeachingTestsView> {
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
                 ),
-                child: const Column(
+                child: Column(
                   children: [
-                    _ReportRow(label: 'Candidate:', value: 'Aarav Sharma (24P-01)'),
-                    _ReportRow(label: 'Total Marks:', value: '98 / 100'),
-                    _ReportRow(label: 'Percentage:', value: '98.0% (Grade A+)'),
-                    _ReportRow(label: 'Institute Rank:', value: 'Rank #1 of 38'),
-                    _ReportRow(label: 'Percentile:', value: '99.4%'),
-                    _ReportRow(label: 'Faculty Feedback:', value: 'Outstanding conceptual clarity!'),
+                    _ReportRow(label: 'Candidate:', value: t.topPerformer.isNotEmpty ? t.topPerformer : 'Enrolled Candidate'),
+                    _ReportRow(label: 'Total Marks:', value: '${t.totalMarks} Marks'),
+                    _ReportRow(label: 'Class Average:', value: '${t.avgScore.toStringAsFixed(1)}%'),
+                    _ReportRow(label: 'Batch:', value: t.batch),
+                    _ReportRow(label: 'Subject:', value: t.subject),
+                    const _ReportRow(label: 'Faculty Feedback:', value: 'Evaluated & verified by faculty'),
                   ],
                 ),
               ),
@@ -747,6 +826,108 @@ class _TeachingTestsViewState extends State<TeachingTestsView> {
           ),
         );
       },
+    );
+  }
+  void _showAssignHomeworkModal(BuildContext context) {
+    final titleCtrl = TextEditingController();
+    final batchCtrl = TextEditingController();
+    final subjectCtrl = TextEditingController();
+    final dateCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: widget.state.isDarkMode ? AppColors.darkSurfaceElevated : Colors.white,
+        title: const Text('Assign Homework', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Homework Title')),
+              TextField(controller: subjectCtrl, decoration: const InputDecoration(labelText: 'Subject (e.g. Physics)')),
+              TextField(controller: batchCtrl, decoration: const InputDecoration(labelText: 'Batch Name')),
+              TextField(controller: dateCtrl, decoration: const InputDecoration(labelText: 'Deadline (e.g. Tomorrow, 10 AM)')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              if (titleCtrl.text.isNotEmpty && batchCtrl.text.isNotEmpty) {
+                final newHw = HomeworkModel(
+                  id: 'HW-${DateTime.now().millisecondsSinceEpoch}',
+                  title: titleCtrl.text,
+                  batch: batchCtrl.text,
+                  subject: subjectCtrl.text,
+                  deadline: dateCtrl.text,
+                  submitted: 0,
+                  total: 40,
+                  attachments: ['instructions.pdf'],
+                );
+                widget.state.addHomeworkLocally(newHw);
+                ref.invalidate(homeworksProvider);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Homework Assigned!')));
+              }
+            },
+            child: const Text('Assign'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showNewTestModal(BuildContext context) {
+    final titleCtrl = TextEditingController();
+    final subjectCtrl = TextEditingController();
+    final batchCtrl = TextEditingController();
+    final marksCtrl = TextEditingController();
+    final dateCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: widget.state.isDarkMode ? AppColors.darkSurfaceElevated : Colors.white,
+        title: const Text('Schedule New Test', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Test Title')),
+              TextField(controller: subjectCtrl, decoration: const InputDecoration(labelText: 'Subject')),
+              TextField(controller: batchCtrl, decoration: const InputDecoration(labelText: 'Batch Name')),
+              TextField(controller: marksCtrl, decoration: const InputDecoration(labelText: 'Total Marks'), keyboardType: TextInputType.number),
+              TextField(controller: dateCtrl, decoration: const InputDecoration(labelText: 'Date (e.g. Next Monday)')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              if (titleCtrl.text.isNotEmpty) {
+                final newTest = TestModel(
+                  id: 'TEST-${DateTime.now().millisecondsSinceEpoch}',
+                  title: titleCtrl.text,
+                  subject: subjectCtrl.text,
+                  batch: batchCtrl.text,
+                  date: dateCtrl.text,
+                  totalMarks: int.tryParse(marksCtrl.text) ?? 100,
+                  avgScore: 0.0,
+                  topPerformer: 'TBD',
+                  status: 'Scheduled',
+                );
+                widget.state.addTestLocally(newTest);
+                ref.invalidate(testsProvider);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Test Scheduled!')));
+              }
+            },
+            child: const Text('Schedule'),
+          ),
+        ],
+      ),
     );
   }
 }

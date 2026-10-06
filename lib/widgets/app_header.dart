@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import '../services/firebase_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../screens/pricing_tier_modal.dart';
+import '../screens/settings_screen.dart';
 
 class AppHeader extends StatelessWidget {
   final AppState state;
@@ -21,36 +23,41 @@ class AppHeader extends StatelessWidget {
             Row(
               children: [
                 // Brand Avatar / Logo
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: isDark ? AppColors.darkSurfaceHover : AppColors.lightSurfaceHover,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-                      width: 1.5,
-                    ),
-                  ),
-                  child: Center(
-                    child: Container(
-                      width: 26,
-                      height: 26,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                          colors: [Color(0xFF2563EB), Color(0xFF38BDF8)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
+                GestureDetector(
+                  onTap: () {
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+                  },
+                  child: Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: isDark ? AppColors.darkSurfaceHover : AppColors.lightSurfaceHover,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                        width: 1.5,
                       ),
-                      child: const Center(
-                        child: Text(
-                          'R',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
+                    ),
+                    child: Center(
+                      child: Container(
+                        width: 26,
+                        height: 26,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            colors: [Color(0xFF2563EB), Color(0xFF38BDF8)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                        ),
+                        child: const Center(
+                          child: Text(
+                            'R',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ),
@@ -145,87 +152,186 @@ class AppHeader extends StatelessWidget {
 
             const SizedBox(height: 10),
 
-            // Persona / Role Switcher Strip
+            // Institute Identity Strip
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
                 color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(
                   color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
                 ),
               ),
               child: Row(
                 children: [
-                  Icon(
-                    state.currentRole.icon,
-                    size: 16,
-                    color: isDark ? AppColors.accent : const Color(0xFF16A34A),
+                  Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      color: AppColors.accentLight,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.account_balance_rounded,
+                      size: 15,
+                      color: AppColors.accent,
+                    ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    'Persona:',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          state.instituteName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            Text(
+                              'ID: ${state.instituteId.length > 16 ? "${state.instituteId.substring(0, 14)}..." : state.instituteId}',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: const BoxDecoration(
+                                color: Colors.green,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Active',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.green.shade700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    state.currentRole.label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                    ),
-                  ),
-                  const Spacer(),
+
+                  // Cloud Sync Action Button
                   GestureDetector(
-                    onTap: () => _showRoleSelector(context),
+                    onTap: state.isSyncing
+                        ? null
+                        : () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                content: Text('Comparing local database with Firestore...'),
+                                duration: Duration(seconds: 1),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+
+                            final res = await state.syncToFirebaseWithComparison();
+                            if (res['success'] == true) {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Cloud Sync Complete! ${res['attendanceBatches']} batch attendance & ${res['studentsUploaded']} new students synced. Quota saved!',
+                                  ),
+                                  backgroundColor: const Color(0xFF10B981),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            } else {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text('Sync failed: ${res['error']}'),
+                                  backgroundColor: Colors.red,
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            }
+                          },
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                       decoration: BoxDecoration(
-                        color: isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurfaceElevated,
-                        borderRadius: BorderRadius.circular(12),
+                        color: state.pendingChangesCount > 0 ? Colors.amber.shade50 : AppColors.accentLight,
+                        borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                          color: state.pendingChangesCount > 0 ? Colors.amber.shade300 : AppColors.accentSubtle,
+                          width: 0.8,
                         ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            'Switch View',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: isDark ? AppColors.accent : const Color(0xFF15803D),
+                          if (state.isSyncing)
+                            const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(strokeWidth: 1.5, color: AppColors.accent),
+                            )
+                          else
+                            Icon(
+                              state.pendingChangesCount > 0 ? Icons.sync_problem_rounded : Icons.cloud_done_rounded,
+                              size: 13,
+                              color: state.pendingChangesCount > 0 ? Colors.amber.shade900 : AppColors.accent,
                             ),
-                          ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            size: 14,
-                            color: isDark ? AppColors.accent : const Color(0xFF15803D),
+                          const SizedBox(width: 4),
+                          Text(
+                            state.pendingChangesCount > 0 ? '${state.pendingChangesCount} Sync' : 'Synced',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: state.pendingChangesCount > 0 ? Colors.amber.shade900 : AppColors.accent,
+                            ),
                           ),
                         ],
                       ),
                     ),
                   ),
+
                   const SizedBox(width: 6),
                   GestureDetector(
-                    onTap: () => state.logout(),
+                    onTap: () {
+                      FirebaseService.instance.signOut().catchError((_) {});
+                      state.logout();
+                    },
                     child: Container(
-                      padding: const EdgeInsets.all(5),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
-                        color: isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurfaceElevated,
-                        shape: BoxShape.circle,
+                        color: Colors.red.shade50,
+                        borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                          color: Colors.red.shade200,
+                          width: 0.8,
                         ),
                       ),
-                      child: const Icon(Icons.logout_rounded, size: 14, color: Colors.redAccent),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.logout_rounded, size: 13, color: Colors.red.shade700),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Sign Out',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.red.shade700,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -234,153 +340,6 @@ class AppHeader extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-
-  void _showRoleSelector(BuildContext context) {
-    final isDark = state.isDarkMode;
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: isDark ? AppColors.darkSurfaceElevated : Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 30),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                'Switch Persona Preview',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Experience the UI tailored to each user type in your academy:',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                ),
-              ),
-              const SizedBox(height: 16),
-              ...UserRole.values.map((role) {
-                final isSelected = state.currentRole == role;
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(18),
-                      onTap: () {
-                        state.setRole(role);
-                        Navigator.pop(ctx);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? (isDark ? AppColors.darkSurfaceHover : AppColors.lightSurfaceHover)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: isSelected
-                                ? AppColors.accent
-                                : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
-                            width: isSelected ? 1.5 : 1,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? AppColors.accent
-                                    : (isDark ? AppColors.darkSurface : AppColors.lightSurface),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                role.icon,
-                                size: 20,
-                                color: isSelected ? AppColors.accentDarkText : (isDark ? Colors.white : Colors.black),
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    role.label,
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                                    ),
-                                  ),
-                                  Text(
-                                    role.description,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (isSelected)
-                              const Icon(
-                                Icons.check_circle_rounded,
-                                color: AppColors.accent,
-                                size: 20,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFEF4444),
-                    side: const BorderSide(color: Color(0xFFEF4444)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  icon: const Icon(Icons.logout_rounded, size: 16),
-                  label: const Text('Log Out to Role Login Screen', style: TextStyle(fontWeight: FontWeight.w700)),
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    state.logout();
-                  },
-                ),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 }

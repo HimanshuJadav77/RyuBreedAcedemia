@@ -53,6 +53,7 @@ class AppDock extends StatelessWidget {
                 index: 0,
                 isSelected: currentIndex == 0,
                 isDark: isDark,
+                context: context,
               ),
 
               // Tab 1: Batches & Students
@@ -62,6 +63,7 @@ class AppDock extends StatelessWidget {
                 index: 1,
                 isSelected: currentIndex == 1,
                 isDark: isDark,
+                context: context,
               ),
 
               // Center Quick Action "+" button
@@ -98,6 +100,7 @@ class AppDock extends StatelessWidget {
                 index: 2,
                 isSelected: currentIndex == 2,
                 isDark: isDark,
+                context: context,
               ),
 
               // Tab 3: Reports & Notices
@@ -107,6 +110,7 @@ class AppDock extends StatelessWidget {
                 index: 3,
                 isSelected: currentIndex == 3,
                 isDark: isDark,
+                context: context,
               ),
             ],
           ),
@@ -121,13 +125,16 @@ class AppDock extends StatelessWidget {
     required int index,
     required bool isSelected,
     required bool isDark,
+    required BuildContext context,
   }) {
     final activeColor = AppColors.accent;
     final inactiveColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     return InkWell(
       borderRadius: BorderRadius.circular(20),
-      onTap: () => state.setTabIndex(index),
+      onTap: () {
+        state.setTabIndex(index);
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         child: Column(

@@ -8,13 +8,25 @@ import 'screens/batches_students_view.dart';
 import 'screens/teaching_tests_view.dart';
 import 'screens/reports_view.dart';
 import 'screens/pricing_tier_modal.dart';
-
+import 'package:firebase_core/firebase_core.dart';
+import 'firebase_options.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'screens/splash_screen.dart';
 import 'screens/login_screen.dart';
+import 'sync/sync_manager.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const RyuBreedAcademiaApp());
+  await Firebase.initializeApp(
+
+    options: DefaultFirebaseOptions.currentPlatform,
+
+  );
+  runApp(
+    const ProviderScope(
+      child: RyuBreedAcademiaApp(),
+    ),
+  );
 }
 
 class RyuBreedAcademiaApp extends StatefulWidget {
@@ -24,9 +36,31 @@ class RyuBreedAcademiaApp extends StatefulWidget {
   State<RyuBreedAcademiaApp> createState() => _RyuBreedAcademiaAppState();
 }
 
-class _RyuBreedAcademiaAppState extends State<RyuBreedAcademiaApp> {
+class _RyuBreedAcademiaAppState extends State<RyuBreedAcademiaApp> with WidgetsBindingObserver {
   final AppState _appState = AppState();
   bool _showSplash = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _appState.loadToolkitState();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      if (_appState.isLoggedIn && _appState.instituteId.isNotEmpty) {
+        SyncManager().syncLocalToFirebase(_appState.instituteId);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,8 +71,7 @@ class _RyuBreedAcademiaAppState extends State<RyuBreedAcademiaApp> {
           title: 'RyuBreed Academia',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.lightTheme,
-          darkTheme: AppTheme.darkTheme,
-          themeMode: _appState.themeMode,
+          themeMode: ThemeMode.light,
           home: _buildHome(),
         );
       },
@@ -212,7 +245,16 @@ class MainScreen extends StatelessWidget {
                       isDark: isDark,
                       onTap: () {
                         Navigator.pop(ctx);
-                        state.setTabIndex(2);
+                        if (!state.hasSmartLicense) {
+                          showModalBottomSheet(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: Colors.transparent,
+                            builder: (c) => PricingTierModal(state: state),
+                          );
+                        } else {
+                          state.setTabIndex(2);
+                        }
                       },
                     ),
                   ),
@@ -226,7 +268,16 @@ class MainScreen extends StatelessWidget {
                       isDark: isDark,
                       onTap: () {
                         Navigator.pop(ctx);
-                        state.setTabIndex(3);
+                        if (!state.hasSmartLicense) {
+                          showModalBottomSheet(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: Colors.transparent,
+                            builder: (c) => PricingTierModal(state: state),
+                          );
+                        } else {
+                          state.setTabIndex(3);
+                        }
                       },
                     ),
                   ),

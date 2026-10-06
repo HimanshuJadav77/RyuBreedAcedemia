@@ -1,24 +1,38 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../services/pdf_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../providers/app_providers.dart';
+import '../widgets/glass_container.dart';
+import 'pricing_tier_modal.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-class BatchesStudentsView extends StatefulWidget {
+class BatchesStudentsView extends ConsumerStatefulWidget {
   final AppState state;
 
   const BatchesStudentsView({super.key, required this.state});
 
   @override
-  State<BatchesStudentsView> createState() => _BatchesStudentsViewState();
+  ConsumerState<BatchesStudentsView> createState() => _BatchesStudentsViewState();
 }
 
-class _BatchesStudentsViewState extends State<BatchesStudentsView> {
+class _BatchesStudentsViewState extends ConsumerState<BatchesStudentsView> {
   int _subTabIndex = 0; // 0: Students, 1: Batches, 2: Attendance, 3: Fees
   String _searchQuery = '';
+  final Set<String> _selectedStudentsForReport = {};
 
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
-    final isDark = state.isDarkMode;
+    final theme = ref.watch(themeModeProvider);
+    final isDark = theme == ThemeMode.dark;
+    
+    final studentsAsync = ref.watch(studentsProvider);
+    final batchesAsync = ref.watch(batchesProvider);
+    
+    final studentsList = studentsAsync.value ?? state.students;
+    final batchesList = batchesAsync.value ?? state.batches;
 
     return Column(
       children: [
@@ -129,10 +143,10 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
           child: IndexedStack(
             index: _subTabIndex,
             children: [
-              _buildStudentsList(isDark),
-              _buildBatchesList(isDark),
-              _buildAttendanceTracker(isDark),
-              _buildFeeLedger(isDark),
+              _buildStudentsList(studentsList, isDark),
+              _buildBatchesList(batchesList, isDark),
+              _buildAttendanceTracker(studentsList, isDark),
+              _buildFeeLedger(studentsList, isDark),
             ],
           ),
         ),
@@ -173,8 +187,8 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
   }
 
   // 1. Students List
-  Widget _buildStudentsList(bool isDark) {
-    final list = widget.state.students.where((s) {
+  Widget _buildStudentsList(List<StudentModel> allStudents, bool isDark) {
+    final list = allStudents.where((s) {
       if (_searchQuery.isEmpty) return true;
       return s.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
           s.rollNo.toLowerCase().contains(_searchQuery.toLowerCase()) ||
@@ -187,16 +201,10 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
       itemCount: list.length,
       itemBuilder: (context, index) {
         final s = list[index];
-        return Container(
+        return GlassContainer(
+          isDark: isDark,
           margin: const EdgeInsets.only(bottom: 10),
           padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-            ),
-          ),
           child: InkWell(
             onTap: () => _showStudentProfileModal(context, s),
             borderRadius: BorderRadius.circular(20),
@@ -297,24 +305,17 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
   }
 
   // 2. Batches List
-  Widget _buildBatchesList(bool isDark) {
-    final batches = widget.state.batches;
+  Widget _buildBatchesList(List<BatchModel> batches, bool isDark) {
     return ListView.builder(
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
       itemCount: batches.length,
       itemBuilder: (context, index) {
         final b = batches[index];
-        return Container(
+        return GlassContainer(
+          isDark: isDark,
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-            ),
-          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -437,11 +438,23 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
   }
 
   // 3. Attendance Tracker
-  Widget _buildAttendanceTracker(bool isDark) {
-    final students = widget.state.students;
+  Widget _buildAttendanceTracker(List<StudentModel> students, bool isDark) {
+    if (students.isEmpty) {
+      return _buildEmptyState(
+        icon: Icons.checklist_rounded,
+        title: 'No Students to Track',
+        subtitle: 'Enroll students into batches to take daily attendance.',
+        buttonLabel: 'Enroll First Student',
+        onAction: () => _showAddStudentModal(context),
+        isDark: isDark,
+      );
+    }
+
     final presentCount = students.where((s) => s.attendanceToday == 'Present').length;
     final absentCount = students.where((s) => s.attendanceToday == 'Absent').length;
     final lateCount = students.where((s) => s.attendanceToday == 'Late').length;
+
+    final isAllSelected = students.isNotEmpty && _selectedStudentsForReport.length == students.length;
 
     return Column(
       children: [
@@ -466,6 +479,143 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
           ),
         ),
 
+        // Bulk Attendance & Sync Action Strip
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF22C55E),
+                    side: const BorderSide(color: Color(0xFF22C55E), width: 1),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.done_all_rounded, size: 14),
+                  label: const Text('All Present', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                  onPressed: () {
+                    for (final s in students) {
+                      widget.state.updateStudentAttendance(s.id, 'Present');
+                    }
+                    ref.invalidate(studentsProvider);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('All marked Present locally!'),
+                        duration: Duration(seconds: 2),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFEF4444),
+                    side: const BorderSide(color: Color(0xFFEF4444), width: 1),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.close_rounded, size: 14),
+                  label: const Text('All Absent', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                  onPressed: () {
+                    for (final s in students) {
+                      widget.state.updateStudentAttendance(s.id, 'Absent');
+                    }
+                    ref.invalidate(studentsProvider);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('All marked Absent locally!'),
+                        duration: Duration(seconds: 2),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        // WhatsApp Report Action Strip
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Row(
+            children: [
+              Checkbox(
+                value: isAllSelected,
+                activeColor: const Color(0xFF10B981),
+                onChanged: (val) {
+                  setState(() {
+                    if (val == true) {
+                      _selectedStudentsForReport.addAll(students.map((s) => s.id));
+                    } else {
+                      _selectedStudentsForReport.clear();
+                    }
+                  });
+                },
+              ),
+              const Text('Select All', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF10B981),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                icon: const Icon(Icons.send_rounded, size: 14),
+                label: Text('Send Report (${_selectedStudentsForReport.length})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                onPressed: _selectedStudentsForReport.isEmpty
+                    ? null
+                    : () {
+                        if (!widget.state.hasSmartLicense) {
+                          showModalBottomSheet(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: Colors.transparent,
+                            builder: (c) => PricingTierModal(state: widget.state),
+                          );
+                          return;
+                        }
+                        _sendBulkWhatsAppReports(_selectedStudentsForReport.toList());
+                        setState(() {
+                          _selectedStudentsForReport.clear();
+                        });
+                      },
+              ),
+              const SizedBox(width: 8),
+              // Sync button — gated behind ₹99 Core tier
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.accent,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  elevation: 0,
+                ),
+                icon: const Icon(Icons.cloud_upload_outlined, size: 14),
+                label: const Text('Sync', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                onPressed: () {
+                  if (!widget.state.hasCoreLicense) {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (c) => PricingTierModal(state: widget.state),
+                    );
+                    return;
+                  }
+                  _performSync();
+                },
+              ),
+            ],
+          ),
+        ),
+
         Expanded(
           child: ListView.builder(
             physics: const BouncingScrollPhysics(),
@@ -485,6 +635,19 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
                 ),
                 child: Row(
                   children: [
+                    Checkbox(
+                      value: _selectedStudentsForReport.contains(s.id),
+                      activeColor: const Color(0xFF10B981),
+                      onChanged: (val) {
+                        setState(() {
+                          if (val == true) {
+                            _selectedStudentsForReport.add(s.id);
+                          } else {
+                            _selectedStudentsForReport.remove(s.id);
+                          }
+                        });
+                      },
+                    ),
                     Text(s.avatarUrl, style: const TextStyle(fontSize: 20)),
                     const SizedBox(width: 10),
                     Expanded(
@@ -514,15 +677,36 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
                       children: [
                         _buildAttendanceBtn('P', s.attendanceToday == 'Present', const Color(0xFF22C55E), () {
                           widget.state.updateStudentAttendance(s.id, 'Present');
+                          ref.invalidate(studentsProvider);
                         }),
                         const SizedBox(width: 6),
                         _buildAttendanceBtn('L', s.attendanceToday == 'Late', const Color(0xFFF59E0B), () {
                           widget.state.updateStudentAttendance(s.id, 'Late');
+                          ref.invalidate(studentsProvider);
                         }),
                         const SizedBox(width: 6),
                         _buildAttendanceBtn('A', s.attendanceToday == 'Absent', const Color(0xFFEF4444), () {
                           widget.state.updateStudentAttendance(s.id, 'Absent');
+                          ref.invalidate(studentsProvider);
                         }),
+                        const SizedBox(width: 6),
+                        // PDF Report — gated behind ₹199 Smart
+                        GestureDetector(
+                          onTap: () => _generateParentReportForStudent(s),
+                          child: Container(
+                            padding: const EdgeInsets.all(7),
+                            decoration: BoxDecoration(
+                              color: AppColors.accentLight,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppColors.accentSubtle),
+                            ),
+                            child: const Icon(
+                              Icons.picture_as_pdf_rounded,
+                              size: 16,
+                              color: AppColors.accent,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ],
@@ -533,6 +717,84 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
         ),
       ],
     );
+  }
+
+  void _performSync() async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Syncing attendance to Firebase...'),
+        duration: Duration(seconds: 1),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    final res = await widget.state.syncToFirebaseWithComparison();
+    if (res['success'] == true) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Synced! Quota preserved with single-entry batch upload.'),
+          backgroundColor: Color(0xFF10B981),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _sendBulkWhatsAppReports(List<String> studentIds) async {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Launching WhatsApp for ${studentIds.length} parents...')),
+    );
+    for (String id in studentIds) {
+      final s = widget.state.students.firstWhere((st) => st.id == id, orElse: () => widget.state.students.first);
+      final phone = s.parentPhone.replaceAll(RegExp(r'\D'), '');
+      if (phone.isEmpty) continue;
+      
+      final String msg = 'Dear ${s.parentName},\nThis is an attendance update from RyuBreed Academia for ${s.name}.\nDate: ${DateTime.now().toLocal().toString().split(' ')[0]}\nStatus: ${s.attendanceToday}\n\nThank you.';
+      final Uri uri = Uri.parse('https://wa.me/91$phone?text=${Uri.encodeComponent(msg)}');
+      
+      try {
+        if (await canLaunchUrl(uri)) {
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
+        }
+      } catch (e) {
+        debugPrint('Error launching WhatsApp for $phone: $e');
+      }
+      // Brief pause between launches
+      await Future.delayed(const Duration(milliseconds: 500));
+    }
+  }
+
+  void _generateParentReportForStudent(StudentModel s) async {
+    if (!widget.state.hasSmartLicense) {
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (c) => PricingTierModal(state: widget.state),
+      );
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Generating PDF Report for ${s.name}...'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+
+    try {
+      await PdfService.instance.printOrShareParentReport(
+        instituteName: widget.state.instituteName,
+        student: s,
+        recentClasswork: widget.state.homeworks,
+        recentTests: widget.state.tests,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error generating report: $e'), backgroundColor: Colors.red),
+      );
+    }
   }
 
   Widget _buildAttendanceStatChip(String title, String count, Color color) {
@@ -586,8 +848,25 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
   }
 
   // 4. Fee Ledger & Payments
-  Widget _buildFeeLedger(bool isDark) {
-    final students = widget.state.students;
+  Widget _buildFeeLedger(List<StudentModel> students, bool isDark) {
+    // Fee Ledger is a Smart (₹199) feature
+    if (!widget.state.hasSmartLicense) {
+      return _buildEmptyState(
+        icon: Icons.monetization_on_outlined,
+        title: 'Fee Ledger — Smart Plan',
+        subtitle: 'Upgrade to Smart (₹199/mo) to track student fees, collect payments, and generate PDF receipts.',
+        buttonLabel: 'View Plans',
+        onAction: () {
+          showModalBottomSheet(
+            context: context,
+            isScrollControlled: true,
+            backgroundColor: Colors.transparent,
+            builder: (c) => PricingTierModal(state: widget.state),
+          );
+        },
+        isDark: isDark,
+      );
+    }
 
     return ListView.builder(
       physics: const BouncingScrollPhysics(),
@@ -597,16 +876,10 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
         final s = students[index];
         final hasDue = s.feeDue > 0;
 
-        return Container(
+        return GlassContainer(
+          isDark: isDark,
           margin: const EdgeInsets.only(bottom: 10),
           padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-            ),
-          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -919,6 +1192,7 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
               onPressed: () {
                 final amount = double.tryParse(controller.text) ?? 0.0;
                 widget.state.recordFeePayment(s.id, amount);
+                ref.invalidate(studentsProvider);
                 controller.dispose();
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -1032,19 +1306,158 @@ class _BatchesStudentsViewState extends State<BatchesStudentsView> {
   }
 
   void _showAddStudentModal(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('New Student Enrollment form opened!'),
-        behavior: SnackBarBehavior.floating,
+    final nameCtrl = TextEditingController();
+    final batchCtrl = TextEditingController();
+    final rollCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: widget.state.isDarkMode ? AppColors.darkSurfaceElevated : Colors.white,
+        title: const Text('Enroll New Student', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Student Name')),
+              TextField(controller: batchCtrl, decoration: const InputDecoration(labelText: 'Batch Name')),
+              TextField(controller: rollCtrl, decoration: const InputDecoration(labelText: 'Roll No')),
+              TextField(controller: phoneCtrl, decoration: const InputDecoration(labelText: 'Phone Number')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              if (nameCtrl.text.isNotEmpty && batchCtrl.text.isNotEmpty) {
+                final newStudent = StudentModel(
+                  id: 'STU-${DateTime.now().millisecondsSinceEpoch}',
+                  name: nameCtrl.text,
+                  batch: batchCtrl.text,
+                  rollNo: rollCtrl.text,
+                  phone: phoneCtrl.text,
+                  parentName: '',
+                  parentPhone: '',
+                  attendancePct: 0.0,
+                  feeDue: 0.0,
+                  feePaid: 0.0,
+                  avatarUrl: '',
+                  recentRank: '-',
+                );
+                widget.state.addStudentLocally(newStudent);
+                ref.invalidate(studentsProvider);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Student Added!')));
+              }
+            },
+            child: const Text('Enroll'),
+          ),
+        ],
       ),
     );
   }
 
   void _showAddBatchModal(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Create New Batch dialog initialized!'),
-        behavior: SnackBarBehavior.floating,
+    final nameCtrl = TextEditingController();
+    final subjectCtrl = TextEditingController();
+    final teacherCtrl = TextEditingController();
+    final roomCtrl = TextEditingController();
+    final timeCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: widget.state.isDarkMode ? AppColors.darkSurfaceElevated : Colors.white,
+        title: const Text('Create New Batch', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Batch Name (e.g. XI Science)')),
+              TextField(controller: subjectCtrl, decoration: const InputDecoration(labelText: 'Subject (e.g. Physics)')),
+              TextField(controller: teacherCtrl, decoration: const InputDecoration(labelText: 'Teacher Name')),
+              TextField(controller: roomCtrl, decoration: const InputDecoration(labelText: 'Room/Hall')),
+              TextField(controller: timeCtrl, decoration: const InputDecoration(labelText: 'Timing (e.g. 10:00 AM)')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              if (nameCtrl.text.isNotEmpty) {
+                final newBatch = BatchModel(
+                  id: 'BAT-${DateTime.now().millisecondsSinceEpoch}',
+                  name: nameCtrl.text,
+                  subject: subjectCtrl.text,
+                  teacher: teacherCtrl.text,
+                  room: roomCtrl.text,
+                  time: timeCtrl.text,
+                  capacity: 40,
+                  enrolled: 0,
+                  badgeColor: const Color(0xFF38BDF8),
+                );
+                widget.state.addBatchLocally(newBatch);
+                ref.invalidate(batchesProvider);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Batch Created!')));
+              }
+            },
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String buttonLabel,
+    required VoidCallback onAction,
+    required bool isDark,
+  }) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 64, color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+            const SizedBox(height: 16),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+              ),
+            ),
+            const SizedBox(height: 24),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+              onPressed: onAction,
+              child: Text(buttonLabel, style: const TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
       ),
     );
   }

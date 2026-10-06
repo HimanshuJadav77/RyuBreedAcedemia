@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "146486700881",
+    "project_id": "ryubreedacedemia",
+    "storage_bucket": "ryubreedacedemia.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:146486700881:android:36aa2d3cbeadcfa2464170",
+        "android_client_info": {
+          "package_name": "com.example.ryubreedacedemia"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBKBS8a7jy_mzoYwLHEASF9I5doEoXZ_0A"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

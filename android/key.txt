@@ -1,0 +1,58 @@
+> Task :app:signingReport
+Variant: debug
+Config: debug
+Store: D:\Applications\Android\Android_AVDs\.android\debug.keystore
+Alias: AndroidDebugKey
+MD5: E5:ED:E1:BC:4F:7B:D3:7E:8F:00:1C:97:1A:AA:14:C5
+SHA1: C7:FE:01:AE:51:A3:AF:77:C7:FC:2E:C9:C3:6D:3B:E4:00:A3:AF:E3
+SHA-256: B3:09:A2:C3:2E:61:53:C8:F4:7B:01:DE:BE:8A:29:35:D1:AA:48:4F:46:43:4D:89:BE:6F:2D:8E:9F:41:12:F7
+Valid until: Tuesday, June 6, 2056
+----------
+Variant: release
+Config: debug
+Store: D:\Applications\Android\Android_AVDs\.android\debug.keystore
+Alias: AndroidDebugKey
+MD5: E5:ED:E1:BC:4F:7B:D3:7E:8F:00:1C:97:1A:AA:14:C5
+SHA1: C7:FE:01:AE:51:A3:AF:77:C7:FC:2E:C9:C3:6D:3B:E4:00:A3:AF:E3
+SHA-256: B3:09:A2:C3:2E:61:53:C8:F4:7B:01:DE:BE:8A:29:35:D1:AA:48:4F:46:43:4D:89:BE:6F:2D:8E:9F:41:12:F7
+Valid until: Tuesday, June 6, 2056
+----------
+Variant: profile
+Config: debug
+Store: D:\Applications\Android\Android_AVDs\.android\debug.keystore
+Alias: AndroidDebugKey
+MD5: E5:ED:E1:BC:4F:7B:D3:7E:8F:00:1C:97:1A:AA:14:C5
+SHA1: C7:FE:01:AE:51:A3:AF:77:C7:FC:2E:C9:C3:6D:3B:E4:00:A3:AF:E3
+SHA-256: B3:09:A2:C3:2E:61:53:C8:F4:7B:01:DE:BE:8A:29:35:D1:AA:48:4F:46:43:4D:89:BE:6F:2D:8E:9F:41:12:F7
+Valid until: Tuesday, June 6, 2056
+----------
+Variant: debugAndroidTest
+Config: debug
+Store: D:\Applications\Android\Android_AVDs\.android\debug.keystore
+Alias: AndroidDebugKey
+MD5: E5:ED:E1:BC:4F:7B:D3:7E:8F:00:1C:97:1A:AA:14:C5
+SHA1: C7:FE:01:AE:51:A3:AF:77:C7:FC:2E:C9:C3:6D:3B:E4:00:A3:AF:E3
+SHA-256: B3:09:A2:C3:2E:61:53:C8:F4:7B:01:DE:BE:8A:29:35:D1:AA:48:4F:46:43:4D:89:BE:6F:2D:8E:9F:41:12:F7
+Valid until: Tuesday, June 6, 2056
+----------
+
+> Task :firebase_core:signingReport
+Variant: debugAndroidTest
+Config: debug
+Store: D:\Applications\Android\Android_AVDs\.android\debug.keystore
+Alias: AndroidDebugKey
+MD5: E5:ED:E1:BC:4F:7B:D3:7E:8F:00:1C:97:1A:AA:14:C5
+SHA1: C7:FE:01:AE:51:A3:AF:77:C7:FC:2E:C9:C3:6D:3B:E4:00:A3:AF:E3
+SHA-256: B3:09:A2:C3:2E:61:53:C8:F4:7B:01:DE:BE:8A:29:35:D1:AA:48:4F:46:43:4D:89:BE:6F:2D:8E:9F:41:12:F7
+Valid until: Tuesday, June 6, 2056
+----------
+
+> Task :razorpay_flutter:signingReport
+Variant: debugAndroidTest
+Config: debug
+Store: D:\Applications\Android\Android_AVDs\.android\debug.keystore
+Alias: AndroidDebugKey
+MD5: E5:ED:E1:BC:4F:7B:D3:7E:8F:00:1C:97:1A:AA:14:C5
+SHA1: C7:FE:01:AE:51:A3:AF:77:C7:FC:2E:C9:C3:6D:3B:E4:00:A3:AF:E3
+SHA-256: B3:09:A2:C3:2E:61:53:C8:F4:7B:01:DE:BE:8A:29:35:D1:AA:48:4F:46:43:4D:89:BE:6F:2D:8E:9F:41:12:F7
+Valid until: Tuesday, June 6, 2056

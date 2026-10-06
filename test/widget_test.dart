@@ -14,6 +14,6 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify Login Screen is displayed
-    expect(find.text('Select Your Role'), findsOneWidget);
+    expect(find.text('Institute Portal'), findsOneWidget);
   });
 }

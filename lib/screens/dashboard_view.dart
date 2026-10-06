@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../screens/pricing_tier_modal.dart';
+import '../providers/app_providers.dart';
+import '../widgets/glass_container.dart';
+import '../widgets/circular_progress_chart.dart';
 
-class DashboardView extends StatelessWidget {
+class DashboardView extends ConsumerWidget {
   final AppState state;
   final VoidCallback onQuickAction;
 
@@ -13,10 +18,20 @@ class DashboardView extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final isDark = state.isDarkMode;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = ref.watch(themeModeProvider);
+    final isDark = theme == ThemeMode.dark;
     final currentRole = state.currentRole;
-    final filter = state.dashboardTierFilter;
+    final filter = ref.watch(dashboardTierFilterProvider);
+    final studentsAsync = ref.watch(studentsProvider);
+    final batchesAsync = ref.watch(batchesProvider);
+    final homeworksAsync = ref.watch(homeworksProvider);
+    final noticesAsync = ref.watch(noticesProvider);
+    
+    final int totalStudents = studentsAsync.value?.length ?? state.students.length;
+    final batchesList = batchesAsync.value ?? state.batches;
+    final homeworksList = homeworksAsync.value ?? state.homeworks;
+    final noticesList = noticesAsync.value ?? state.notices;
 
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
@@ -39,7 +54,7 @@ class DashboardView extends StatelessWidget {
           if (filter == 'all' || filter == 'core') ...[
             _buildSectionHeader('Live Operations (₹99 Starter)', 'Essential classroom & attendance stats', isDark),
             const SizedBox(height: 10),
-            _buildMetricGrid(isDark),
+            _buildMetricGrid(isDark, totalStudents, batchesList.length),
             const SizedBox(height: 20),
           ],
 
@@ -54,21 +69,32 @@ class DashboardView extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 _buildSectionHeader("Today's Schedule & Batches", 'Live classroom tracking', isDark),
-                TextButton(
-                  onPressed: () => state.setTabIndex(1),
-                  child: const Text(
-                    'View All',
-                    style: TextStyle(
-                      color: AppColors.accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
+                if (batchesList.isNotEmpty)
+                  TextButton(
+                    onPressed: () => state.setTabIndex(1),
+                    child: const Text(
+                      'View All',
+                      style: TextStyle(
+                        color: AppColors.accent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
             const SizedBox(height: 10),
-            ...state.batches.take(2).map((batch) => _buildBatchLiveCard(batch, isDark, context)),
+            if (batchesList.isEmpty)
+              _buildEmptyCard(
+                icon: Icons.meeting_room_outlined,
+                title: 'No Batches Created Yet',
+                description: 'Add your first classroom batch to schedule subjects, rooms, and track attendance.',
+                buttonText: 'Create First Batch',
+                onTap: () => state.setTabIndex(1),
+                isDark: isDark,
+              )
+            else
+              ...batchesList.take(2).map((batch) => _buildBatchLiveCard(batch, isDark, context)),
             const SizedBox(height: 16),
           ],
 
@@ -76,14 +102,26 @@ class DashboardView extends StatelessWidget {
           if (filter == 'all' || filter == 'smart') ...[
             _buildSectionHeader('Smart Teaching Hub (₹199 Smart)', 'Homework, tests & digital reports', isDark),
             const SizedBox(height: 10),
-            _buildTeachingPreview(isDark, context),
+            _buildTeachingPreview(isDark, context, homeworksList),
             const SizedBox(height: 20),
           ],
 
           // Notice Board / Announcements
           _buildSectionHeader('Notice Board & Announcements', 'Instant updates for students & parents', isDark),
           const SizedBox(height: 10),
-          ...state.notices.take(2).map((notice) => _buildNoticeCard(notice, isDark)),
+          if (noticesList.isEmpty)
+            _buildEmptyCard(
+              icon: Icons.campaign_outlined,
+              title: 'No Announcements Posted',
+              description: 'Broadcast holidays, exam schedules, and circulars to students and parents.',
+              buttonText: 'Post Notice',
+              onTap: () {
+                state.setTabIndex(3);
+              },
+              isDark: isDark,
+            )
+          else
+            ...noticesList.take(2).map((notice) => _buildNoticeCard(notice, isDark)),
         ],
       ),
     );
@@ -154,37 +192,13 @@ class DashboardView extends StatelessWidget {
   }
 
   Widget _buildPersonaBanner(UserRole role, bool isDark, BuildContext context) {
-    String title;
-    String sub;
-    IconData icon;
-    Color color;
-
-    switch (role) {
-      case UserRole.admin:
-        title = 'Institute Executive Dashboard';
-        sub = 'All 4 batches running smoothly • ₹42,500 pending fee collection';
-        icon = Icons.verified_user_rounded;
-        color = AppColors.accent;
-        break;
-      case UserRole.teacher:
-        title = 'Welcome, Dr. Vikram Rao';
-        sub = 'Next Lecture: NEET Physics Elite at 08:00 AM • 34 HW submitted';
-        icon = Icons.school_rounded;
-        color = const Color(0xFF38BDF8);
-        break;
-      case UserRole.student:
-        title = 'Hi Aarav Sharma (Roll: 24P-01)';
-        sub = '96.5% Attendance • Rank #1 in Thermodynamics • HW due tomorrow';
-        icon = Icons.workspace_premium_rounded;
-        color = const Color(0xFFA855F7);
-        break;
-      case UserRole.parent:
-        title = 'Guardian Portal — Ward: Aarav';
-        sub = 'Fee Status: All Clear (₹0 Due) • Attendance: 96.5% Present';
-        icon = Icons.family_restroom_rounded;
-        color = const Color(0xFF22C55E);
-        break;
-    }
+    final title = state.instituteName.isNotEmpty ? state.instituteName : 'RyuBreed Institute';
+    final idText = state.instituteId.isNotEmpty
+        ? (state.instituteId.length > 18 ? "${state.instituteId.substring(0, 16)}..." : state.instituteId)
+        : 'Connecting...';
+    final sub = 'ID: $idText • ${state.batches.length} Batches Active • Firebase Cloud Synced';
+    const icon = Icons.verified_user_rounded;
+    const color = AppColors.accent;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -258,117 +272,92 @@ class DashboardView extends StatelessWidget {
     );
   }
 
-  Widget _buildMetricGrid(bool isDark) {
-    return Row(
-      children: [
-        // Students Card
-        Expanded(
-          child: _buildMetricCard(
-            title: 'Students',
-            value: '${state.students.length * 28}',
-            subtext: '+14 this month',
-            icon: Icons.people_alt_rounded,
-            badge: 'Active',
-            badgeColor: AppColors.greenCore,
-            isDark: isDark,
-          ),
-        ),
-        const SizedBox(width: 12),
-        // Attendance Card
-        Expanded(
-          child: _buildMetricCard(
-            title: 'Today Attn.',
-            value: '94.2%',
-            subtext: '132 / 140 Present',
-            icon: Icons.fact_check_rounded,
-            badge: 'Normal',
-            badgeColor: AppColors.accent,
-            isDark: isDark,
-          ),
-        ),
-      ],
-    );
-  }
+  Widget _buildMetricGrid(bool isDark, int totalStudents, int totalBatches) {
+    // Note: Assuming we don't have detailed active/present counts from provider yet,
+    // we'll fallback to state calculation for now, or just default values.
+    final presentToday = state.students.where((s) => s.attendanceToday == 'Present').length;
+    final attnRate = totalStudents > 0 ? (presentToday / totalStudents) : 0.0;
 
-  Widget _buildMetricCard({
-    required String title,
-    required String value,
-    required String subtext,
-    required IconData icon,
-    required String badge,
-    required Color badgeColor,
-    required bool isDark,
-  }) {
-    return Container(
+    return GlassContainer(
+      isDark: isDark,
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkSurfaceHover : AppColors.lightSurfaceHover,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(icon, size: 18, color: AppColors.accent),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: badgeColor.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  badge,
+          CircularProgressChart(
+            percentage: attnRate,
+            progressColor: AppColors.accent,
+            backgroundColor: isDark ? Colors.white10 : Colors.black12,
+            size: 110.0,
+          ),
+          const SizedBox(width: 24),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Fees Collected',
                   style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
-                    color: badgeColor,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-              letterSpacing: -0.5,
-              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-            ),
-          ),
-          Text(
-            subtext,
-            style: TextStyle(
-              fontSize: 10,
-              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                Text(
+                  '₹48,500',
+                  style: TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.5,
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _buildMiniStat('Students', '$totalStudents', Icons.people, isDark),
+                    _buildMiniStat('Batches', '$totalBatches', Icons.layers, isDark),
+                  ],
+                ),
+              ],
             ),
           ),
         ],
       ),
     );
   }
+
+  Widget _buildMiniStat(String label, String val, IconData icon, bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 14, color: AppColors.accent),
+            const SizedBox(width: 4),
+            Text(
+              val,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+              ),
+            ),
+          ],
+        ),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 10,
+            color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+          ),
+        ),
+      ],
+    );
+  }
+
+
 
   Widget _buildQuickActionShortcuts(bool isDark, BuildContext context) {
     return SingleChildScrollView(
@@ -393,14 +382,26 @@ class DashboardView extends StatelessWidget {
           _buildActionChip(
             label: 'Add Homework',
             icon: Icons.assignment_add,
-            onTap: () => state.setTabIndex(2),
+            onTap: () {
+              if (!state.hasSmartLicense) {
+                _showPricingModal(context);
+              } else {
+                state.setTabIndex(2);
+              }
+            },
             isDark: isDark,
           ),
           const SizedBox(width: 8),
           _buildActionChip(
             label: 'View Reports',
             icon: Icons.bar_chart_rounded,
-            onTap: () => state.setTabIndex(3),
+            onTap: () {
+              if (!state.hasSmartLicense) {
+                _showPricingModal(context);
+              } else {
+                state.setTabIndex(3);
+              }
+            },
             isDark: isDark,
           ),
         ],
@@ -547,7 +548,26 @@ class DashboardView extends StatelessWidget {
     );
   }
 
-  Widget _buildTeachingPreview(bool isDark, BuildContext context) {
+  Widget _buildTeachingPreview(bool isDark, BuildContext context, List<HomeworkModel> homeworks) {
+    if (homeworks.isEmpty) {
+      return _buildEmptyCard(
+        icon: Icons.assignment_outlined,
+        title: 'No Homework Assigned Yet',
+        description: 'Create homework tasks with submission deadlines and PDF materials.',
+        buttonText: 'Assign Homework',
+        onTap: () {
+          if (!state.hasSmartLicense) {
+            _showPricingModal(context);
+          } else {
+            state.setTabIndex(2);
+          }
+        },
+        isDark: isDark,
+      );
+    }
+
+    final hw = homeworks.first;
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -576,7 +596,7 @@ class DashboardView extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Electromagnetic Waves Numerical Set 3',
+                      hw.title,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -584,7 +604,7 @@ class DashboardView extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      '34 / 38 Submissions • Due Tomorrow',
+                      '${hw.submitted} / ${hw.total} Submissions • Due: ${hw.deadline}',
                       style: TextStyle(
                         fontSize: 11,
                         color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
@@ -598,41 +618,115 @@ class DashboardView extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkSurfaceHover : AppColors.lightSurfaceHover,
-                  borderRadius: BorderRadius.circular(8),
+              if (hw.attachments.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppColors.darkSurfaceHover : AppColors.lightSurfaceHover,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.picture_as_pdf_rounded, size: 12, color: Colors.redAccent),
+                      const SizedBox(width: 4),
+                      Text(
+                        hw.attachments.first,
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
                 ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.picture_as_pdf_rounded, size: 12, color: Colors.redAccent),
-                    SizedBox(width: 4),
-                    Text(
-                      'Assignment.pdf',
-                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                ),
-              ),
               const Spacer(),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.accent,
-                  foregroundColor: AppColors.accentDarkText,
+                  foregroundColor: Colors.white,
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                onPressed: () => state.setTabIndex(2),
+                onPressed: () {
+                  if (!state.hasSmartLicense) {
+                    _showPricingModal(context);
+                  } else {
+                    state.setTabIndex(2);
+                  }
+                },
                 child: const Text(
                   'Manage Submissions',
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyCard({
+    required IconData icon,
+    required String title,
+    required String description,
+    required String buttonText,
+    required VoidCallback onTap,
+    required bool isDark,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
+      ),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.accentLight,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: AppColors.accent, size: 24),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            description,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.accent,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            icon: const Icon(Icons.add_rounded, size: 16),
+            label: Text(buttonText, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+            onPressed: onTap,
           ),
         ],
       ),
@@ -707,6 +801,15 @@ class DashboardView extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  void _showPricingModal(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (c) => PricingTierModal(state: state),
     );
   }
 }

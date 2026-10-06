@@ -1,0 +1,15 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Institute admin has full access to their own data
+    match /institutes/{instituteId} {
+      allow read, write: if request.auth != null && request.auth.uid == instituteId;
+
+      // Allow access to all subcollections (students, batches, homeworks, tests, notices, attendance, fees, license)
+      match /{allSubcollections=**} {
+        allow read, write: if request.auth != null && request.auth.uid == instituteId;
+      }
+    }
+  }
+}
