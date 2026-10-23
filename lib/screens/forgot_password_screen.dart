@@ -91,9 +91,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         centerTitle: true,
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          child: _emailSent ? _buildSuccessView(isDark) : _buildFormView(isDark),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+              child: _emailSent ? _buildSuccessView(isDark) : _buildFormView(isDark),
+            ),
+          ),
         ),
       ),
     );

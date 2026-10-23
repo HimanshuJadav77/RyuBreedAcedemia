@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 class AppColors {
-  // Professional Modern Blue (Easy on the eyes, enterprise & academic standard)
+  // Professional Modern Blue (Enterprise & Academic Google-app standard)
   static const Color accent = Color(0xFF2563EB); // Royal Blue
   static const Color accentHover = Color(0xFF1D4ED8);
   static const Color accentDarkText = Colors.white;
@@ -14,12 +15,17 @@ class AppColors {
   static const Color warning = Color(0xFFF59E0B);
   static const Color error = Color(0xFFEF4444);
   static const Color info = Color(0xFF38BDF8);
-  static const Color smart199 = Color(0xFF2563EB);
+
+  // Subscription plan badge colors
+  static const Color freeTier = Color(0xFF6B7280);
   static const Color core99 = Color(0xFF10B981);
+  static const Color smart199 = Color(0xFF2563EB);
+  @Deprecated('Use smart199 instead')
+  static const Color smart299 = Color(0xFF2563EB);
   static const Color blueSmart = Color(0xFF2563EB);
   static const Color greenCore = Color(0xFF10B981);
 
-  // 100% Crisp White Theme Palette (Default)
+  // 100% Crisp White Light Theme Palette (Google-app simplicity)
   static const Color lightBg = Color(0xFFFFFFFF);
   static const Color lightSurface = Color(0xFFF8FAFC);
   static const Color lightSurfaceElevated = Color(0xFFFFFFFF);
@@ -29,20 +35,24 @@ class AppColors {
   static const Color lightTextSecondary = Color(0xFF475569);
   static const Color lightTextMuted = Color(0xFF94A3B8);
 
-  // Dark Fallback Palette
-  static const Color darkBg = Color(0xFF090D16);
-  static const Color darkSurface = Color(0xFF111827);
-  static const Color darkSurfaceElevated = Color(0xFF1F2937);
-  static const Color darkSurfaceHover = Color(0xFF374151);
-  static const Color darkBorder = Color(0xFF1F2937);
+  // AMOLED-Black Dark Theme Palette (True 0x000000 Black)
+  static const Color darkBg = Color(0xFF000000);
+  static const Color darkSurface = Color(0xFF121212);
+  static const Color darkSurfaceElevated = Color(0xFF1E1E1E);
+  static const Color darkSurfaceHover = Color(0xFF27272A);
+  static const Color darkBorder = Color(0xFF27272A);
   static const Color darkTextPrimary = Color(0xFFF8FAFC);
-  static const Color darkTextSecondary = Color(0xFF94A3B8);
-  static const Color darkTextMuted = Color(0xFF64748B);
+  static const Color darkTextSecondary = Color(0xFFA1A1AA);
+  static const Color darkTextMuted = Color(0xFF71717A);
 }
 
 class AppTheme {
-  // Default Clean, Friendly White Theme
+  static const double cardRadius = 12.0;
+
+  // Clean, Google-app-like Pure-White Light Theme
   static ThemeData get lightTheme {
+    final textTheme = GoogleFonts.interTextTheme(ThemeData.light().textTheme);
+
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
@@ -51,80 +61,144 @@ class AppTheme {
       colorScheme: const ColorScheme.light(
         primary: AppColors.accent,
         onPrimary: Colors.white,
-        secondary: AppColors.accentLight,
-        onSecondary: AppColors.accent,
+        primaryContainer: AppColors.accentLight,
+        onPrimaryContainer: AppColors.accent,
+        secondary: Color(0xFF3B82F6),
+        onSecondary: Colors.white,
         surface: AppColors.lightSurface,
         onSurface: AppColors.lightTextPrimary,
         error: AppColors.error,
         onError: Colors.white,
+        outline: AppColors.lightBorder,
       ),
-      cardTheme: CardThemeData(
-        color: AppColors.lightSurface,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: AppColors.lightBorder, width: 1),
-        ),
-      ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: Colors.white,
-        modalBackgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-      ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: const BorderSide(color: AppColors.lightBorder, width: 1),
-        ),
-      ),
-      dividerColor: AppColors.lightBorder,
-      textTheme: const TextTheme(
-        headlineLarge: TextStyle(
+      textTheme: textTheme.copyWith(
+        headlineLarge: textTheme.headlineLarge?.copyWith(
           fontSize: 26,
-          fontWeight: FontWeight.w800,
+          fontWeight: FontWeight.w700,
           color: AppColors.lightTextPrimary,
-          letterSpacing: -0.4,
+          letterSpacing: -0.5,
         ),
-        headlineMedium: TextStyle(
+        headlineMedium: textTheme.headlineMedium?.copyWith(
           fontSize: 20,
           fontWeight: FontWeight.w700,
           color: AppColors.lightTextPrimary,
-          letterSpacing: -0.2,
+          letterSpacing: -0.3,
         ),
-        titleLarge: TextStyle(
+        titleLarge: textTheme.titleLarge?.copyWith(
           fontSize: 17,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w600,
           color: AppColors.lightTextPrimary,
         ),
-        titleMedium: TextStyle(
+        titleMedium: textTheme.titleMedium?.copyWith(
           fontSize: 15,
           fontWeight: FontWeight.w600,
           color: AppColors.lightTextPrimary,
         ),
-        bodyLarge: TextStyle(
+        bodyLarge: textTheme.bodyLarge?.copyWith(
           fontSize: 14,
           fontWeight: FontWeight.w400,
           color: AppColors.lightTextPrimary,
         ),
-        bodyMedium: TextStyle(
+        bodyMedium: textTheme.bodyMedium?.copyWith(
           fontSize: 13,
           fontWeight: FontWeight.w400,
           color: AppColors.lightTextSecondary,
         ),
-        labelLarge: TextStyle(
+        labelLarge: textTheme.labelLarge?.copyWith(
           fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: AppColors.lightTextPrimary,
+        ),
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: AppColors.lightBg,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0.5,
+        centerTitle: false,
+        titleTextStyle: TextStyle(
+          fontSize: 18,
           fontWeight: FontWeight.w700,
           color: AppColors.lightTextPrimary,
         ),
+        iconTheme: IconThemeData(color: AppColors.lightTextPrimary),
+      ),
+      cardTheme: CardThemeData(
+        color: AppColors.lightSurfaceElevated,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(cardRadius),
+          side: const BorderSide(color: AppColors.lightBorder, width: 1),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: AppColors.lightBg,
+        elevation: 0,
+        indicatorColor: AppColors.accentLight,
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: AppColors.accent,
+            );
+          }
+          return const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: AppColors.lightTextSecondary,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return const IconThemeData(color: AppColors.accent, size: 24);
+          }
+          return const IconThemeData(color: AppColors.lightTextSecondary, size: 24);
+        }),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: AppColors.accent,
+        foregroundColor: Colors.white,
+        elevation: 2,
+        focusElevation: 4,
+        hoverElevation: 4,
+        highlightElevation: 4,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Colors.white,
+        modalBackgroundColor: Colors.white,
+        elevation: 4,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: Colors.white,
+        elevation: 6,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: AppColors.lightBorder, width: 1),
+        ),
+      ),
+      dividerColor: AppColors.lightBorder,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.iOS: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.macOS: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.linux: FadeUpwardsPageTransitionsBuilder(),
+        },
       ),
     );
   }
 
-  // Dark Theme
+  // Clean, Google-app-like AMOLED-Black Dark Theme
   static ThemeData get darkTheme {
+    final textTheme = GoogleFonts.interTextTheme(ThemeData.dark().textTheme);
+
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
@@ -133,74 +207,136 @@ class AppTheme {
       colorScheme: const ColorScheme.dark(
         primary: AppColors.accent,
         onPrimary: Colors.white,
-        secondary: AppColors.accentLight,
-        onSecondary: AppColors.accent,
+        primaryContainer: Color(0xFF1E3A8A),
+        onPrimaryContainer: Colors.white,
+        secondary: Color(0xFF60A5FA),
+        onSecondary: Colors.black,
         surface: AppColors.darkSurface,
         onSurface: AppColors.darkTextPrimary,
         error: AppColors.error,
         onError: Colors.white,
+        outline: AppColors.darkBorder,
       ),
-      cardTheme: CardThemeData(
-        color: AppColors.darkSurface,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: AppColors.darkBorder, width: 1),
-        ),
-      ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: AppColors.darkSurface,
-        modalBackgroundColor: AppColors.darkSurface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-      ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: AppColors.darkSurfaceElevated,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: const BorderSide(color: AppColors.darkBorder, width: 1),
-        ),
-      ),
-      dividerColor: AppColors.darkBorder,
-      textTheme: const TextTheme(
-        headlineLarge: TextStyle(
+      textTheme: textTheme.copyWith(
+        headlineLarge: textTheme.headlineLarge?.copyWith(
           fontSize: 26,
-          fontWeight: FontWeight.w800,
+          fontWeight: FontWeight.w700,
           color: AppColors.darkTextPrimary,
-          letterSpacing: -0.4,
+          letterSpacing: -0.5,
         ),
-        headlineMedium: TextStyle(
+        headlineMedium: textTheme.headlineMedium?.copyWith(
           fontSize: 20,
           fontWeight: FontWeight.w700,
           color: AppColors.darkTextPrimary,
-          letterSpacing: -0.2,
+          letterSpacing: -0.3,
         ),
-        titleLarge: TextStyle(
+        titleLarge: textTheme.titleLarge?.copyWith(
           fontSize: 17,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w600,
           color: AppColors.darkTextPrimary,
         ),
-        titleMedium: TextStyle(
+        titleMedium: textTheme.titleMedium?.copyWith(
           fontSize: 15,
           fontWeight: FontWeight.w600,
           color: AppColors.darkTextPrimary,
         ),
-        bodyLarge: TextStyle(
+        bodyLarge: textTheme.bodyLarge?.copyWith(
           fontSize: 14,
           fontWeight: FontWeight.w400,
           color: AppColors.darkTextPrimary,
         ),
-        bodyMedium: TextStyle(
+        bodyMedium: textTheme.bodyMedium?.copyWith(
           fontSize: 13,
           fontWeight: FontWeight.w400,
           color: AppColors.darkTextSecondary,
         ),
-        labelLarge: TextStyle(
+        labelLarge: textTheme.labelLarge?.copyWith(
           fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: AppColors.darkTextPrimary,
+        ),
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: AppColors.darkBg,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0.5,
+        centerTitle: false,
+        titleTextStyle: TextStyle(
+          fontSize: 18,
           fontWeight: FontWeight.w700,
           color: AppColors.darkTextPrimary,
         ),
+        iconTheme: IconThemeData(color: AppColors.darkTextPrimary),
+      ),
+      cardTheme: CardThemeData(
+        color: AppColors.darkSurface,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(cardRadius),
+          side: const BorderSide(color: AppColors.darkBorder, width: 1),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: AppColors.darkBg,
+        elevation: 0,
+        indicatorColor: const Color(0xFF1E3A8A),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            );
+          }
+          return const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: AppColors.darkTextSecondary,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return const IconThemeData(color: Colors.white, size: 24);
+          }
+          return const IconThemeData(color: AppColors.darkTextSecondary, size: 24);
+        }),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: AppColors.accent,
+        foregroundColor: Colors.white,
+        elevation: 2,
+        focusElevation: 4,
+        hoverElevation: 4,
+        highlightElevation: 4,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: AppColors.darkSurfaceElevated,
+        modalBackgroundColor: AppColors.darkSurfaceElevated,
+        elevation: 4,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: AppColors.darkSurfaceElevated,
+        elevation: 6,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: AppColors.darkBorder, width: 1),
+        ),
+      ),
+      dividerColor: AppColors.darkBorder,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.iOS: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.macOS: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.linux: FadeUpwardsPageTransitionsBuilder(),
+        },
       ),
     );
   }

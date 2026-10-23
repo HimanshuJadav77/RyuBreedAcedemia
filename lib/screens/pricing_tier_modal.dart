@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../services/firebase_service.dart';
+import '../core/subscription/subscription_service.dart';
 
 class PricingTierModal extends StatefulWidget {
   final AppState state;
@@ -17,7 +19,7 @@ class _PricingTierModalState extends State<PricingTierModal> {
   late PlanTier _selectedPlan;
   bool _isAnnual = true;
 
-  late Razorpay _razorpay;
+  Razorpay? _razorpay;
 
   @override
   void initState() {
@@ -26,28 +28,72 @@ class _PricingTierModalState extends State<PricingTierModal> {
     _selectedPlan = widget.state.activePlan == PlanTier.free
         ? PlanTier.core99
         : widget.state.activePlan;
-    _razorpay = Razorpay();
-    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
-    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
-    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
+    if (!kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS)) {
+      _razorpay = Razorpay();
+      _razorpay!.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
+      _razorpay!.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
+      _razorpay!.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
+    }
   }
 
-  void _handlePaymentSuccess(PaymentSuccessResponse response) {
-    final paymentId = response.paymentId ?? 'PAY-${DateTime.now().millisecondsSinceEpoch}';
-    final planId = _selectedPlan == PlanTier.smart199 ? 'smart199' : 'core99';
+  void _handlePaymentSuccess(PaymentSuccessResponse response) async {
+    final paymentId = response.paymentId;
+    if (paymentId == null || paymentId.trim().isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.error,
+            content: Text('Payment verification failed: Missing transaction token.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
 
-    FirebaseService.instance.activateLicense(
-      instituteId: widget.state.instituteId,
-      planId: planId,
+    final isValid = await SubscriptionService.instance.verifyPaymentResponse(
       paymentId: paymentId,
-    ).then((licenseKey) {
+      orderId: response.orderId,
+      signature: response.signature,
+    );
+
+    if (!isValid) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.error,
+            content: Text('Payment verification rejected: Invalid payment signature.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    final planId = (_selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299) ? 'smart199' : 'core99';
+
+    try {
+      final licenseKey = await FirebaseService.instance.activateLicense(
+        instituteId: widget.state.instituteId,
+        planId: planId,
+        paymentId: paymentId,
+      );
       widget.state.activateSmartLicense(planId, licenseKey);
-      _showSuccessDialog(paymentId, licenseKey);
-    }).catchError((e) {
-      final fallbackKey = 'LIC-RYU-${planId.toUpperCase()}-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
-      widget.state.activateSmartLicense(planId, fallbackKey);
-      _showSuccessDialog(paymentId, fallbackKey);
-    });
+      await SubscriptionService.instance.fetchAndVerifyLicense(widget.state.instituteId);
+      if (mounted) {
+        _showSuccessDialog(paymentId, licenseKey);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.error,
+            content: Text('Payment registered, but cloud activation failed: $e. Contact support.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
   }
 
   void _handlePaymentError(PaymentFailureResponse response) {
@@ -120,7 +166,7 @@ class _PricingTierModalState extends State<PricingTierModal> {
 
   @override
   void dispose() {
-    _razorpay.clear();
+    _razorpay?.clear();
     super.dispose();
   }
 
@@ -128,15 +174,18 @@ class _PricingTierModalState extends State<PricingTierModal> {
   Widget build(BuildContext context) {
     final isDark = widget.state.isDarkMode;
 
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.82,
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurface : Colors.white,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      child: Column(
-        children: [
-          // Drag Handle
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640),
+        child: Container(
+          height: MediaQuery.of(context).size.height * 0.82,
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.darkSurface : Colors.white,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: Column(
+            children: [
+              // Drag Handle
           const SizedBox(height: 12),
           Container(
             width: 40,
@@ -207,7 +256,7 @@ class _PricingTierModalState extends State<PricingTierModal> {
                   const SizedBox(height: 6),
 
                   Text(
-                    'Choose the plan that best fits your coaching or institute operations.',
+                    'Select plan for your institute.',
                     style: TextStyle(
                       fontSize: 13,
                       color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
@@ -268,11 +317,11 @@ class _PricingTierModalState extends State<PricingTierModal> {
                     badgeText: 'STARTER',
                     highlightColor: AppColors.core99,
                     features: [
-                      'Student Profiles, Photos & Contact Details',
-                      'Batch Scheduling & Room Allocations',
-                      'Daily Attendance Tracking (P / A / L)',
-                      'Basic Fee Ledger & WhatsApp Receipts',
-                      'Institute Notice Board & Broadcasts',
+                      'Student profiles & records',
+                      'Batch scheduling & rooms',
+                      'Daily attendance tracking',
+                      'Fee ledger & receipts',
+                      'Notice board & broadcasts',
                     ],
                     isDark: isDark,
                   ),
@@ -286,12 +335,12 @@ class _PricingTierModalState extends State<PricingTierModal> {
                     badgeText: 'MOST POPULAR 🌟',
                     highlightColor: AppColors.smart199,
                     features: [
-                      'Everything in ₹99 Starter +',
-                      'Homework Submissions & PDF Materials',
-                      'Tests, Mark-sheets & Medal Rank Lists',
-                      'Student Progress Report Card Generator',
-                      'Parent & Student Dedicated Portal',
-                      'Weekly Timetable & Exportable Reports',
+                      'All Starter features included',
+                      'Homework & study materials',
+                      'Tests & ranking lists',
+                      'Progress report cards',
+                      'Parent & student portal',
+                      'Timetables & data reports',
                     ],
                     isDark: isDark,
                   ),
@@ -329,11 +378,13 @@ class _PricingTierModalState extends State<PricingTierModal> {
                       ),
                     ),
                     onPressed: () {
-                      var options = {
-                        'key': 'rzp_test_ThvdGsqh67jrBT',
-                        'amount': _isAnnual
-                            ? (_selectedPlan == PlanTier.smart199 ? 199000 : 99000)
-                            : (_selectedPlan == PlanTier.smart199 ? 19900 : 9900),
+                       const String razorpayKey = String.fromEnvironment('RAZORPAY_KEY', defaultValue: 'rzp_test_ThvdGsqh67jrBT');
+                       final isSmart = _selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299;
+                       var options = {
+                         'key': razorpayKey,
+                         'amount': _isAnnual
+                             ? (isSmart ? 190800 : 94800)
+                             : (isSmart ? 19900 : 9900),
                         'name': 'RyuBreed',
                         'description': 'Academia Subscription - ${_selectedPlan.title}',
                         'prefill': {
@@ -345,10 +396,22 @@ class _PricingTierModalState extends State<PricingTierModal> {
                         }
                       };
 
-                      try {
-                        _razorpay.open(options);
-                      } catch (e) {
-                        debugPrint("Error opening Razorpay: $e");
+                      if (_razorpay != null) {
+                        try {
+                          _razorpay!.open(options);
+                        } catch (e) {
+                          debugPrint("Error opening Razorpay: $e");
+                        }
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            backgroundColor: AppColors.accent,
+                            content: Text(
+                              'Razorpay mobile SDK is enabled on Android/iOS. For ${_selectedPlan.title} on Web/Desktop, contact institute licensing.',
+                            ),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
                       }
                     },
                     child: Row(
@@ -356,11 +419,14 @@ class _PricingTierModalState extends State<PricingTierModal> {
                       children: [
                         const Icon(Icons.payment_rounded, size: 18),
                         const SizedBox(width: 8),
-                        Text(
-                          'Subscribe & Pay (${_selectedPlan.title})',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
+                        Flexible(
+                          child: Text(
+                            'Subscribe (${_selectedPlan.title})',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
@@ -380,6 +446,8 @@ class _PricingTierModalState extends State<PricingTierModal> {
           ),
         ],
       ),
+    ),
+    ),
     );
   }
 

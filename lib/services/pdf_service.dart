@@ -691,6 +691,164 @@ class PdfService {
     );
   }
 
+  // -------------------------------------------------------------
+  // 3. INSTITUTE EXECUTIVE SUMMARY REPORT PDF
+  // -------------------------------------------------------------
+
+  Future<Uint8List> generateInstituteReportBytes({
+    required String instituteName,
+    required int totalStudents,
+    required int totalBatches,
+    required double totalFeeCollected,
+    required double totalFeeDue,
+    required double averageAttendancePct,
+    required List<BatchModel> batches,
+  }) async {
+    final pdf = pw.Document();
+    final reportDate = DateFormat('dd MMMM yyyy').format(DateTime.now());
+
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(36),
+        build: (pw.Context context) {
+          return pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Container(
+                padding: const pw.EdgeInsets.all(16),
+                decoration: pw.BoxDecoration(
+                  color: PdfColors.blue800,
+                  borderRadius: pw.BorderRadius.circular(8),
+                ),
+                child: pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text(
+                          instituteName.toUpperCase(),
+                          style: pw.TextStyle(
+                            fontSize: 18,
+                            fontWeight: pw.FontWeight.bold,
+                            color: PdfColors.white,
+                          ),
+                        ),
+                        pw.SizedBox(height: 4),
+                        pw.Text(
+                          'OFFICIAL EXECUTIVE SUMMARY & PERFORMANCE REPORT',
+                          style: pw.TextStyle(
+                            fontSize: 10,
+                            letterSpacing: 1.1,
+                            color: PdfColors.blue100,
+                          ),
+                        ),
+                      ],
+                    ),
+                    pw.Text(
+                      'Date: $reportDate',
+                      style: const pw.TextStyle(fontSize: 10, color: PdfColors.white),
+                    ),
+                  ],
+                ),
+              ),
+              pw.SizedBox(height: 20),
+
+              // KPI Metrics Row
+              pw.Container(
+                padding: const pw.EdgeInsets.all(12),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(color: PdfColors.grey300),
+                  borderRadius: pw.BorderRadius.circular(6),
+                ),
+                child: pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
+                  children: [
+                    _buildMetricBox('Total Students', '$totalStudents', PdfColors.blue900),
+                    _buildMetricBox('Active Batches', '$totalBatches', PdfColors.blue900),
+                    _buildMetricBox('Avg Attendance', '${averageAttendancePct.toStringAsFixed(1)}%', PdfColors.green800),
+                    _buildMetricBox('Fee Collected', 'INR ${totalFeeCollected.toStringAsFixed(0)}', PdfColors.green800),
+                    _buildMetricBox('Pending Dues', 'INR ${totalFeeDue.toStringAsFixed(0)}', PdfColors.red800),
+                  ],
+                ),
+              ),
+              pw.SizedBox(height: 24),
+
+              // Batches Breakdown Table
+              pw.Text(
+                'BATCH-WISE ENROLLMENT & UTILIZATION',
+                style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900),
+              ),
+              pw.SizedBox(height: 8),
+              pw.Table(
+                border: pw.TableBorder.all(color: PdfColors.grey300),
+                children: [
+                  pw.TableRow(
+                    decoration: const pw.BoxDecoration(color: PdfColors.grey200),
+                    children: [
+                      pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Batch Name', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+                      pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Subject', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+                      pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Teacher', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+                      pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Enrolled', textAlign: pw.TextAlign.center, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+                      pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('Capacity', textAlign: pw.TextAlign.center, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10))),
+                    ],
+                  ),
+                  for (final b in batches)
+                    pw.TableRow(
+                      children: [
+                        pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(b.name, style: const pw.TextStyle(fontSize: 9))),
+                        pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(b.subject, style: const pw.TextStyle(fontSize: 9))),
+                        pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text(b.teacher, style: const pw.TextStyle(fontSize: 9))),
+                        pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('${b.enrolled}', textAlign: pw.TextAlign.center, style: const pw.TextStyle(fontSize: 9))),
+                        pw.Padding(padding: const pw.EdgeInsets.all(6), child: pw.Text('${b.capacity}', textAlign: pw.TextAlign.center, style: const pw.TextStyle(fontSize: 9))),
+                      ],
+                    ),
+                ],
+              ),
+              pw.Spacer(),
+
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text('Authorized Head of Institute: $instituteName', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+                  pw.Text('Generated by RyuBreed Academia App', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey500)),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    return pdf.save();
+  }
+
+  Future<void> printOrShareInstituteReport({
+    required String instituteName,
+    required int totalStudents,
+    required int totalBatches,
+    required double totalFeeCollected,
+    required double totalFeeDue,
+    required double averageAttendancePct,
+    required List<BatchModel> batches,
+  }) async {
+    final bytes = await generateInstituteReportBytes(
+      instituteName: instituteName,
+      totalStudents: totalStudents,
+      totalBatches: totalBatches,
+      totalFeeCollected: totalFeeCollected,
+      totalFeeDue: totalFeeDue,
+      averageAttendancePct: averageAttendancePct,
+      batches: batches,
+    );
+
+    await Printing.sharePdf(
+      bytes: bytes,
+      filename: 'Institute_Performance_Report.pdf',
+    );
+  }
+
   // Helper row builder
   static pw.Widget _buildPdfRow(String label, String value) {
     return pw.Padding(

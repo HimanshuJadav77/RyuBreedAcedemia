@@ -1,0 +1,96 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import '../database/sqlite_service.dart';
+import '../models/staff_model.dart';
+
+/// Repository contract for managing institutional staff and faculty records.
+abstract class IStaffRepository {
+  Future<List<StaffModel>> getAllStaff();
+  Future<void> saveStaffList(List<StaffModel> staffList);
+  Future<void> addStaff(StaffModel staff);
+  Future<void> updateStaff(StaffModel staff);
+  Future<void> removeStaff(String staffId);
+}
+
+/// Concrete SQLite persistence implementation for StaffRepository.
+/// Stores directory serialized in the `Settings` table (`key = 'staff_directory'`).
+class StaffRepository implements IStaffRepository {
+  final SQLiteService _dbService;
+
+  StaffRepository({SQLiteService? dbService}) : _dbService = dbService ?? SQLiteService();
+
+  static const String _settingKey = 'staff_directory';
+
+  @override
+  Future<List<StaffModel>> getAllStaff() async {
+    try {
+      final rows = await _dbService.queryAll('Settings', where: 'key = ?', whereArgs: [_settingKey]);
+      if (rows.isNotEmpty && rows.first['value'] != null) {
+        final decoded = jsonDecode(rows.first['value'] as String) as List;
+        return decoded.map((e) => StaffModel(
+          id: e['id'] ?? '',
+          name: e['name'] ?? '',
+          email: e['email'] ?? '',
+          phone: e['phone'] ?? '',
+          role: e['role'] ?? 'teacher',
+          batchIds: List<String>.from(e['batchIds'] ?? []),
+          isActive: (e['isActive'] ?? true) as bool,
+          createdAt: DateTime.fromMillisecondsSinceEpoch(e['createdAt'] ?? 0),
+          deviceId: e['deviceId'],
+          lastLoginAt: e['lastLoginAt'] != null ? DateTime.fromMillisecondsSinceEpoch(e['lastLoginAt'] as int) : null,
+        )).toList();
+      }
+    } catch (e) {
+      debugPrint('Error reading staff directory from SQLite: $e');
+    }
+    return [];
+  }
+
+  @override
+  Future<void> saveStaffList(List<StaffModel> staffList) async {
+    try {
+      final serialized = jsonEncode(staffList.map((s) => {
+        'id': s.id,
+        'name': s.name,
+        'email': s.email,
+        'phone': s.phone,
+        'role': s.role,
+        'batchIds': s.batchIds,
+        'isActive': s.isActive,
+        'createdAt': s.createdAt.millisecondsSinceEpoch,
+        'deviceId': s.deviceId,
+        'lastLoginAt': s.lastLoginAt?.millisecondsSinceEpoch,
+      }).toList());
+
+      await _dbService.setSetting(_settingKey, serialized);
+    } catch (e) {
+      debugPrint('Error writing staff directory to SQLite: $e');
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> addStaff(StaffModel staff) async {
+    final current = await getAllStaff();
+    final updated = [...current, staff];
+    await saveStaffList(updated);
+  }
+
+  @override
+  Future<void> updateStaff(StaffModel staff) async {
+    final current = await getAllStaff();
+    final index = current.indexWhere((s) => s.id == staff.id);
+    if (index != -1) {
+      final updated = List<StaffModel>.from(current);
+      updated[index] = staff;
+      await saveStaffList(updated);
+    }
+  }
+
+  @override
+  Future<void> removeStaff(String staffId) async {
+    final current = await getAllStaff();
+    final updated = current.where((s) => s.id != staffId).toList();
+    await saveStaffList(updated);
+  }
+}

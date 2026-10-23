@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/firebase_service.dart';
 import '../state/app_state.dart';
+import '../sync/sync_manager.dart';
 import '../theme/app_theme.dart';
 import 'forgot_password_screen.dart';
 
@@ -23,6 +25,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   final _signInPasswordController = TextEditingController();
   bool _obscureSignInPassword = true;
   bool _rememberMe = true;
+  bool _restoreCloudDataOnLogin = true;
 
   // Register Controllers
   final _regNameController = TextEditingController();
@@ -110,7 +113,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       if (email == 'free@ryubreed.com') {
         uid = 'mock-free-id';
         instituteName = 'Mock Free Institute';
-        planTierStr = 'core99';
+        planTierStr = 'free';
         await Future.delayed(const Duration(milliseconds: 500));
       } else if (email == 'pro@ryubreed.com') {
         uid = 'mock-pro-id';
@@ -131,30 +134,31 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           );
         }
         uid = user.uid;
+        if (user.displayName != null && user.displayName!.isNotEmpty) {
+          instituteName = user.displayName!;
+        } else {
+          // Derive institute name from email if display name is unpopulated
+          final localPart = email.split('@').first;
+          instituteName = localPart.isNotEmpty
+              ? localPart[0].toUpperCase() + localPart.substring(1)
+              : 'RyuBreed Institute';
+        }
       }
       await _persistCredentials(email);
 
-      // Fetch dynamic profile & license from Firestore with fallback
-      final profile = await FirebaseService.instance.getInstituteProfile(uid);
-      final license = await FirebaseService.instance.fetchLicense(uid);
-
-      if (profile?['name'] != null) {
-        instituteName = profile?['name']?.toString() ?? instituteName;
-      }
-      final licenseKey = license?['licenseKey'] as String?;
-      if (license?['planId'] != null || profile?['planTier'] != null) {
-        planTierStr = license?['planId'] ?? profile?['planTier'] ?? planTierStr;
-      }
-      final plan = planTierStr == 'smart199' ? PlanTier.smart199 : PlanTier.core99;
+      final plan = (planTierStr == 'smart199' || planTierStr == 'smart299')
+          ? PlanTier.smart199
+          : (planTierStr == 'free' ? PlanTier.free : PlanTier.core99);
 
       if (mounted) {
+        final displayName = instituteName.isNotEmpty ? instituteName : 'Institute';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Row(
               children: [
                 const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
                 const SizedBox(width: 10),
-                Expanded(child: Text('Signed in successfully as $instituteName')),
+                Expanded(child: Text('Signed in successfully as $displayName')),
               ],
             ),
             backgroundColor: const Color(0xFF16A34A),
@@ -165,31 +169,52 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         );
       }
 
+      // Log in immediately so the UI transitions smoothly to the dashboard
       widget.state.loginInstitute(
         id: uid,
         name: instituteName,
         email: email,
-        licenseKey: licenseKey,
         plan: plan,
       );
 
-      // Load all Firestore collections in background so UI transitions immediately
-      widget.state.loadInstituteFromFirestore(uid).catchError((_) {});
+      // Restore existing cloud records in the background without delaying login
+      if (_restoreCloudDataOnLogin && uid.isNotEmpty && !uid.startsWith('mock-')) {
+        unawaited(() async {
+          try {
+            final syncResult = await SyncManager().pullInitialDataFromCloud(uid);
+            if (syncResult.recordsPulled > 0) {
+              debugPrint('Login cloud restore fetched ${syncResult.recordsPulled} records for $uid.');
+            }
+          } catch (e) {
+            debugPrint('Initial cloud restore error or skipped: $e');
+          }
+        }());
+      }
     } on FirebaseAuthException catch (e) {
+      debugPrint('FirebaseAuthException during sign in: [${e.code}] ${e.message}');
       setState(() {
-        if (e.code == 'user-not-found' || e.code == 'wrong-password' || e.code == 'invalid-credential') {
-          _errorMessage = 'Invalid email or password. Please verify your credentials.';
+        if (e.code == 'user-not-found') {
+          _errorMessage = 'No account found with this email. Please register your institute under the "Register Institute" tab.';
+        } else if (e.code == 'wrong-password') {
+          _errorMessage = 'Incorrect password. Please verify and try again or use Forgot Password.';
+        } else if (e.code == 'invalid-credential') {
+          _errorMessage = 'Invalid email or password. Please verify your credentials or register a new institute account.';
         } else if (e.code == 'invalid-email') {
           _errorMessage = 'The email address format is not valid.';
         } else if (e.code == 'user-disabled') {
           _errorMessage = 'This institute account has been disabled. Please contact support.';
         } else if (e.code == 'network-request-failed') {
           _errorMessage = 'Network connection failed. Please check your internet connection.';
+        } else if (e.code == 'operation-not-allowed') {
+          _errorMessage = 'Email/Password sign-in is disabled in Firebase console. Please enable Email/Password provider under Authentication.';
+        } else if (e.code == 'too-many-requests') {
+          _errorMessage = 'Too many failed login attempts. Please reset your password or try again later.';
         } else {
-          _errorMessage = e.message ?? 'Authentication failed. Please try again.';
+          _errorMessage = e.message ?? 'Authentication failed (${e.code}). Please try again.';
         }
       });
-    } catch (e) {
+    } catch (e, stack) {
+      debugPrint('General error during sign in: $e\n$stack');
       setState(() => _errorMessage = 'Authentication error: ${e.toString()}');
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -267,10 +292,8 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         email: email,
         plan: PlanTier.core99,
       );
-
-      // Async load in background (collections are fresh & empty for a new account)
-      widget.state.loadInstituteFromFirestore(uid).catchError((_) {});
     } on FirebaseAuthException catch (e) {
+      debugPrint('FirebaseAuthException during registration: [${e.code}] ${e.message}');
       setState(() {
         if (e.code == 'email-already-in-use') {
           _errorMessage = 'An account already exists with this email. We have switched you to Sign In.';
@@ -280,11 +303,16 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           _errorMessage = 'The password is too weak. Please use at least 6 characters.';
         } else if (e.code == 'invalid-email') {
           _errorMessage = 'The email address format is not valid.';
+        } else if (e.code == 'network-request-failed') {
+          _errorMessage = 'Network connection failed. Please check your internet connection.';
+        } else if (e.code == 'operation-not-allowed') {
+          _errorMessage = 'Email/Password registration is disabled in Firebase console. Please enable Email/Password provider under Authentication.';
         } else {
-          _errorMessage = e.message ?? 'Registration failed. Please try again.';
+          _errorMessage = e.message ?? 'Registration failed (${e.code}). Please try again.';
         }
       });
-    } catch (e) {
+    } catch (e, stack) {
+      debugPrint('General error during registration: $e\n$stack');
       setState(() => _errorMessage = 'Registration error: ${e.toString()}');
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -294,6 +322,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   @override
   Widget build(BuildContext context) {
     final isDark = widget.state.isDarkMode;
+    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isWide = screenWidth >= 960;
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -301,90 +333,305 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         child: Center(
           child: SingleChildScrollView(
             physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Top Official Header
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
+            padding: EdgeInsets.symmetric(
+              horizontal: isWide ? 40 : 20,
+              vertical: isWide ? 36 : 20,
+            ),
+            child: isWide
+                ? ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1080),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF2563EB), Color(0xFF38BDF8)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: AppColors.accent.withValues(alpha: 0.25),
-                                blurRadius: 10,
-                                offset: const Offset(0, 3),
-                              ),
-                            ],
-                          ),
-                          child: const Center(
-                            child: Text(
-                              'R',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w900,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
+                        // Left Pane: Hero Branding & Features
+                        Expanded(
+                          flex: 5,
+                          child: _buildDesktopHero(isDark),
                         ),
-                        const SizedBox(width: 8),
-                        const Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'RYUBREED',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 0.8,
-                                color: AppColors.accent,
-                              ),
-                            ),
-                            Text(
-                              'ACADEMIA SUITE',
-                              style: TextStyle(
-                                fontSize: 8.5,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.0,
-                                color: Colors.grey,
-                              ),
-                            ),
-                          ],
+                        const SizedBox(width: 48),
+                        // Right Pane: Max-width Constrained Auth Card
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 460),
+                          child: _buildAuthCard(isDark, borderColor, surfaceColor),
                         ),
                       ],
                     ),
+                  )
+                : ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 460),
+                    child: _buildAuthCard(isDark, borderColor, surfaceColor),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopHero(bool isDark) {
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF2563EB), Color(0xFF38BDF8)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.accent.withValues(alpha: 0.35),
+                      blurRadius: 14,
+                      offset: const Offset(0, 5),
+                    ),
+                  ],
+                ),
+                child: const Center(
+                  child: Text(
+                    'R',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'RYUBREED ACADEMIA',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.0,
+                      color: AppColors.accent,
+                    ),
+                  ),
+                  Text(
+                    'ENTERPRISE ACADEMIC MANAGEMENT SUITE',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.2,
+                      color: textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          Text(
+            'Smart, Offline-First Institute Management',
+            style: TextStyle(
+              fontSize: 30,
+              fontWeight: FontWeight.w900,
+              color: textPrimary,
+              letterSpacing: -0.6,
+              height: 1.2,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Engineered for modern coaching centers, academies, and private schools. Enjoy zero-latency local operations with seamless background cloud synchronization.',
+            style: TextStyle(
+              fontSize: 14,
+              color: textSecondary,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 24),
+          _buildHeroFeature(
+            icon: Icons.offline_bolt_rounded,
+            title: 'Offline-First Local SQLite Database',
+            desc: 'Zero-latency local operations. Access student records, attendance, and fees anytime without internet.',
+            isDark: isDark,
+          ),
+          const SizedBox(height: 14),
+          _buildHeroFeature(
+            icon: Icons.checklist_rtl_rounded,
+            title: 'Automated Attendance & WhatsApp Alerts',
+            desc: 'Quick class roll-call with automated sequential parent WhatsApp notifications and retry queues.',
+            isDark: isDark,
+          ),
+          const SizedBox(height: 14),
+          _buildHeroFeature(
+            icon: Icons.account_balance_wallet_rounded,
+            title: 'Fee Collection & GST PDF Receipts',
+            desc: 'Track outstanding dues, collect fees with Razorpay, and print official branded PDF invoices.',
+            isDark: isDark,
+          ),
+          const SizedBox(height: 20),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.accent.withValues(alpha: 0.2)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.verified_user_rounded, color: AppColors.accent, size: 16),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Enterprise-grade security with role-based access control',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeroFeature({
+    required IconData icon,
+    required String title,
+    required String desc,
+    required bool isDark,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(7),
+          decoration: BoxDecoration(
+            color: AppColors.accent.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Icon(icon, color: AppColors.accent, size: 18),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                ),
+              ),
+              const SizedBox(height: 1),
+              Text(
+                desc,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                  height: 1.3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAuthCard(bool isDark, Color borderColor, Color surfaceColor) {
+    return Container(
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: borderColor),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.05),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Top Official Header
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      width: 32,
+                      height: 32,
                       decoration: BoxDecoration(
-                        color: AppColors.accentLight,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppColors.accentSubtle),
+                        shape: BoxShape.circle,
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF2563EB), Color(0xFF38BDF8)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.accent.withValues(alpha: 0.25),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
                       ),
-                      child: const Row(
+                      child: const Center(
+                        child: Text(
+                          'R',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.shield_rounded, size: 12, color: AppColors.accent),
-                          SizedBox(width: 4),
                           Text(
-                            'OFFICIAL PORTAL',
+                            'RYUBREED',
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.6,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.8,
                               color: AppColors.accent,
+                            ),
+                          ),
+                          Text(
+                            'ACADEMIA SUITE',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 8,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.0,
+                              color: Colors.grey,
                             ),
                           ),
                         ],
@@ -392,99 +639,130 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                     ),
                   ],
                 ),
-
-                const SizedBox(height: 28),
-
-                // Title and Subtitle
-                Text(
-                  'Institute Portal',
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.5,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: AppColors.accentLight,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.accentSubtle),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  'Sign in to manage students, batches, cloud attendance, and fees.',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                    height: 1.3,
-                  ),
-                ),
-
-                const SizedBox(height: 22),
-
-                // Segmented Tab for Sign In / Register
-                Container(
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
-                  ),
-                  child: TabBar(
-                    controller: _tabController,
-                    indicator: BoxDecoration(
-                      color: AppColors.accent,
-                      borderRadius: BorderRadius.circular(10),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.shield_rounded, size: 11, color: AppColors.accent),
+                    SizedBox(width: 4),
+                    Text(
+                      'OFFICIAL PORTAL',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: AppColors.accent,
+                      ),
                     ),
-                    indicatorSize: TabBarIndicatorSize.tab,
-                    dividerColor: Colors.transparent,
-                    labelColor: Colors.white,
-                    unselectedLabelColor: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                    labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                    tabs: const [
-                      Tab(text: 'Sign In'),
-                      Tab(text: 'Register Institute'),
-                    ],
-                  ),
+                  ],
                 ),
+              ),
+            ],
+          ),
 
-                if (_errorMessage != null) ...[
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade50,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.red.shade200),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(Icons.error_outline_rounded, color: Colors.red, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _errorMessage!,
-                            style: TextStyle(color: Colors.red.shade900, fontSize: 12.5),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+          const SizedBox(height: 18),
 
-                const SizedBox(height: 16),
+          // Title and Subtitle
+          Text(
+            'Institute Portal',
+            style: TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -0.5,
+              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            'Sign in to manage students, batches, cloud attendance, and fees.',
+            style: TextStyle(
+              fontSize: 12.5,
+              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+              height: 1.3,
+            ),
+          ),
 
-                // Tab View Forms
-                SizedBox(
-                  height: 430,
-                  child: TabBarView(
-                    controller: _tabController,
-                    children: [
-                      _buildSignInTab(isDark),
-                      _buildRegisterTab(isDark),
-                    ],
-                  ),
-                ),
+          const SizedBox(height: 18),
+
+          // Segmented Tab for Sign In / Register
+          Container(
+            height: 44,
+            decoration: BoxDecoration(
+              color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+            ),
+            child: TabBar(
+              controller: _tabController,
+              indicator: BoxDecoration(
+                color: AppColors.accent,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              indicatorSize: TabBarIndicatorSize.tab,
+              dividerColor: Colors.transparent,
+              labelColor: Colors.white,
+              unselectedLabelColor: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+              labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+              tabs: const [
+                Tab(text: 'Sign In'),
+                Tab(text: 'Register Institute'),
               ],
             ),
           ),
-        ),
+
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.red.shade50,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.red.shade200),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.error_outline_rounded, color: Colors.red, size: 16),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _errorMessage!,
+                      style: TextStyle(color: Colors.red.shade900, fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 14),
+
+          // Tab View Forms
+          AnimatedBuilder(
+            animation: _tabController,
+            builder: (context, _) {
+              final tabHeight = _tabController.index == 0 ? 460.0 : 530.0;
+              return SizedBox(
+                height: tabHeight,
+                child: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildSignInTab(isDark),
+                    _buildRegisterTab(isDark),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }
@@ -493,117 +771,164 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   // Sign In Tab UI
   // -------------------------------------------------------------
   Widget _buildSignInTab(bool isDark) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 8),
-        _buildLabel('Institute Email', isDark),
-        const SizedBox(height: 6),
-        TextField(
-          controller: _signInEmailController,
-          keyboardType: TextInputType.emailAddress,
-          decoration: _inputDecoration('Enter registered institute email', Icons.email_outlined, isDark),
-        ),
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 8),
+          _buildLabel('Institute Email', isDark),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _signInEmailController,
+            keyboardType: TextInputType.emailAddress,
+            decoration: _inputDecoration('Enter registered institute email', Icons.email_outlined, isDark),
+          ),
 
-        const SizedBox(height: 14),
+          const SizedBox(height: 14),
 
-        _buildLabel('Password', isDark),
-        const SizedBox(height: 6),
-        TextField(
-          controller: _signInPasswordController,
-          obscureText: _obscureSignInPassword,
-          decoration: _inputDecoration(
-            'Enter your password',
-            Icons.lock_outline_rounded,
-            isDark,
-            suffixIcon: IconButton(
-              icon: Icon(
-                _obscureSignInPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded,
-                size: 18,
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+          _buildLabel('Password', isDark),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _signInPasswordController,
+            obscureText: _obscureSignInPassword,
+            decoration: _inputDecoration(
+              'Enter your password',
+              Icons.lock_outline_rounded,
+              isDark,
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscureSignInPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                  size: 18,
+                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                ),
+                onPressed: () => setState(() => _obscureSignInPassword = !_obscureSignInPassword),
               ),
-              onPressed: () => setState(() => _obscureSignInPassword = !_obscureSignInPassword),
             ),
           ),
-        ),
 
-        const SizedBox(height: 12),
+          const SizedBox(height: 12),
 
-        // Remember Me & Forgot Password
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: Checkbox(
-                    value: _rememberMe,
-                    activeColor: AppColors.accent,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                    onChanged: (val) => setState(() => _rememberMe = val ?? true),
+          // Remember Me & Forgot Password
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: Checkbox(
+                      value: _rememberMe,
+                      activeColor: AppColors.accent,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                      onChanged: (val) => setState(() => _rememberMe = val ?? true),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Remember Me',
+                  const SizedBox(width: 6),
+                  Text(
+                    'Remember Me',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              GestureDetector(
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => ForgotPasswordScreen(isDark: isDark)),
+                  );
+                },
+                child: const Text(
+                  'Forgot Password?',
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.accent,
                   ),
-                ),
-              ],
-            ),
-            GestureDetector(
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => ForgotPasswordScreen(isDark: isDark)),
-                );
-              },
-              child: const Text(
-                'Forgot Password?',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.accent,
                 ),
               ),
-            ),
-          ],
-        ),
-
-        const SizedBox(height: 24),
-
-        // Sign In Button
-        SizedBox(
-          width: double.infinity,
-          height: 48,
-          child: ElevatedButton(
-            onPressed: _isLoading ? null : _handleSignIn,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accent,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              elevation: 0,
-            ),
-            child: _isLoading
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.2),
-                  )
-                : const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text('Sign In to Institute', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
-                      SizedBox(width: 8),
-                      Icon(Icons.arrow_forward_rounded, size: 17),
-                    ],
-                  ),
+            ],
           ),
-        ),
-      ],
+
+          const SizedBox(height: 10),
+
+          // Fetch / Restore initial cloud data option
+          Row(
+            children: [
+              SizedBox(
+                width: 22,
+                height: 22,
+                child: Checkbox(
+                  value: _restoreCloudDataOnLogin,
+                  activeColor: AppColors.accent,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                  onChanged: (val) => setState(() => _restoreCloudDataOnLogin = val ?? true),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => _restoreCloudDataOnLogin = !_restoreCloudDataOnLogin),
+                  child: Text(
+                    'Restore existing institute data from cloud',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 20),
+
+          // Sign In Button
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton(
+              onPressed: _isLoading ? null : _handleSignIn,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                elevation: 0,
+              ),
+              child: _isLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.2),
+                    )
+                  : const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'Sign In to Institute',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        SizedBox(width: 8),
+                        Icon(Icons.arrow_forward_rounded, size: 17),
+                      ],
+                    ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+      ),
     );
   }
 
@@ -698,8 +1023,15 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                     )
                   : const Row(
                       mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('Create Institute Account', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
+                        Flexible(
+                          child: Text(
+                            'Create Institute Account',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
                         SizedBox(width: 8),
                         Icon(Icons.arrow_forward_rounded, size: 17),
                       ],

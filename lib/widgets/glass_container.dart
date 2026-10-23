@@ -1,6 +1,8 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../theme/app_theme.dart';
 
+/// Clean, high-performance Material 3 container replacing legacy heavy blur effects.
+/// Follows Google-app simplicity with flat/subtle elevation, clean borders, and accessible contrast.
 class GlassContainer extends StatelessWidget {
   final Widget child;
   final double width;
@@ -9,69 +11,41 @@ class GlassContainer extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final EdgeInsetsGeometry? margin;
   final bool isDark;
+  final Color? borderColor;
+  final double? borderWidth;
 
   const GlassContainer({
     super.key,
     required this.child,
     this.width = double.infinity,
     this.height = double.infinity,
-    this.borderRadius = 24.0,
+    this.borderRadius = 12.0,
     this.padding,
     this.margin,
     this.isDark = false,
+    this.borderColor,
+    this.borderWidth,
   });
 
   @override
   Widget build(BuildContext context) {
+    final effectiveBorderColor = borderColor ?? (isDark ? AppColors.darkBorder : AppColors.lightBorder);
+    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
+
     return Container(
       width: width == double.infinity ? null : width,
       height: height == double.infinity ? null : height,
       margin: margin,
+      padding: padding,
       decoration: BoxDecoration(
+        color: surfaceColor,
         borderRadius: BorderRadius.circular(borderRadius),
-        boxShadow: [
-          BoxShadow(
-            color: isDark ? Colors.black.withValues(alpha: 0.3) : Colors.black.withValues(alpha: 0.05),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(borderRadius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 15.0, sigmaY: 15.0),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: isDark 
-                  ? Colors.white.withValues(alpha: 0.05) 
-                  : Colors.white.withValues(alpha: 0.7),
-              borderRadius: BorderRadius.circular(borderRadius),
-              border: Border.all(
-                color: isDark 
-                    ? Colors.white.withValues(alpha: 0.1) 
-                    : Colors.white.withValues(alpha: 0.5),
-                width: 1.5,
-              ),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: isDark
-                    ? [
-                        Colors.white.withValues(alpha: 0.1),
-                        Colors.white.withValues(alpha: 0.02),
-                      ]
-                    : [
-                        Colors.white.withValues(alpha: 0.8),
-                        Colors.white.withValues(alpha: 0.3),
-                      ],
-              ),
-            ),
-            child: child,
-          ),
+        border: Border.all(
+          color: effectiveBorderColor,
+          width: borderWidth ?? 1.0,
         ),
       ),
+      child: child,
     );
   }
 }

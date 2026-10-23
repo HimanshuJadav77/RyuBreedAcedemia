@@ -1,0 +1,566 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../providers/app_providers.dart';
+import '../../../theme/app_theme.dart';
+import '../../../core/ui/empty_view.dart';
+import '../../../core/ui/loading_view.dart';
+import '../../../core/ui/error_view.dart';
+
+/// Clean Material 3 Dashboard Screen.
+/// Connects directly to verified Riverpod providers and SQLite state.
+class DashboardScreen extends ConsumerWidget {
+  final void Function(int tabIndex)? onNavigateTab;
+
+  const DashboardScreen({
+    super.key,
+    this.onNavigateTab,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+
+    // Real verified Riverpod providers
+    final totalStudents = ref.watch(studentsCountProvider);
+    final totalBatches = ref.watch(batchesCountProvider);
+    final presentStudents = ref.watch(presentStudentsCountProvider);
+    final totalFeePaid = ref.watch(totalFeePaidProvider);
+    final totalFeeDue = ref.watch(totalFeeDueProvider);
+    final batchesAsync = ref.watch(batchesProvider);
+
+    final attendancePct = totalStudents > 0 
+        ? ((presentStudents / totalStudents) * 100).toInt() 
+        : 0;
+
+    return Scaffold(
+      body: RefreshIndicator(
+        onRefresh: () async {
+          ref.invalidate(studentsProvider);
+          ref.invalidate(batchesProvider);
+          ref.invalidate(attendanceRecordsProvider);
+          ref.invalidate(feePaymentsProvider);
+        },
+        color: AppColors.accent,
+        child: ListView(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+          children: [
+            // Welcome & Operational Subtitle
+            Text(
+              'Operational Overview',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: textPrimary,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Real-time classroom activity and institute statistics',
+              style: TextStyle(
+                fontSize: 13,
+                color: textSecondary,
+              ),
+            ),
+            const SizedBox(height: 20),
+
+            // 4 Compact Operational Metric Cards (2x2 Grid)
+            _buildMetricGrid(
+              context,
+              isDark: isDark,
+              surfaceColor: surfaceColor,
+              borderColor: borderColor,
+              textPrimary: textPrimary,
+              textSecondary: textSecondary,
+              totalStudents: totalStudents,
+              totalBatches: totalBatches,
+              presentStudents: presentStudents,
+              attendancePct: attendancePct,
+              totalFeePaid: totalFeePaid,
+              totalFeeDue: totalFeeDue,
+            ),
+
+            const SizedBox(height: 24),
+
+            // Quick Actions Section
+            Text(
+              'Quick Actions',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: textPrimary,
+              ),
+            ),
+            const SizedBox(height: 12),
+            _buildQuickActionsRow(context, isDark, borderColor),
+
+            const SizedBox(height: 28),
+
+            // Today's Batch Schedule Section Header
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    "Today's Batch Schedule",
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: textPrimary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (totalBatches > 0)
+                  TextButton(
+                    onPressed: () => onNavigateTab?.call(2), // Batches tab
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.accent,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('View All Batches'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+
+            // Batches List from batchesAsync provider
+            batchesAsync.when(
+              loading: () => const SizedBox(
+                height: 140,
+                child: LoadingView(message: 'Loading schedule...'),
+              ),
+              error: (err, _) => SizedBox(
+                height: 140,
+                child: ErrorView(
+                  message: 'Failed to load schedule: $err',
+                  onRetry: () => ref.refresh(batchesProvider),
+                ),
+              ),
+              data: (batches) {
+                if (batches.isEmpty) {
+                  return Card(
+                    color: surfaceColor,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: borderColor),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: EmptyView(
+                        icon: Icons.calendar_today_outlined,
+                        title: 'No Batches Scheduled',
+                        subtitle: 'Create classroom batches to track attendance & timings.',
+                        actionLabel: 'Create Batch',
+                        onAction: () => onNavigateTab?.call(2),
+                      ),
+                    ),
+                  );
+                }
+
+                // Show up to 3 batches
+                return Column(
+                  children: batches.take(3).map((batch) {
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      color: surfaceColor,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: borderColor),
+                      ),
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                        leading: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(
+                            Icons.access_time_rounded,
+                            color: AppColors.accent,
+                            size: 22,
+                          ),
+                        ),
+                        title: Text(
+                          batch.name,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: textPrimary,
+                          ),
+                        ),
+                        subtitle: Text(
+                          '${batch.subject} • ${batch.time.isNotEmpty ? batch.time : "Timing unset"} • ${batch.room.isNotEmpty ? batch.room : "Room unset"}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: textSecondary,
+                          ),
+                        ),
+                        trailing: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: borderColor),
+                          ),
+                          child: Text(
+                            '${batch.enrolled}/${batch.capacity}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: textPrimary,
+                            ),
+                          ),
+                        ),
+                        onTap: () => onNavigateTab?.call(2),
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
+
+            const SizedBox(height: 24),
+
+            // Pending Items Card
+            Card(
+              color: surfaceColor,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: borderColor),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.pending_actions_rounded,
+                          size: 20,
+                          color: AppColors.accent,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Action Items & Sync',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _buildPendingItemRow(
+                      icon: Icons.payments_outlined,
+                      label: 'Pending Fee Dues',
+                      value: '₹${totalFeeDue.toInt()}',
+                      textPrimary: textPrimary,
+                      textSecondary: textSecondary,
+                      onTap: () => onNavigateTab?.call(4), // Fees
+                    ),
+                    const Divider(height: 16),
+                    _buildPendingItemRow(
+                      icon: Icons.how_to_reg_outlined,
+                      label: "Today's Attendance Status",
+                      value: presentStudents > 0 ? '$presentStudents Marked' : 'Not marked yet',
+                      textPrimary: textPrimary,
+                      textSecondary: textSecondary,
+                      onTap: () => onNavigateTab?.call(3), // Attendance
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMetricGrid(
+    BuildContext context, {
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color textPrimary,
+    required Color textSecondary,
+    required int totalStudents,
+    required int totalBatches,
+    required int presentStudents,
+    required int attendancePct,
+    required double totalFeePaid,
+    required double totalFeeDue,
+  }) {
+    final isWide = MediaQuery.sizeOf(context).width >= 900;
+
+    final studentCard = _buildMetricCard(
+      title: 'Students',
+      value: '$totalStudents',
+      subtitle: 'Total Enrolled',
+      icon: Icons.people_outline,
+      surfaceColor: surfaceColor,
+      borderColor: borderColor,
+      textPrimary: textPrimary,
+      textSecondary: textSecondary,
+      onTap: () => onNavigateTab?.call(1),
+    );
+
+    final batchCard = _buildMetricCard(
+      title: 'Batches',
+      value: '$totalBatches',
+      subtitle: 'Active Classrooms',
+      icon: Icons.menu_book_outlined,
+      surfaceColor: surfaceColor,
+      borderColor: borderColor,
+      textPrimary: textPrimary,
+      textSecondary: textSecondary,
+      onTap: () => onNavigateTab?.call(2),
+    );
+
+    final attendanceCard = _buildMetricCard(
+      title: 'Attendance',
+      value: '$attendancePct%',
+      subtitle: '$presentStudents Present Today',
+      icon: Icons.event_available_outlined,
+      surfaceColor: surfaceColor,
+      borderColor: borderColor,
+      textPrimary: textPrimary,
+      textSecondary: textSecondary,
+      onTap: () => onNavigateTab?.call(3),
+    );
+
+    final feesCard = _buildMetricCard(
+      title: 'Fees Collected',
+      value: '₹${totalFeePaid.toInt()}',
+      subtitle: 'Due: ₹${totalFeeDue.toInt()}',
+      icon: Icons.account_balance_wallet_outlined,
+      surfaceColor: surfaceColor,
+      borderColor: borderColor,
+      textPrimary: textPrimary,
+      textSecondary: textSecondary,
+      onTap: () => onNavigateTab?.call(4),
+    );
+
+    if (isWide) {
+      return Row(
+        children: [
+          Expanded(child: studentCard),
+          const SizedBox(width: 12),
+          Expanded(child: batchCard),
+          const SizedBox(width: 12),
+          Expanded(child: attendanceCard),
+          const SizedBox(width: 12),
+          Expanded(child: feesCard),
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(child: studentCard),
+            const SizedBox(width: 12),
+            Expanded(child: batchCard),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(child: attendanceCard),
+            const SizedBox(width: 12),
+            Expanded(child: feesCard),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMetricCard({
+    required String title,
+    required String value,
+    required String subtitle,
+    required IconData icon,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color textPrimary,
+    required Color textSecondary,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Card(
+        color: surfaceColor,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: borderColor, width: 1),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(14.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    icon,
+                    size: 18,
+                    color: AppColors.accent,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: textPrimary,
+                  letterSpacing: -0.5,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w400,
+                  color: textSecondary,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuickActionsRow(BuildContext context, bool isDark, Color borderColor) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(
+        children: [
+          _buildActionChip(
+            label: 'Mark Attendance',
+            icon: Icons.checklist_rounded,
+            onTap: () => onNavigateTab?.call(3),
+            borderColor: borderColor,
+          ),
+          const SizedBox(width: 8),
+          _buildActionChip(
+            label: 'Collect Fee',
+            icon: Icons.currency_rupee_rounded,
+            onTap: () => onNavigateTab?.call(4),
+            borderColor: borderColor,
+          ),
+          const SizedBox(width: 8),
+          _buildActionChip(
+            label: 'Add Student',
+            icon: Icons.person_add_outlined,
+            onTap: () => onNavigateTab?.call(1),
+            borderColor: borderColor,
+          ),
+          const SizedBox(width: 8),
+          _buildActionChip(
+            label: 'Add Batch',
+            icon: Icons.create_new_folder_outlined,
+            onTap: () => onNavigateTab?.call(2),
+            borderColor: borderColor,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionChip({
+    required String label,
+    required IconData icon,
+    required VoidCallback onTap,
+    required Color borderColor,
+  }) {
+    return ActionChip(
+      avatar: Icon(icon, size: 16, color: AppColors.accent),
+      label: Text(label),
+      labelStyle: const TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+      ),
+      side: BorderSide(color: borderColor),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+      ),
+      onPressed: onTap,
+    );
+  }
+
+  Widget _buildPendingItemRow({
+    required IconData icon,
+    required String label,
+    required String value,
+    required Color textPrimary,
+    required Color textSecondary,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: textSecondary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: textPrimary,
+                ),
+              ),
+            ),
+            Text(
+              value,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppColors.accent,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right, size: 16, color: textSecondary),
+          ],
+        ),
+      ),
+    );
+  }
+}

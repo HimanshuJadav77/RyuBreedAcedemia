@@ -2,155 +2,34 @@ import 'dart:math';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../services/firebase_service.dart';
 import '../database/sqlite_service.dart';
+// Modular Domain Models & Subscription Exports
+export '../core/subscription/subscription_model.dart' show PlanTier, PlanTierConfig, FeatureKey, SubscriptionModel;
+export '../models/portal_user_model.dart';
+export '../models/student_model.dart';
+export '../models/batch_model.dart';
+export '../models/homework_model.dart';
+export '../models/test_model.dart';
+export '../models/notice_model.dart';
+export '../models/fee_model.dart';
+export '../models/attendance_model.dart';
+export '../models/staff_model.dart';
+export '../models/holiday_model.dart';
+export '../models/academic_content_model.dart';
 
-enum UserRole {
-  admin('Institute Admin', 'Full Access & Owner Tools', Icons.admin_panel_settings_rounded),
-  teacher('Faculty / Teacher', 'Classroom & Toolkit', Icons.school_rounded),
-  student('Student', 'Homework, Tests & Attendance', Icons.person_rounded),
-  parent('Parent / Guardian', 'Fee Status & Ward Tracking', Icons.family_restroom_rounded);
-
-  final String label;
-  final String description;
-  final IconData icon;
-  const UserRole(this.label, this.description, this.icon);
-}
-
-enum PlanTier {
-  free('Free', 'Local Only', Color(0xFF6B7280)),
-  core99('₹99 Starter', 'Core Operations', Color(0xFF10B981)),
-  smart199('₹199 Smart', 'Teaching & Reports Hub', Color(0xFF2563EB));
-
-  final String title;
-  final String tag;
-  final Color color;
-  const PlanTier(this.title, this.tag, this.color);
-}
-
-class StudentModel {
-  final String id;
-  final String name;
-  final String batch;
-  final String rollNo;
-  final String phone;
-  final String parentName;
-  final String parentPhone;
-  final double attendancePct;
-  final double feeDue;
-  final double feePaid;
-  final String status; // Active / Inactive
-  String attendanceToday; // Present / Absent / Late
-  final String avatarUrl;
-  final String recentRank;
-
-  StudentModel({
-    required this.id,
-    required this.name,
-    required this.batch,
-    required this.rollNo,
-    required this.phone,
-    required this.parentName,
-    required this.parentPhone,
-    required this.attendancePct,
-    required this.feeDue,
-    required this.feePaid,
-    this.status = 'Active',
-    this.attendanceToday = 'Present',
-    required this.avatarUrl,
-    required this.recentRank,
-  });
-}
-
-class BatchModel {
-  final String id;
-  final String name;
-  final String subject;
-  final String time;
-  final String room;
-  final int capacity;
-  final int enrolled;
-  final String teacher;
-  final Color badgeColor;
-
-  BatchModel({
-    required this.id,
-    required this.name,
-    required this.subject,
-    required this.time,
-    required this.room,
-    required this.capacity,
-    required this.enrolled,
-    required this.teacher,
-    required this.badgeColor,
-  });
-}
-
-class HomeworkModel {
-  final String id;
-  final String title;
-  final String batch;
-  final String subject;
-  final String deadline;
-  final int submitted;
-  final int total;
-  final List<String> attachments;
-  final bool isCompleted;
-
-  HomeworkModel({
-    required this.id,
-    required this.title,
-    required this.batch,
-    required this.subject,
-    required this.deadline,
-    required this.submitted,
-    required this.total,
-    required this.attachments,
-    this.isCompleted = false,
-  });
-}
-
-class TestModel {
-  final String id;
-  final String title;
-  final String subject;
-  final String batch;
-  final String date;
-  final int totalMarks;
-  final double avgScore;
-  final String topPerformer;
-  final String status;
-
-  TestModel({
-    required this.id,
-    required this.title,
-    required this.subject,
-    required this.batch,
-    required this.date,
-    required this.totalMarks,
-    required this.avgScore,
-    required this.topPerformer,
-    required this.status,
-  });
-}
-
-class NoticeModel {
-  final String id;
-  final String title;
-  final String message;
-  final String date;
-  final String target;
-  final bool isUrgent;
-
-  NoticeModel({
-    required this.id,
-    required this.title,
-    required this.message,
-    required this.date,
-    required this.target,
-    this.isUrgent = false,
-  });
-}
+import '../core/subscription/subscription_model.dart';
+import '../models/portal_user_model.dart';
+import '../models/student_model.dart';
+import '../models/batch_model.dart';
+import '../models/homework_model.dart';
+import '../models/test_model.dart';
+import '../models/notice_model.dart';
+import '../models/fee_model.dart';
+import '../models/attendance_model.dart';
+import '../models/staff_model.dart';
+import '../models/holiday_model.dart';
 
 class AppState extends ChangeNotifier {
   // Theme state (Default White/Light Theme)
@@ -159,16 +38,19 @@ class AppState extends ChangeNotifier {
   bool get isDarkMode => _themeMode == ThemeMode.dark;
 
   void toggleTheme() {
-    _themeMode = _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+    _themeMode = _themeMode == ThemeMode.dark
+        ? ThemeMode.light
+        : ThemeMode.dark;
     notifyListeners();
   }
 
-  // Active Role & Auth State (Role is locked to Institute Admin)
+  // Active Role & Auth State
   UserRole _currentRole = UserRole.admin;
   UserRole get currentRole => _currentRole;
   bool _isLoggedIn = false;
   bool get isLoggedIn => _isLoggedIn;
 
+  // Institute Admin Auth
   String _instituteId = '';
   String get instituteId => _instituteId;
 
@@ -181,14 +63,36 @@ class AppState extends ChangeNotifier {
   String? _licenseKey;
   String? get licenseKey => _licenseKey;
 
+  // Parent/Student Portal Auth
+  PortalUser? _portalUser;
+  PortalUser? get portalUser => _portalUser;
+  bool _isPortalLoggedIn = false;
+  bool get isPortalLoggedIn => _isPortalLoggedIn;
+
   void setRole(UserRole role) {
-    _currentRole = UserRole.admin; // Scoped strictly to Institute Admin
+    _currentRole = role;
     notifyListeners();
   }
 
   void login(UserRole role) {
-    _currentRole = UserRole.admin;
+    _currentRole = role;
     _isLoggedIn = true;
+    notifyListeners();
+  }
+
+  void loginPortalUser(PortalUser user) {
+    _portalUser = user;
+    _currentRole = user.role;
+    _isPortalLoggedIn = true;
+    _isLoggedIn = true;
+    notifyListeners();
+  }
+
+  void logoutPortal() {
+    _portalUser = null;
+    _isPortalLoggedIn = false;
+    _isLoggedIn = false;
+    _currentRole = UserRole.admin;
     notifyListeners();
   }
 
@@ -209,6 +113,13 @@ class AppState extends ChangeNotifier {
     }
     _isLoggedIn = true;
     notifyListeners();
+    loadDataFromLocalSQLite();
+  }
+
+  void updateInstituteProfile({String? name, String? email}) {
+    if (name != null && name.isNotEmpty) _instituteName = name;
+    if (email != null && email.isNotEmpty) _instituteEmail = email;
+    notifyListeners();
   }
 
   void logout() {
@@ -223,6 +134,9 @@ class AppState extends ChangeNotifier {
     _homeworks.clear();
     _tests.clear();
     _notices.clear();
+    _feeStructures.clear();
+    _feePayments.clear();
+    _attendanceRecords.clear();
     _pendingChangesCount = 0;
     _lastSyncedAt = null;
     _pickedStudent = 'Tap to Pick!';
@@ -230,15 +144,163 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Plan Tier (Free → ₹99 Starter → ₹199 Smart)
+  /// Delete student with password verification (Firebase re-auth)
+  Future<bool> deleteStudentWithPassword({
+    required String studentId,
+    required String password,
+    required BuildContext context,
+  }) async {
+    if (_instituteEmail.isEmpty || _instituteId.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Institute not logged in'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return false;
+    }
+
+    try {
+      // Re-authenticate with Firebase
+      final credential = EmailAuthProvider.credential(
+        email: _instituteEmail,
+        password: password,
+      );
+      await FirebaseAuth.instance.currentUser?.reauthenticateWithCredential(
+        credential,
+      );
+
+      // Find student to get batch for enrolled count update
+      final studentIndex = _students.indexWhere((s) => s.id == studentId);
+      if (studentIndex == -1) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Student not found locally'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return false;
+      }
+      final studentBatch = _students[studentIndex].batch;
+
+      // Delete from local state
+      _students.removeAt(studentIndex);
+
+      // Update batch enrolled count
+      final batchIndex = _batches.indexWhere((b) => b.name == studentBatch);
+      if (batchIndex != -1 && _batches[batchIndex].enrolled > 0) {
+        _batches[batchIndex] = BatchModel(
+          id: _batches[batchIndex].id,
+          name: _batches[batchIndex].name,
+          subject: _batches[batchIndex].subject,
+          time: _batches[batchIndex].time,
+          room: _batches[batchIndex].room,
+          capacity: _batches[batchIndex].capacity,
+          enrolled: _batches[batchIndex].enrolled - 1,
+          teacher: _batches[batchIndex].teacher,
+          badgeColor: _batches[batchIndex].badgeColor,
+        );
+      }
+
+      notifyListeners();
+
+      // Delete from SQLite
+      await SQLiteService()
+          .delete('Students', 'id', studentId)
+          .catchError((_) => 0);
+
+      // Mark for Firestore sync (will be deleted on next manual sync)
+      // We store a tombstone in SyncLogs or use a deleted flag
+      await SQLiteService()
+          .insert('DeletedRecords', {
+            'tableName': 'Students',
+            'recordId': studentId,
+            'instituteId': _instituteId,
+            'deletedAt': DateTime.now().millisecondsSinceEpoch,
+          })
+          .catchError((_) => 0);
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Student deleted locally. Will sync to cloud on next manual sync.',
+            ),
+            backgroundColor: Color(0xFF10B981),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return true;
+    } on FirebaseAuthException catch (e) {
+      if (context.mounted) {
+        String msg = 'Authentication failed';
+        if (e.code == 'wrong-password') {
+          msg = 'Incorrect password';
+        } else if (e.code == 'user-not-found') {
+          msg = 'Institute account not found';
+        } else if (e.code == 'invalid-credential') {
+          msg = 'Invalid credentials';
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return false;
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: ${e.toString()}'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return false;
+    }
+  }
+
+  // Plan Tier (Free → ₹99 Core → ₹299 Smart)
   PlanTier _activePlan = PlanTier.free;
   PlanTier get activePlan => _activePlan;
 
-  bool get hasCoreLicense =>
-      _activePlan == PlanTier.core99 || _activePlan == PlanTier.smart199;
+  // Tier limits based on plan
+  int get maxStudents => _activePlan.maxStudents;
+  int get maxBatches => _activePlan.maxBatches;
+  int get maxStaff => _activePlan.maxStaff;
+  bool get hasMultiDeviceAccess => _activePlan.hasMultiDeviceAccess;
+  bool get hasAdvancedReports => _activePlan.hasAdvancedReports;
+  bool get hasParentPortal => _activePlan.hasParentPortal;
+  bool get hasScheduling => _activePlan.hasScheduling;
+  bool get hasPayments => _activePlan.hasPayments;
+  bool get hasNotifications => _activePlan.hasNotifications;
 
-  bool get hasSmartLicense =>
-      _activePlan == PlanTier.smart199 || (_licenseKey != null && _licenseKey!.isNotEmpty);
+  bool get isFreeTier => _activePlan == PlanTier.free;
+  bool get isCoreTier => _activePlan == PlanTier.core99;
+  bool get isSmartTier => _activePlan == PlanTier.smart199 || _activePlan == PlanTier.smart299;
+
+  bool get canAddStudent => !isFreeTier || _students.length < maxStudents;
+  bool get canAddBatch => !isFreeTier || _batches.length < maxBatches;
+  bool get canAddStaff => !isFreeTier || _staff.length < maxStaff;
+
+  String get tierLimitMessage {
+    if (!isFreeTier) return '';
+    final messages = <String>[];
+    if (!canAddStudent) messages.add('Students: ${_students.length}/$maxStudents');
+    if (!canAddBatch) messages.add('Batches: ${_batches.length}/$maxBatches');
+    if (!canAddStaff) messages.add('Staff: ${_staff.length}/$maxStaff');
+    if (messages.isEmpty) return '';
+    return 'Free tier limits reached: ${messages.join(', ')}. Upgrade to Core (₹99/mo) for 150 students, 10 batches, 5 staff.';
+  }
 
   void setPlan(PlanTier plan) {
     _activePlan = plan;
@@ -246,7 +308,7 @@ class AppState extends ChangeNotifier {
   }
 
   void activateSmartLicense(String planId, String licenseKey) {
-    if (planId.toLowerCase().contains('smart') || planId == 'smart199') {
+    if (planId.toLowerCase().contains('smart') || planId == 'smart199' || planId == 'smart299') {
       _activePlan = PlanTier.smart199;
     } else if (planId.toLowerCase().contains('core') || planId == 'core99') {
       _activePlan = PlanTier.core99;
@@ -256,6 +318,80 @@ class AppState extends ChangeNotifier {
     _licenseKey = licenseKey;
     notifyListeners();
   }
+
+  // Staff Management
+  Future<void> addStaff(StaffModel staff) async {
+    _staff.add(staff);
+    notifyListeners();
+  }
+
+  Future<void> updateStaff(StaffModel staff) async {
+    final index = _staff.indexWhere((s) => s.id == staff.id);
+    if (index != -1) {
+      _staff[index] = staff;
+      notifyListeners();
+    }
+  }
+
+  Future<void> removeStaff(String staffId) async {
+    _staff.removeWhere((s) => s.id == staffId);
+    notifyListeners();
+  }
+
+  Future<void> deactivateStaff(String staffId) async {
+    final index = _staff.indexWhere((s) => s.id == staffId);
+    if (index != -1) {
+      _staff[index] = _staff[index].copyWith(isActive: false);
+      notifyListeners();
+    }
+  }
+
+  bool get isStaffLimitReached => isFreeTier && _staff.length >= maxStaff;
+
+  // Device Tracking for Multi-Device Access
+  void registerDevice(String deviceId) {
+    _deviceLastSeen[deviceId] = DateTime.now();
+    notifyListeners();
+  }
+
+  void updateDeviceLastSeen(String deviceId) {
+    _deviceLastSeen[deviceId] = DateTime.now();
+    notifyListeners();
+  }
+
+  List<String> get activeDevices {
+    final now = DateTime.now();
+    return _deviceLastSeen.entries
+        .where((e) => now.difference(e.value).inMinutes < 30)
+        .map((e) => e.key)
+        .toList();
+  }
+
+  bool get canAccessFromCurrentDevice {
+    if (!hasMultiDeviceAccess) return true; // Free tier allows single device
+    final deviceId = _getCurrentDeviceId();
+    if (deviceId == null) return false;
+    return activeDevices.contains(deviceId) || activeDevices.length < 5; // Max 5 concurrent devices
+  }
+
+  String? _getCurrentDeviceId() {
+    // In a real app, this would come from a device info plugin
+    return 'device_$_instituteId';
+  }
+
+  // Tier feature checks
+  bool get canAccessAdvancedReports => hasAdvancedReports;
+  bool get canAccessParentPortal => hasParentPortal;
+  bool get canAccessScheduling => hasScheduling;
+  bool get canAccessPayments => hasPayments;
+  bool get canAccessNotifications => hasNotifications;
+
+  // Backward compatibility
+  bool get hasCoreLicense => isCoreTier || isSmartTier;
+  bool get hasSmartLicense => isSmartTier;
+  String get freeTierLimitMessage => tierLimitMessage;
+  static const int freeMaxStudents = 25;
+  static const int freeMaxBatches = 2;
 
   // Bottom Navigation Tab (0: Home, 1: Batches/Students, 2: Academics, 3: Reports & Notices)
   int _currentTabIndex = 0;
@@ -276,160 +412,346 @@ class AppState extends ChangeNotifier {
   }
 
   // Dynamic Collections (No Hardcoded Static Data)
-  List<StudentModel> _students = [];
+  final List<StudentModel> _students = [];
   List<StudentModel> get students => _students;
 
-  List<BatchModel> _batches = [];
+  final List<BatchModel> _batches = [];
   List<BatchModel> get batches => _batches;
 
-  List<HomeworkModel> _homeworks = [];
+  final List<HomeworkModel> _homeworks = [];
   List<HomeworkModel> get homeworks => _homeworks;
 
-  List<TestModel> _tests = [];
+  final List<TestModel> _tests = [];
   List<TestModel> get tests => _tests;
 
-  List<NoticeModel> _notices = [];
+  final List<NoticeModel> _notices = [];
   List<NoticeModel> get notices => _notices;
+
+  final List<FeeStructureModel> _feeStructures = [];
+  List<FeeStructureModel> get feeStructures => _feeStructures;
+
+  final List<FeePaymentModel> _feePayments = [];
+  List<FeePaymentModel> get feePayments => _feePayments;
+
+  final List<AttendanceRecordModel> _attendanceRecords = [];
+  List<AttendanceRecordModel> get attendanceRecords => _attendanceRecords;
+
+  final List<HolidayModel> _holidays = [];
+  List<HolidayModel> get holidays => _holidays;
+
+  final List<StaffModel> _staff = [];
+  List<StaffModel> get staff => _staff;
+  List<StaffModel> get activeStaff => _staff.where((s) => s.isActive).toList();
+
+  // Device tracking for multi-device access
+  final Map<String, DateTime> _deviceLastSeen = {};
+  Map<String, DateTime> get deviceLastSeen => _deviceLastSeen;
 
   bool _isLoadingData = false;
   bool get isLoadingData => _isLoadingData;
 
-  /// Fetch all institute collections dynamically from Firestore
+  /// Fetch all institute collections dynamically from Firestore (safe offline fallback)
   Future<void> loadInstituteFromFirestore(String uid) async {
+    // Offline SQLite is the source of truth for RyuBreed Academia.
+    await loadDataFromLocalSQLite();
+  }
+
+  /// Load all local collections from SQLite into in-memory state
+  Future<void> loadDataFromLocalSQLite() async {
     _isLoadingData = true;
     notifyListeners();
-
     try {
-      final results = await Future.wait([
-        FirebaseService.instance.fetchStudents(uid),
-        FirebaseService.instance.fetchBatches(uid),
-        FirebaseService.instance.fetchHomeworks(uid),
-        FirebaseService.instance.fetchTests(uid),
-        FirebaseService.instance.fetchNotices(uid),
-        FirebaseService.instance.fetchLicense(uid),
-        FirebaseService.instance.getInstituteProfile(uid),
-      ]).timeout(const Duration(seconds: 6));
+      final db = SQLiteService();
 
-      _students = results[0] as List<StudentModel>;
-      _batches = results[1] as List<BatchModel>;
-      _homeworks = results[2] as List<HomeworkModel>;
-      _tests = results[3] as List<TestModel>;
-      _notices = results[4] as List<NoticeModel>;
-
-      final license = results[5] as Map<String, dynamic>?;
-      final profile = results[6] as Map<String, dynamic>?;
-
-      if (profile != null) {
-        if (profile['name'] != null && profile['name'].toString().isNotEmpty) {
-          _instituteName = profile['name'].toString();
-        }
-        if (profile['email'] != null) {
-          _instituteEmail = profile['email'].toString();
-        }
+      // 1. Students
+      final studentRows = await db.queryAll('Students');
+      _students.clear();
+      for (final e in studentRows) {
+        _students.add(StudentModel(
+          id: e['id'] as String? ?? '',
+          studentId: e['studentId'] as String? ?? '',
+          name: e['name'] as String? ?? '',
+          batch: e['batch'] as String? ?? '',
+          rollNo: e['rollNo'] as String? ?? '',
+          phone: e['phone'] as String? ?? '',
+          parentName: e['parentName'] as String? ?? '',
+          parentPhone: e['parentPhone'] as String? ?? '',
+          attendancePct: (e['attendancePct'] as num? ?? 0).toDouble(),
+          feeDue: (e['feeDue'] as num? ?? 0).toDouble(),
+          feePaid: (e['feePaid'] as num? ?? 0).toDouble(),
+          status: e['status'] as String? ?? 'Active',
+          admissionDate: e['admissionDate'] != null
+              ? DateTime.fromMillisecondsSinceEpoch(e['admissionDate'] as int)
+              : DateTime.now(),
+          attendanceToday: e['attendanceToday'] as String? ?? 'Present',
+          avatarUrl: e['avatarUrl'] as String? ?? '👨‍🎓',
+          recentRank: e['recentRank'] as String? ?? '#-',
+        ));
       }
 
-      if (license != null) {
-        _licenseKey = license['licenseKey'] as String?;
-        final planId = (license['planId'] ?? 'free').toString();
-        if (planId == 'smart199') {
-          _activePlan = PlanTier.smart199;
-        } else if (planId == 'core99') {
-          _activePlan = PlanTier.core99;
-        } else {
-          _activePlan = PlanTier.free;
-        }
+      // 2. Batches
+      final batchRows = await db.queryAll('Batches');
+      _batches.clear();
+      for (final e in batchRows) {
+        _batches.add(BatchModel(
+          id: e['id'] as String? ?? '',
+          name: e['name'] as String? ?? '',
+          subject: e['subject'] as String? ?? '',
+          time: e['time'] as String? ?? '',
+          room: e['room'] as String? ?? '',
+          capacity: e['capacity'] as int? ?? 30,
+          enrolled: e['enrolled'] as int? ?? 0,
+          teacher: e['teacher'] as String? ?? '',
+          badgeColor: e['badgeColor'] != null ? Color(e['badgeColor'] as int) : const Color(0xFF2563EB),
+        ));
+      }
+
+      // 3. Notices
+      final noticeRows = await db.queryAll('Notices');
+      _notices.clear();
+      for (final e in noticeRows) {
+        _notices.add(NoticeModel(
+          id: e['id'] as String? ?? '',
+          title: e['title'] as String? ?? '',
+          message: e['message'] as String? ?? '',
+          date: e['date'] as String? ?? '',
+          target: e['target'] as String? ?? 'All Students',
+          isUrgent: (e['isUrgent'] as int? ?? 0) == 1,
+        ));
+      }
+
+      // 4. Fee Structures
+      final feeStructureRows = await db.queryAll('FeeStructures');
+      _feeStructures.clear();
+      for (final e in feeStructureRows) {
+        _feeStructures.add(FeeStructureModel(
+          id: e['id'] as String? ?? '',
+          batchId: e['batchId'] as String? ?? '',
+          batchName: e['batchName'] as String? ?? '',
+          amount: (e['amount'] as num? ?? 0).toDouble(),
+          frequency: e['frequency'] as String? ?? 'monthly',
+          dueDay: e['dueDay'] as int? ?? 1,
+          description: e['description'] as String? ?? '',
+          isActive: (e['isActive'] as int? ?? 1) == 1,
+        ));
+      }
+
+      // 5. Fee Payments
+      final paymentRows = await db.queryAll('FeePayments');
+      _feePayments.clear();
+      for (final e in paymentRows) {
+        _feePayments.add(FeePaymentModel(
+          id: e['id'] as String? ?? '',
+          studentId: e['studentId'] as String? ?? '',
+          studentName: e['studentName'] as String? ?? '',
+          batch: e['batch'] as String? ?? '',
+          amount: (e['amount'] as num? ?? 0).toDouble(),
+          paymentMethod: e['paymentMethod'] as String? ?? 'Cash',
+          receiptNo: e['receiptNo'] as String? ?? '',
+          paymentDate: e['paymentDate'] != null
+              ? DateTime.fromMillisecondsSinceEpoch(e['paymentDate'] as int)
+              : DateTime.now(),
+          notes: e['notes'] as String? ?? '',
+        ));
+      }
+
+      // 6. Attendance Records
+      final attendanceRows = await db.queryAll('AttendanceRecords');
+      _attendanceRecords.clear();
+      for (final e in attendanceRows) {
+        _attendanceRecords.add(AttendanceRecordModel(
+          id: e['id'] as String? ?? '',
+          studentId: e['studentId'] as String? ?? '',
+          studentName: e['studentName'] as String? ?? '',
+          batch: e['batch'] as String? ?? '',
+          date: e['date'] as String? ?? '',
+          status: e['status'] as String? ?? 'Present',
+          markedBy: e['markedBy'] as String? ?? 'Admin',
+          markedAt: e['markedAt'] != null
+              ? DateTime.fromMillisecondsSinceEpoch(e['markedAt'] as int)
+              : DateTime.now(),
+        ));
       }
     } catch (e) {
-      debugPrint('Error loading institute data from Firestore: $e');
+      debugPrint('Error loading from SQLite: $e');
     } finally {
       _isLoadingData = false;
       notifyListeners();
     }
   }
 
-  /// Add batch locally and sync to Firestore
+  /// Add batch locally
   void addBatchLocally(BatchModel batch) {
+    if (isFreeTier && _batches.length >= freeMaxBatches) {
+      throw Exception('Free tier limit reached: Maximum 2 batches allowed. Upgrade to Core (₹99/mo) for more.');
+    }
     _batches.insert(0, batch);
     notifyListeners();
-    SQLiteService().insert('Batches', {
-      'id': batch.id,
-      'name': batch.name,
-      'subject': batch.subject,
-      'time': batch.time,
-      'room': batch.room,
-      'capacity': batch.capacity,
-      'enrolled': batch.enrolled,
-      'teacher': batch.teacher,
-      'badgeColor': batch.badgeColor.toARGB32(),
-      'syncStatus': 0,
-      'lastModified': DateTime.now().millisecondsSinceEpoch,
-    }).catchError((_) => 0);
-    if (_instituteId.isNotEmpty) {
-      FirebaseService.instance.saveBatch(instituteId: _instituteId, batch: batch).catchError((_) {});
-    }
+    SQLiteService()
+        .insert('Batches', {
+          'id': batch.id,
+          'name': batch.name,
+          'subject': batch.subject,
+          'time': batch.time,
+          'room': batch.room,
+          'capacity': batch.capacity,
+          'enrolled': batch.enrolled,
+          'teacher': batch.teacher,
+          'badgeColor': batch.badgeColor.toARGB32(),
+          'syncStatus': 0,
+          'lastModified': DateTime.now().millisecondsSinceEpoch,
+        })
+        .catchError((_) => 0);
   }
 
-  /// Add notice locally and sync to Firestore
+  /// Add notice locally
   void addNoticeLocally(NoticeModel notice) {
     _notices.insert(0, notice);
     notifyListeners();
-    SQLiteService().insert('Notices', {
-      'id': notice.id,
-      'title': notice.title,
-      'message': notice.message,
-      'date': notice.date,
-      'target': notice.target,
-      'isUrgent': notice.isUrgent ? 1 : 0,
-      'syncStatus': 0,
-      'lastModified': DateTime.now().millisecondsSinceEpoch,
-    }).catchError((_) => 0);
-    if (_instituteId.isNotEmpty) {
-      FirebaseService.instance.saveNotice(instituteId: _instituteId, notice: notice).catchError((_) {});
+    SQLiteService()
+        .insert('Notices', {
+          'id': notice.id,
+          'title': notice.title,
+          'message': notice.message,
+          'date': notice.date,
+          'target': notice.target,
+          'isUrgent': notice.isUrgent ? 1 : 0,
+          'syncStatus': 0,
+          'lastModified': DateTime.now().millisecondsSinceEpoch,
+        })
+        .catchError((_) => 0);
+  }
+
+  /// Add fee structure locally
+  void addFeeStructureLocally(FeeStructureModel feeStructure) {
+    _feeStructures.insert(0, feeStructure);
+    notifyListeners();
+    SQLiteService()
+        .insert('FeeStructures', {
+          'id': feeStructure.id,
+          'batchId': feeStructure.batchId,
+          'batchName': feeStructure.batchName,
+          'amount': feeStructure.amount,
+          'frequency': feeStructure.frequency,
+          'dueDay': feeStructure.dueDay,
+          'description': feeStructure.description,
+          'isActive': feeStructure.isActive ? 1 : 0,
+          'syncStatus': 0,
+          'lastModified': DateTime.now().millisecondsSinceEpoch,
+        })
+        .catchError((_) => 0);
+  }
+
+  /// Update fee structure locally
+  void updateFeeStructureLocally(FeeStructureModel feeStructure) {
+    final idx = _feeStructures.indexWhere((fs) => fs.id == feeStructure.id);
+    if (idx != -1) {
+      _feeStructures[idx] = feeStructure;
+      notifyListeners();
+      SQLiteService()
+          .update('FeeStructures', {
+            'batchId': feeStructure.batchId,
+            'batchName': feeStructure.batchName,
+            'amount': feeStructure.amount,
+            'frequency': feeStructure.frequency,
+            'dueDay': feeStructure.dueDay,
+            'description': feeStructure.description,
+            'isActive': feeStructure.isActive ? 1 : 0,
+            'syncStatus': 0,
+            'lastModified': DateTime.now().millisecondsSinceEpoch,
+          }, 'id', feeStructure.id)
+          .catchError((_) => 0);
     }
   }
 
-  /// Add homework locally and sync to Firestore
+  /// Get fee structure for a batch
+  FeeStructureModel? getFeeStructureForBatch(String batchId) {
+    try {
+      return _feeStructures.firstWhere(
+        (fs) => fs.batchId == batchId && fs.isActive,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Apply fee structure to student on enrollment
+  void applyFeeStructureToStudent(StudentModel student) {
+    final feeStructure = getFeeStructureForBatch(student.batch);
+    if (feeStructure != null) {
+      final idx = _students.indexWhere((s) => s.id == student.id);
+      if (idx != -1) {
+        final s = _students[idx];
+        _students[idx] = StudentModel(
+          id: s.id,
+          studentId: s.studentId,
+          name: s.name,
+          batch: s.batch,
+          rollNo: s.rollNo,
+          phone: s.phone,
+          parentName: s.parentName,
+          parentPhone: s.parentPhone,
+          attendancePct: s.attendancePct,
+          feeDue: feeStructure.amount,
+          feePaid: s.feePaid,
+          status: s.status,
+          admissionDate: s.admissionDate,
+          attendanceToday: s.attendanceToday,
+          avatarUrl: s.avatarUrl,
+          recentRank: s.recentRank,
+        );
+        notifyListeners();
+        SQLiteService()
+            .update('Students', {
+              'feeDue': feeStructure.amount,
+              'syncStatus': 0,
+              'lastModified': DateTime.now().millisecondsSinceEpoch,
+            }, 'id', s.id)
+            .catchError((_) => 0);
+      }
+    }
+  }
+
+  /// Add homework locally
   void addHomeworkLocally(HomeworkModel hw) {
     _homeworks.insert(0, hw);
     notifyListeners();
-    SQLiteService().insert('Homework', {
-      'id': hw.id,
-      'title': hw.title,
-      'batch': hw.batch,
-      'subject': hw.subject,
-      'deadline': hw.deadline,
-      'submitted': hw.submitted,
-      'total': hw.total,
-      'isCompleted': hw.isCompleted ? 1 : 0,
-      'attachments': hw.attachments.join(','),
-      'syncStatus': 0,
-      'lastModified': DateTime.now().millisecondsSinceEpoch,
-    }).catchError((_) => 0);
-    if (_instituteId.isNotEmpty) {
-      FirebaseService.instance.saveHomework(instituteId: _instituteId, homework: hw).catchError((_) {});
-    }
+    SQLiteService()
+        .insert('Homework', {
+          'id': hw.id,
+          'title': hw.title,
+          'batch': hw.batch,
+          'subject': hw.subject,
+          'deadline': hw.deadline,
+          'submitted': hw.submitted,
+          'total': hw.total,
+          'isCompleted': hw.isCompleted ? 1 : 0,
+          'attachments': hw.attachments.join(','),
+          'syncStatus': 0,
+          'lastModified': DateTime.now().millisecondsSinceEpoch,
+        })
+        .catchError((_) => 0);
   }
 
-  /// Add test locally and sync to Firestore
+  /// Add test locally
   void addTestLocally(TestModel test) {
     _tests.insert(0, test);
     notifyListeners();
-    SQLiteService().insert('Tests', {
-      'id': test.id,
-      'title': test.title,
-      'subject': test.subject,
-      'batch': test.batch,
-      'date': test.date,
-      'totalMarks': test.totalMarks,
-      'avgScore': test.avgScore,
-      'topPerformer': test.topPerformer,
-      'status': test.status,
-      'syncStatus': 0,
-      'lastModified': DateTime.now().millisecondsSinceEpoch,
-    }).catchError((_) => 0);
-    if (_instituteId.isNotEmpty) {
-      FirebaseService.instance.saveTest(instituteId: _instituteId, test: test).catchError((_) {});
-    }
+    SQLiteService()
+        .insert('Tests', {
+          'id': test.id,
+          'title': test.title,
+          'subject': test.subject,
+          'batch': test.batch,
+          'date': test.date,
+          'totalMarks': test.totalMarks,
+          'avgScore': test.avgScore,
+          'topPerformer': test.topPerformer,
+          'status': test.status,
+          'syncStatus': 0,
+          'lastModified': DateTime.now().millisecondsSinceEpoch,
+        })
+        .catchError((_) => 0);
   }
 
   // Cloud Sync & Quota Optimization
@@ -444,28 +766,37 @@ class AppState extends ChangeNotifier {
 
   /// Add single student to local database first
   void addStudentLocally(StudentModel student) {
+    if (isFreeTier && _students.length >= freeMaxStudents) {
+      throw Exception('Free tier limit reached: Maximum 25 students allowed. Upgrade to Core (₹99/mo) for more.');
+    }
     _students.insert(0, student);
     _pendingChangesCount++;
     notifyListeners();
     // Persist to SQLite
-    SQLiteService().insert('Students', {
-      'id': student.id,
-      'name': student.name,
-      'batch': student.batch,
-      'rollNo': student.rollNo,
-      'phone': student.phone,
-      'parentName': student.parentName,
-      'parentPhone': student.parentPhone,
-      'attendancePct': student.attendancePct,
-      'feeDue': student.feeDue,
-      'feePaid': student.feePaid,
-      'status': student.status,
-      'attendanceToday': student.attendanceToday,
-      'avatarUrl': student.avatarUrl,
-      'recentRank': student.recentRank,
-      'syncStatus': 0,
-      'lastModified': DateTime.now().millisecondsSinceEpoch,
-    }).catchError((_) => 0);
+    SQLiteService()
+        .insert('Students', {
+          'id': student.id,
+          'studentId': student.studentId,
+          'name': student.name,
+          'batch': student.batch,
+          'rollNo': student.rollNo,
+          'phone': student.phone,
+          'parentName': student.parentName,
+          'parentPhone': student.parentPhone,
+          'attendancePct': student.attendancePct,
+          'feeDue': student.feeDue,
+          'feePaid': student.feePaid,
+          'status': student.status,
+          'admissionDate': student.admissionDate.millisecondsSinceEpoch,
+          'attendanceToday': student.attendanceToday,
+          'avatarUrl': student.avatarUrl,
+          'recentRank': student.recentRank,
+          'syncStatus': 0,
+          'lastModified': DateTime.now().millisecondsSinceEpoch,
+        })
+        .catchError((_) => 0);
+    // Apply fee structure if exists for this batch
+    applyFeeStructureToStudent(student);
   }
 
   /// Add multiple students to local database first
@@ -475,24 +806,26 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     final db = SQLiteService();
     for (final s in newStudents) {
-      db.insert('Students', {
-        'id': s.id,
-        'name': s.name,
-        'batch': s.batch,
-        'rollNo': s.rollNo,
-        'phone': s.phone,
-        'parentName': s.parentName,
-        'parentPhone': s.parentPhone,
-        'attendancePct': s.attendancePct,
-        'feeDue': s.feeDue,
-        'feePaid': s.feePaid,
-        'status': s.status,
-        'attendanceToday': s.attendanceToday,
-        'avatarUrl': s.avatarUrl,
-        'recentRank': s.recentRank,
-        'syncStatus': 0,
-        'lastModified': DateTime.now().millisecondsSinceEpoch,
-      }).catchError((_) => 0);
+      db
+          .insert('Students', {
+            'id': s.id,
+            'name': s.name,
+            'batch': s.batch,
+            'rollNo': s.rollNo,
+            'phone': s.phone,
+            'parentName': s.parentName,
+            'parentPhone': s.parentPhone,
+            'attendancePct': s.attendancePct,
+            'feeDue': s.feeDue,
+            'feePaid': s.feePaid,
+            'status': s.status,
+            'attendanceToday': s.attendanceToday,
+            'avatarUrl': s.avatarUrl,
+            'recentRank': s.recentRank,
+            'syncStatus': 0,
+            'lastModified': DateTime.now().millisecondsSinceEpoch,
+          })
+          .catchError((_) => 0);
     }
   }
 
@@ -500,28 +833,77 @@ class AppState extends ChangeNotifier {
   void updateStudentAttendance(String studentId, String newStatus) {
     final idx = _students.indexWhere((s) => s.id == studentId);
     if (idx != -1) {
+      final student = _students[idx];
       _students[idx].attendanceToday = newStatus;
       _pendingChangesCount++;
       notifyListeners();
-      SQLiteService().update('Students', {
-        'attendanceToday': newStatus,
-        'syncStatus': 0,
-        'lastModified': DateTime.now().millisecondsSinceEpoch,
-      }, 'id', studentId).catchError((_) => 0);
+      
+      // Save attendance record for history
+      final now = DateTime.now();
+      final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final record = AttendanceRecordModel(
+        id: 'ATT-${DateTime.now().millisecondsSinceEpoch}',
+        studentId: student.id,
+        studentName: student.name,
+        batch: student.batch,
+        date: dateStr,
+        status: newStatus,
+        markedBy: _instituteName,
+        markedAt: now,
+      );
+      _saveAttendanceRecordLocally(record);
+      
+      SQLiteService()
+          .update(
+            'Students',
+            {
+              'attendanceToday': newStatus,
+              'syncStatus': 0,
+              'lastModified': DateTime.now().millisecondsSinceEpoch,
+            },
+            'id',
+            studentId,
+          )
+          .catchError((_) => 0);
     }
   }
 
   /// Mark all students in a batch with a single tap locally
   void markAllAttendanceForBatch(String batchName, String status) {
+    final now = DateTime.now();
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    
     for (int i = 0; i < _students.length; i++) {
       if (_students[i].batch == batchName) {
+        final student = _students[i];
         _students[i].attendanceToday = status;
         _pendingChangesCount++;
-        SQLiteService().update('Students', {
-          'attendanceToday': status,
-          'syncStatus': 0,
-          'lastModified': DateTime.now().millisecondsSinceEpoch,
-        }, 'id', _students[i].id).catchError((_) => 0);
+        
+        // Save attendance record for history
+        final record = AttendanceRecordModel(
+          id: 'ATT-${DateTime.now().millisecondsSinceEpoch}-$i',
+          studentId: student.id,
+          studentName: student.name,
+          batch: student.batch,
+          date: dateStr,
+          status: status,
+          markedBy: _instituteName,
+          markedAt: now,
+        );
+        _saveAttendanceRecordLocally(record);
+        
+        SQLiteService()
+            .update(
+              'Students',
+              {
+                'attendanceToday': status,
+                'syncStatus': 0,
+                'lastModified': DateTime.now().millisecondsSinceEpoch,
+              },
+              'id',
+              _students[i].id,
+            )
+            .catchError((_) => 0);
       }
     }
     notifyListeners();
@@ -533,7 +915,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final nowFormatted = '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().day.toString().padLeft(2, '0')}';
+      final nowFormatted =
+          '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().day.toString().padLeft(2, '0')}';
 
       // 1. Group attendance by batch and push ONE single document entry per batch
       final batchMap = <String, Map<String, String>>{};
@@ -554,10 +937,11 @@ class AppState extends ChangeNotifier {
       }
 
       // 2. Compare local students and write only new/un-synced students
-      final studentsUploaded = await FirebaseService.instance.syncStudentsWithComparison(
-        instituteId: _instituteId,
-        localStudents: _students,
-      );
+      final studentsUploaded = await FirebaseService.instance
+          .syncStudentsWithComparison(
+            instituteId: _instituteId,
+            localStudents: _students,
+          );
 
       _pendingChangesCount = 0;
       _lastSyncedAt = DateTime.now();
@@ -573,16 +957,18 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       _isSyncing = false;
       notifyListeners();
-      return {
-        'success': false,
-        'error': e.toString(),
-      };
+      return {'success': false, 'error': e.toString()};
     }
   }
 
-  String recordFeePayment(String studentId, double amount, {String paymentMethod = 'Cash'}) {
+  String recordFeePayment(
+    String studentId,
+    double amount, {
+    String paymentMethod = 'Cash',
+  }) {
     final idx = _students.indexWhere((s) => s.id == studentId);
-    final receiptNo = 'REC-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
+    final receiptNo =
+        'REC-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
 
     if (idx != -1) {
       final s = _students[idx];
@@ -590,6 +976,7 @@ class AppState extends ChangeNotifier {
       final newPaid = s.feePaid + amount;
       _students[idx] = StudentModel(
         id: s.id,
+        studentId: s.studentId,
         name: s.name,
         batch: s.batch,
         rollNo: s.rollNo,
@@ -600,30 +987,26 @@ class AppState extends ChangeNotifier {
         feeDue: newDue,
         feePaid: newPaid,
         status: s.status,
+        admissionDate: s.admissionDate,
         attendanceToday: s.attendanceToday,
         avatarUrl: s.avatarUrl,
         recentRank: s.recentRank,
       );
       notifyListeners();
 
-      SQLiteService().update('Students', {
-        'feeDue': newDue,
-        'feePaid': newPaid,
-        'syncStatus': 0,
-        'lastModified': DateTime.now().millisecondsSinceEpoch,
-      }, 'id', s.id).catchError((_) => 0);
-
-      // Async Firestore Sync
-      try {
-        FirebaseService.instance.recordFeePayment(
-          instituteId: _instituteId,
-          studentId: s.id,
-          studentName: s.name,
-          batch: s.batch,
-          amount: amount,
-          paymentMethod: paymentMethod,
-        ).catchError((_) => receiptNo);
-      } catch (_) {}
+      SQLiteService()
+          .update(
+            'Students',
+            {
+              'feeDue': newDue,
+              'feePaid': newPaid,
+              'syncStatus': 0,
+              'lastModified': DateTime.now().millisecondsSinceEpoch,
+            },
+            'id',
+            s.id,
+          )
+          .catchError((_) => 0);
     }
     return receiptNo;
   }
@@ -666,15 +1049,18 @@ class AppState extends ChangeNotifier {
     _saveToolkitState();
     notifyListeners();
   }
-  
+
   Future<void> loadToolkitState() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      _pickedStudent = prefs.getString('toolkit_picked_student') ?? 'Tap to Pick!';
+      _pickedStudent =
+          prefs.getString('toolkit_picked_student') ?? 'Tap to Pick!';
       final groupsJson = prefs.getString('toolkit_generated_groups');
       if (groupsJson != null) {
         final List<dynamic> decoded = jsonDecode(groupsJson);
-        _generatedGroups = decoded.map((g) => (g as List).map((e) => e.toString()).toList()).toList();
+        _generatedGroups = decoded
+            .map((g) => (g as List).map((e) => e.toString()).toList())
+            .toList();
       }
       notifyListeners();
     } catch (e) {
@@ -686,10 +1072,33 @@ class AppState extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('toolkit_picked_student', _pickedStudent);
-      await prefs.setString('toolkit_generated_groups', jsonEncode(_generatedGroups));
+      await prefs.setString(
+        'toolkit_generated_groups',
+        jsonEncode(_generatedGroups),
+      );
     } catch (e) {
       debugPrint('Error saving toolkit state: $e');
     }
+  }
+
+  void _saveAttendanceRecordLocally(AttendanceRecordModel record) {
+    SQLiteService()
+        .insert('AttendanceRecords', {
+          'id': record.id,
+          'studentId': record.studentId,
+          'studentName': record.studentName,
+          'batch': record.batch,
+          'date': record.date,
+          'status': record.status,
+          'markedBy': record.markedBy,
+          'markedAt': record.markedAt.millisecondsSinceEpoch,
+          'syncStatus': 0,
+          'lastModified': DateTime.now().millisecondsSinceEpoch,
+        })
+        .catchError((_) => 0);
+    // Also add to in-memory list for immediate UI updates
+    _attendanceRecords.insert(0, record);
+    notifyListeners();
   }
 
   // 3. Automated Reminder Trigger

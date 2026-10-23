@@ -1,7 +1,7 @@
 import 'dart:async';
+import 'package:firebase_core/firebase_core.dart' show Firebase;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import '../services/firebase_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 
@@ -42,7 +42,11 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     );
 
     _animController.forward();
-    _checkActiveSession();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _checkActiveSession();
+      }
+    });
 
     _timer = Timer(const Duration(milliseconds: 2400), () {
       if (mounted) {
@@ -53,24 +57,19 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
 
   Future<void> _checkActiveSession() async {
     try {
+      if (Firebase.apps.isEmpty) return;
       final user = FirebaseAuth.instance.currentUser;
       if (user != null) {
-        final profile = await FirebaseService.instance.getInstituteProfile(user.uid);
-        final license = await FirebaseService.instance.fetchLicense(user.uid);
-        final name = profile?['name']?.toString() ?? 'RyuBreed Institute';
-        final licenseKey = license?['licenseKey'] as String?;
-        final planTierStr = license?['planId'] ?? profile?['planTier'] ?? 'core99';
-        final plan = planTierStr == 'smart199' ? PlanTier.smart199 : PlanTier.core99;
+        final name = (user.displayName != null && user.displayName!.isNotEmpty)
+            ? user.displayName!
+            : (user.email?.split('@').first ?? 'RyuBreed Institute');
 
         widget.state.loginInstitute(
           id: user.uid,
           name: name,
           email: user.email ?? '',
-          licenseKey: licenseKey,
-          plan: plan,
+          plan: PlanTier.core99,
         );
-
-        await widget.state.loadInstituteFromFirestore(user.uid);
       }
     } catch (e) {
       debugPrint('Error restoring session: $e');

@@ -1,7 +1,40 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../database/sqlite_service.dart';
-import '../state/app_state.dart'; // Reusing models from here for now
+import '../state/app_state.dart';
+
+// Re-export all providers so existing imports work
+export 'students_provider.dart' show 
+  studentsProvider, studentsCountProvider, studentsByBatchProvider, 
+  presentStudentsCountProvider, totalFeeDueProvider, totalFeePaidProvider;
+
+export 'batches_provider.dart' show 
+  batchesProvider, batchesCountProvider, totalCapacityProvider, totalEnrolledProvider;
+
+export 'fee_structures_provider.dart' show 
+  feeStructuresProvider, feeStructuresByBatchProvider;
+
+export 'academics_provider.dart' show 
+  homeworksProvider, testsProvider, noticesProvider, noticeRepositoryProvider,
+  homeworkSubmissionsProvider, studyMaterialsProvider,
+  chaptersProvider, lessonPlansProvider;
+
+export 'notifications_provider.dart' show
+  notificationsProvider;
+
+export 'staff_provider.dart' show
+  staffProvider, staffRepositoryProvider;
+
+export 'scheduling_provider.dart' show
+  timetableProvider, holidaysProvider, TimetableSlotModel, schedulingRepositoryProvider;
+
+export 'attendance_provider.dart' show
+  attendanceRecordsProvider, attendanceRecordsByStudentProvider,
+  attendanceRecordsByBatchProvider, attendanceRecordsByDateProvider,
+  attendanceStatsProvider;
+
+export 'fee_structures_provider.dart' show
+  feePaymentsProvider, feePaymentsByStudentProvider,
+  totalFeeCollectedProvider, pendingFeePaymentsProvider;
 
 // A simple provider for the current active tab
 final currentTabIndexProvider = StateProvider<int>((ref) => 0);
@@ -73,87 +106,4 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
 final authProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {
   return AuthNotifier();
-});
-
-// SQLite Data Providers
-final studentsProvider = FutureProvider<List<StudentModel>>((ref) async {
-  final dbService = SQLiteService();
-  final data = await dbService.queryAll('Students');
-  return data.map((e) => StudentModel(
-    id: e['id'] ?? '',
-    name: e['name'] ?? '',
-    batch: e['batch'] ?? '',
-    rollNo: e['rollNo'] ?? '',
-    phone: e['phone'] ?? '',
-    parentName: e['parentName'] ?? '',
-    parentPhone: e['parentPhone'] ?? '',
-    attendancePct: (e['attendancePct'] ?? 0).toDouble(),
-    feeDue: (e['feeDue'] ?? 0).toDouble(),
-    feePaid: (e['feePaid'] ?? 0).toDouble(),
-    status: e['status'] ?? 'Active',
-    attendanceToday: e['attendanceToday'] ?? 'Present',
-    avatarUrl: e['avatarUrl'] ?? '👨‍🎓',
-    recentRank: e['recentRank'] ?? '#-',
-  )).toList();
-});
-
-final batchesProvider = FutureProvider<List<BatchModel>>((ref) async {
-  final dbService = SQLiteService();
-  final data = await dbService.queryAll('Batches');
-  return data.map((e) => BatchModel(
-    id: e['id'] ?? '',
-    name: e['name'] ?? '',
-    subject: e['subject'] ?? '',
-    time: e['time'] ?? '',
-    room: e['room'] ?? '',
-    capacity: e['capacity'] ?? 0,
-    enrolled: e['enrolled'] ?? 0,
-    teacher: e['teacher'] ?? '',
-    badgeColor: Color(e['badgeColor'] ?? 0xFF10B981),
-  )).toList();
-});
-
-final homeworksProvider = FutureProvider<List<HomeworkModel>>((ref) async {
-  final dbService = SQLiteService();
-  final data = await dbService.queryAll('Homework');
-  return data.map((e) => HomeworkModel(
-    id: e['id'] ?? '',
-    title: e['title'] ?? '',
-    batch: e['batch'] ?? '',
-    subject: e['subject'] ?? '',
-    deadline: e['deadline'] ?? '',
-    submitted: e['submitted'] ?? 0,
-    total: e['total'] ?? 0,
-    attachments: (e['attachments'] ?? '').split(','),
-    isCompleted: (e['isCompleted'] ?? 0) == 1,
-  )).toList();
-});
-
-final testsProvider = FutureProvider<List<TestModel>>((ref) async {
-  final dbService = SQLiteService();
-  final data = await dbService.queryAll('Tests');
-  return data.map((e) => TestModel(
-    id: e['id'] ?? '',
-    title: e['title'] ?? '',
-    subject: e['subject'] ?? '',
-    batch: e['batch'] ?? '',
-    date: e['date'] ?? '',
-    totalMarks: e['totalMarks'] ?? 0,
-    avgScore: (e['avgScore'] ?? 0).toDouble(),
-    topPerformer: e['topPerformer'] ?? '',
-    status: e['status'] ?? '',
-  )).toList();
-});
-
-final noticesProvider = FutureProvider<List<NoticeModel>>((ref) async {
-  final dbService = SQLiteService();
-  final data = await dbService.queryAll('Notices');
-  return data.map((e) => NoticeModel(
-    id: e['id'] ?? '',
-    title: e['title'] ?? '',
-    message: e['message'] ?? '',
-    date: e['date'] ?? '',
-    target: e['target'] ?? '',
-    isUrgent: (e['isUrgent'] ?? 0) == 1,
-  )).toList();
 });

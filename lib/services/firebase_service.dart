@@ -37,7 +37,7 @@ class FirebaseService {
       await cred.user?.updateDisplayName(instituteName.trim());
     } catch (_) {}
 
-    // Create root institute profile document with safety timeout so it never hangs
+    // Attempt root institute profile document write if cloud database is configured
     try {
       await _firestore.collection('institutes').doc(uid).set({
         'id': uid,
@@ -46,9 +46,9 @@ class FirebaseService {
         'phone': phone?.trim() ?? '',
         'createdAt': FieldValue.serverTimestamp(),
         'planTier': 'core99',
-      }).timeout(const Duration(seconds: 5));
+      }).timeout(const Duration(seconds: 12));
     } catch (e) {
-      debugPrint('Firestore profile document write deferred: $e');
+      debugPrint('Firestore profile document write skipped: $e');
     }
 
     return cred;
@@ -83,10 +83,10 @@ class FirebaseService {
           .collection('institutes')
           .doc(instituteId)
           .get()
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 12));
       return doc.data();
     } catch (e) {
-      debugPrint('Error getting institute profile: $e');
+      debugPrint('Notice getting institute profile: $e');
       return null;
     }
   }
@@ -115,17 +115,21 @@ class FirebaseService {
       'validUntil': Timestamp.fromDate(validUntil),
     };
 
-    await _firestore
-        .collection('institutes')
-        .doc(instituteId)
-        .collection('license')
-        .doc('current')
-        .set(licenseData, SetOptions(merge: true));
+    try {
+      await _firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('license')
+          .doc('current')
+          .set(licenseData, SetOptions(merge: true));
 
-    // Also update plan on the root institute profile
-    await _firestore.collection('institutes').doc(instituteId).update({
-      'planTier': planId,
-    });
+      // Also update plan on the root institute profile
+      await _firestore.collection('institutes').doc(instituteId).update({
+        'planTier': planId,
+      }).catchError((_) {});
+    } catch (e) {
+      debugPrint('Cloud license activation notice: $e');
+    }
 
     return licenseKey;
   }
@@ -139,10 +143,10 @@ class FirebaseService {
           .collection('license')
           .doc('current')
           .get()
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 12));
       return doc.data();
     } catch (e) {
-      debugPrint('Error fetching license: $e');
+      debugPrint('Notice fetching license: $e');
       return null;
     }
   }
@@ -347,24 +351,6 @@ class FirebaseService {
     return receiptNo;
   }
 
-  /// Fetch fee payment history
-  Future<List<Map<String, dynamic>>> fetchFeePayments(String instituteId) async {
-    try {
-      final snap = await _firestore
-          .collection('institutes')
-          .doc(instituteId)
-          .collection('fees')
-          .orderBy('timestamp', descending: true)
-          .limit(50)
-          .get();
-
-      return snap.docs.map((doc) => {'id': doc.id, ...doc.data()}).toList();
-    } catch (e) {
-      debugPrint('Error fetching fees: $e');
-      return [];
-    }
-  }
-
   // -------------------------------------------------------------
   // DYNAMIC INSTITUTE DATA (BATCHES, HOMEWORKS, TESTS, NOTICES)
   // -------------------------------------------------------------
@@ -377,7 +363,7 @@ class FirebaseService {
           .doc(instituteId)
           .collection('batches')
           .get()
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 12));
 
       if (snap.docs.isEmpty) return [];
 
@@ -435,7 +421,7 @@ class FirebaseService {
           .doc(instituteId)
           .collection('students')
           .get()
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 12));
 
       if (snap.docs.isEmpty) return [];
 
@@ -443,6 +429,7 @@ class FirebaseService {
         final d = doc.data();
         return StudentModel(
           id: d['id'] ?? doc.id,
+          studentId: d['studentId'] ?? '',
           name: d['name'] ?? '',
           batch: d['batch'] ?? '',
           rollNo: d['rollNo'] ?? '',
@@ -453,6 +440,9 @@ class FirebaseService {
           feeDue: (d['feeDue'] as num?)?.toDouble() ?? 0.0,
           feePaid: (d['feePaid'] as num?)?.toDouble() ?? 0.0,
           status: d['status'] ?? 'Active',
+          admissionDate: d['admissionDate'] != null
+              ? DateTime.fromMillisecondsSinceEpoch(d['admissionDate'] as int)
+              : DateTime.now(),
           attendanceToday: d['attendanceToday'] ?? 'Present',
           avatarUrl: d['avatarUrl'] ?? '👨🎓',
           recentRank: d['recentRank'] ?? 'Enrolled',
@@ -473,7 +463,7 @@ class FirebaseService {
           .collection('homeworks')
           .orderBy('deadline', descending: true)
           .get()
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 12));
 
       if (snap.docs.isEmpty) return [];
 
@@ -530,7 +520,7 @@ class FirebaseService {
           .collection('tests')
           .orderBy('date', descending: true)
           .get()
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 12));
 
       if (snap.docs.isEmpty) return [];
 
@@ -586,7 +576,7 @@ class FirebaseService {
           .doc(instituteId)
           .collection('notices')
           .get()
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 12));
 
       if (snap.docs.isEmpty) return [];
 
@@ -599,6 +589,15 @@ class FirebaseService {
           date: d['date'] ?? '',
           target: d['target'] ?? 'All Batches',
           isUrgent: d['isUrgent'] ?? false,
+          type: d['type'] ?? 'general',
+          attachments: List<String>.from(d['attachments'] ?? []),
+          scheduledAt: d['scheduledAt'] != null
+              ? DateTime.fromMillisecondsSinceEpoch(d['scheduledAt'] as int)
+              : null,
+          isPublished: d['isPublished'] ?? true,
+          readBy: Map<String, DateTime>.from(
+            (d['readBy'] as Map?)?.map((k, v) => MapEntry(k, DateTime.fromMillisecondsSinceEpoch(v as int))) ?? {},
+          ),
         );
       }).toList();
     } catch (e) {
@@ -624,6 +623,11 @@ class FirebaseService {
       'date': notice.date,
       'target': notice.target,
       'isUrgent': notice.isUrgent,
+      'type': notice.type,
+      'attachments': notice.attachments,
+      'scheduledAt': notice.scheduledAt?.millisecondsSinceEpoch,
+      'isPublished': notice.isPublished,
+      'readBy': notice.readBy.map((k, v) => MapEntry(k, v.millisecondsSinceEpoch)),
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
 
@@ -640,5 +644,228 @@ class FirebaseService {
     } catch (e) {
       debugPrint('Error triggering FCM Push Notification: $e');
     }
+  }
+
+  /// Save or update fee structure in Firestore
+  Future<void> saveFeeStructure({
+    required String instituteId,
+    required FeeStructureModel feeStructure,
+  }) async {
+    await _firestore
+        .collection('institutes')
+        .doc(instituteId)
+        .collection('feeStructures')
+        .doc(feeStructure.id)
+        .set({
+      'id': feeStructure.id,
+      'batchId': feeStructure.batchId,
+      'batchName': feeStructure.batchName,
+      'amount': feeStructure.amount,
+      'frequency': feeStructure.frequency,
+      'dueDay': feeStructure.dueDay,
+      'description': feeStructure.description,
+      'isActive': feeStructure.isActive,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  /// Load fee structures for an institute
+  Future<List<FeeStructureModel>> fetchFeeStructures(String instituteId) async {
+    try {
+      final snap = await _firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('feeStructures')
+          .get()
+          .timeout(const Duration(seconds: 12));
+
+      if (snap.docs.isEmpty) return [];
+
+      return snap.docs.map((doc) {
+        final d = doc.data();
+        return FeeStructureModel(
+          id: d['id'] ?? doc.id,
+          batchId: d['batchId'] ?? '',
+          batchName: d['batchName'] ?? '',
+          amount: (d['amount'] as num?)?.toDouble() ?? 0.0,
+          frequency: d['frequency'] ?? 'monthly',
+          dueDay: (d['dueDay'] as num?)?.toInt() ?? 1,
+          description: d['description'] ?? '',
+          isActive: d['isActive'] ?? true,
+        );
+      }).toList();
+    } catch (e) {
+      debugPrint('Error fetching fee structures: $e');
+      return [];
+    }
+  }
+
+  /// Load fee payments for an institute
+  Future<List<FeePaymentModel>> fetchFeePayments(String instituteId) async {
+    try {
+      final snap = await _firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('feePayments')
+          .orderBy('paymentDate', descending: true)
+          .get()
+          .timeout(const Duration(seconds: 12));
+
+      if (snap.docs.isEmpty) return [];
+
+      return snap.docs.map((doc) {
+        final d = doc.data();
+        return FeePaymentModel(
+          id: d['id'] ?? doc.id,
+          studentId: d['studentId'] ?? '',
+          studentName: d['studentName'] ?? '',
+          batch: d['batch'] ?? '',
+          amount: (d['amount'] as num?)?.toDouble() ?? 0.0,
+          paymentMethod: d['paymentMethod'] ?? 'Cash',
+          receiptNo: d['receiptNo'] ?? '',
+          paymentDate: d['paymentDate'] != null
+              ? DateTime.fromMillisecondsSinceEpoch(d['paymentDate'] as int)
+              : DateTime.now(),
+          notes: d['notes'] ?? '',
+          receiptUrl: d['receiptUrl'] ?? '',
+        );
+      }).toList();
+    } catch (e) {
+      debugPrint('Error fetching fee payments: $e');
+      return [];
+    }
+  }
+
+  /// Save fee payment to Firestore
+  Future<void> saveFeePayment({
+    required String instituteId,
+    required FeePaymentModel payment,
+  }) async {
+    await _firestore
+        .collection('institutes')
+        .doc(instituteId)
+        .collection('feePayments')
+        .doc(payment.id)
+        .set({
+      'id': payment.id,
+      'studentId': payment.studentId,
+      'studentName': payment.studentName,
+      'batch': payment.batch,
+      'amount': payment.amount,
+      'paymentMethod': payment.paymentMethod,
+      'receiptNo': payment.receiptNo,
+      'paymentDate': Timestamp.fromDate(payment.paymentDate),
+      'notes': payment.notes,
+      'receiptUrl': payment.receiptUrl,
+      'createdAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  /// Load attendance records for an institute
+  Future<List<AttendanceRecordModel>> fetchAttendanceRecords(String instituteId) async {
+    try {
+      final snap = await _firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('attendanceRecords')
+          .orderBy('date', descending: true)
+          .get()
+          .timeout(const Duration(seconds: 12));
+
+      if (snap.docs.isEmpty) return [];
+
+      return snap.docs.map((doc) {
+        final d = doc.data();
+        return AttendanceRecordModel(
+          id: d['id'] ?? doc.id,
+          studentId: d['studentId'] ?? '',
+          studentName: d['studentName'] ?? '',
+          batch: d['batch'] ?? '',
+          date: d['date'] ?? '',
+          status: d['status'] ?? 'Present',
+          markedBy: d['markedBy'] ?? '',
+          markedAt: d['markedAt'] != null
+              ? DateTime.fromMillisecondsSinceEpoch(d['markedAt'] as int)
+              : DateTime.now(),
+        );
+      }).toList();
+    } catch (e) {
+      debugPrint('Error fetching attendance records: $e');
+      return [];
+    }
+  }
+
+  /// Save attendance record to Firestore
+  Future<void> saveAttendanceRecord({
+    required String instituteId,
+    required AttendanceRecordModel record,
+  }) async {
+    await _firestore
+        .collection('institutes')
+        .doc(instituteId)
+        .collection('attendanceRecords')
+        .doc(record.id)
+        .set({
+      'id': record.id,
+      'studentId': record.studentId,
+      'studentName': record.studentName,
+      'batch': record.batch,
+      'date': record.date,
+      'status': record.status,
+      'markedBy': record.markedBy,
+      'markedAt': Timestamp.fromDate(record.markedAt),
+      'createdAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  /// Load holidays for an institute
+  Future<List<HolidayModel>> fetchHolidays(String instituteId) async {
+    try {
+      final snap = await _firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('holidays')
+          .orderBy('date', descending: true)
+          .get()
+          .timeout(const Duration(seconds: 12));
+
+      if (snap.docs.isEmpty) return [];
+
+      return snap.docs.map((doc) {
+        final d = doc.data();
+        return HolidayModel(
+          id: d['id'] ?? doc.id,
+          name: d['name'] ?? '',
+          date: d['date'] ?? '',
+          type: d['type'] ?? 'Festival',
+          description: d['description'] ?? '',
+          isRecurring: d['isRecurring'] ?? false,
+        );
+      }).toList();
+    } catch (e) {
+      debugPrint('Error fetching holidays: $e');
+      return [];
+    }
+  }
+
+  /// Save holiday to Firestore
+  Future<void> saveHoliday({
+    required String instituteId,
+    required HolidayModel holiday,
+  }) async {
+    await _firestore
+        .collection('institutes')
+        .doc(instituteId)
+        .collection('holidays')
+        .doc(holiday.id)
+        .set({
+      'id': holiday.id,
+      'name': holiday.name,
+      'date': holiday.date,
+      'type': holiday.type,
+      'description': holiday.description,
+      'isRecurring': holiday.isRecurring,
+      'createdAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 }

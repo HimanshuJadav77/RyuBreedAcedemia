@@ -1,0 +1,114 @@
+import '../database/sqlite_service.dart';
+import '../state/app_state.dart';
+import 'base_repository.dart';
+
+class AttendanceRepository implements BaseRepository<AttendanceRecordModel> {
+  @override
+  final SQLiteService dbService = SQLiteService();
+
+  @override
+  String get tableName => 'AttendanceRecords';
+
+  @override
+  String get primaryKey => 'id';
+
+  @override
+  Future<List<AttendanceRecordModel>> getAll() async {
+    final rows = await dbService.queryAll(tableName);
+    return rows.map((e) => _fromMap(e)).toList();
+  }
+
+  @override
+  Future<AttendanceRecordModel?> getById(String id) async {
+    final rows = await dbService.queryAll(tableName, where: '$primaryKey = ?', whereArgs: [id]);
+    if (rows.isEmpty) return null;
+    return _fromMap(rows.first);
+  }
+
+  @override
+  Future<int> insert(AttendanceRecordModel record) async {
+    return await dbService.insert(tableName, _toMap(record));
+  }
+
+  @override
+  Future<int> update(AttendanceRecordModel record) async {
+    return await dbService.update(tableName, _toMap(record), primaryKey, record.id);
+  }
+
+  @override
+  Future<int> delete(String id, {String? instituteId}) async {
+    if (instituteId != null && instituteId.isNotEmpty) {
+      return await dbService.recordLocalDeletion(tableName, primaryKey, id, instituteId);
+    }
+    return await dbService.delete(tableName, primaryKey, id);
+  }
+
+  /// Bulk upsert attendance records for a batch on a given date in a single transaction
+  Future<void> saveBatchAttendance({
+    required List<AttendanceRecordModel> records,
+    required String instituteId,
+  }) async {
+    final db = await dbService.database;
+    await db.transaction((txn) async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (final r in records) {
+        // Prevent duplicate attendance records for the same student on the same date
+        await txn.delete(
+          tableName,
+          where: 'studentId = ? AND date = ?',
+          whereArgs: [r.studentId, r.date],
+        );
+
+        final data = _toMap(r);
+        data['instituteId'] = instituteId;
+        data['lastModified'] = now;
+        data['syncStatus'] = 0;
+        await txn.insert(tableName, data);
+
+        // Recalculate student attendance percentage across all attendance records
+        final studentRecords = await txn.query(
+          tableName,
+          where: 'studentId = ?',
+          whereArgs: [r.studentId],
+        );
+        final totalCount = studentRecords.length;
+        final presentCount = studentRecords.where((row) => row['status'] == 'Present').length;
+        final newPct = totalCount > 0 ? (presentCount / totalCount * 100.0) : 100.0;
+
+        // Update the student's attendanceToday and attendancePct in Students table
+        await txn.rawUpdate(
+          'UPDATE Students SET attendanceToday = ?, attendancePct = ?, lastModified = ?, syncStatus = 0 WHERE id = ?',
+          [r.status, newPct, now, r.studentId],
+        );
+      }
+    });
+  }
+
+  AttendanceRecordModel _fromMap(Map<String, dynamic> e) {
+    return AttendanceRecordModel(
+      id: e['id'] as String? ?? '',
+      studentId: e['studentId'] as String? ?? '',
+      studentName: e['studentName'] as String? ?? '',
+      batch: e['batch'] as String? ?? '',
+      date: e['date'] as String? ?? '',
+      status: e['status'] as String? ?? 'Present',
+      markedBy: e['markedBy'] as String? ?? '',
+      markedAt: e['markedAt'] != null
+          ? DateTime.fromMillisecondsSinceEpoch(e['markedAt'] as int)
+          : DateTime.now(),
+    );
+  }
+
+  Map<String, dynamic> _toMap(AttendanceRecordModel r) {
+    return {
+      'id': r.id,
+      'studentId': r.studentId,
+      'studentName': r.studentName,
+      'batch': r.batch,
+      'date': r.date,
+      'status': r.status,
+      'markedBy': r.markedBy,
+      'markedAt': r.markedAt.millisecondsSinceEpoch,
+    };
+  }
+}

@@ -1,0 +1,217 @@
+import 'package:flutter/material.dart';
+
+class PlanTierConfig {
+  final int maxStudents;
+  final int maxBatches;
+  final int maxStaff;
+  final bool multiDeviceAccess;
+  final bool advancedReports;
+  final bool parentPortal;
+  final bool scheduling;
+  final bool payments;
+  final bool notifications;
+
+  const PlanTierConfig({
+    required this.maxStudents,
+    required this.maxBatches,
+    required this.maxStaff,
+    required this.multiDeviceAccess,
+    required this.advancedReports,
+    required this.parentPortal,
+    required this.scheduling,
+    required this.payments,
+    required this.notifications,
+  });
+}
+
+/// Available subscription tiers in RyuBreed Academia
+enum PlanTier {
+  free('Free', 'Local Only', Color(0xFF6B7280), 0),
+  core99('Core ₹99', 'Starter Cloud Operations', Color(0xFF10B981), 99),
+  smart199('Smart ₹199', 'Full Academics & Intelligence Hub', Color(0xFF2563EB), 199),
+  @Deprecated('Use smart199 instead')
+  smart299('Smart ₹199', 'Full Academics & Intelligence Hub', Color(0xFF2563EB), 199);
+
+  final String title;
+  final String tag;
+  final Color color;
+  final int monthlyPrice;
+  const PlanTier(this.title, this.tag, this.color, this.monthlyPrice);
+
+  bool get isFree => this == PlanTier.free;
+  bool get isCore => this == PlanTier.core99;
+  bool get isSmart => this == PlanTier.smart199 || this == PlanTier.smart299;
+
+  PlanTierConfig get config => switch (this) {
+    PlanTier.free => const PlanTierConfig(
+      maxStudents: 25,
+      maxBatches: 2,
+      maxStaff: 1,
+      multiDeviceAccess: false,
+      advancedReports: false,
+      parentPortal: false,
+      scheduling: false,
+      payments: false,
+      notifications: false,
+    ),
+    PlanTier.core99 => const PlanTierConfig(
+      maxStudents: 150,
+      maxBatches: 10,
+      maxStaff: 5,
+      multiDeviceAccess: true,
+      advancedReports: true,
+      parentPortal: true,
+      scheduling: true,
+      payments: true,
+      notifications: true,
+    ),
+    PlanTier.smart199 || PlanTier.smart299 => const PlanTierConfig(
+      maxStudents: 999999, // Unlimited
+      maxBatches: 999999, // Unlimited
+      maxStaff: 999999, // Unlimited
+      multiDeviceAccess: true,
+      advancedReports: true,
+      parentPortal: true,
+      scheduling: true,
+      payments: true,
+      notifications: true,
+    ),
+  };
+
+  bool get hasMultiDeviceAccess => config.multiDeviceAccess;
+  bool get hasAdvancedReports => config.advancedReports;
+  bool get hasParentPortal => config.parentPortal;
+  bool get hasScheduling => config.scheduling;
+  bool get hasPayments => config.payments;
+  bool get hasNotifications => config.notifications;
+  int get maxStudents => config.maxStudents;
+  int get maxBatches => config.maxBatches;
+  int get maxStaff => config.maxStaff;
+  int get priceINR => monthlyPrice;
+}
+
+/// Centralized feature flags for entitlement gating
+enum FeatureKey {
+  cloudSync('Cloud Synchronization'),
+  multiDevice('Multi-Device Access'),
+  feeStructures('Batch Fee Structures'),
+  pdfReceipts('Custom Fee Receipts'),
+  homework('Homework & Submissions'),
+  tests('Tests & Medal Rank Lists'),
+  studyMaterials('Study Material Library'),
+  lessonPlans('Chapters & Lesson Plans'),
+  whatsappReports('Automated WhatsApp Reports'),
+  advancedPdfReports('Institute Performance PDF Reports'),
+  studentIdCards('Student ID Card Generator'),
+  meritCertificates('Academic Merit Certificates');
+
+  final String label;
+  const FeatureKey(this.label);
+}
+
+/// Canonical subscription state model
+class SubscriptionModel {
+  final String instituteId;
+  final String? licenseKey;
+  final PlanTier plan;
+  final String status; // 'active', 'expired', 'pending', 'cancelled'
+  final String? paymentId;
+  final DateTime? activatedAt;
+  final DateTime? validUntil;
+
+  const SubscriptionModel({
+    required this.instituteId,
+    this.licenseKey,
+    this.plan = PlanTier.free,
+    this.status = 'active',
+    this.paymentId,
+    this.activatedAt,
+    this.validUntil,
+  });
+
+  /// True if the subscription is active and within valid dates
+  bool get isValid {
+    if (plan == PlanTier.free) return true;
+    if (status.toLowerCase() != 'active') return false;
+    if (validUntil == null) return false;
+    final now = DateTime.now();
+    return now.isBefore(validUntil!);
+  }
+
+  /// Max student enrollment limit
+  int get maxStudents => plan.maxStudents;
+
+  /// Max batch creation limit
+  int get maxBatches => plan.maxBatches;
+
+  /// Max staff creation limit
+  int get maxStaff => plan.maxStaff;
+
+  /// Centralized entitlement check
+  bool canAccess(FeatureKey feature) {
+    if (!isValid) return false;
+
+    switch (feature) {
+      // Core ₹99 features (included in Core and Smart)
+      case FeatureKey.cloudSync:
+      case FeatureKey.multiDevice:
+      case FeatureKey.feeStructures:
+      case FeatureKey.pdfReceipts:
+        return plan == PlanTier.core99 || plan == PlanTier.smart199;
+
+      // Smart ₹199 exclusive features
+      case FeatureKey.homework:
+      case FeatureKey.tests:
+      case FeatureKey.studyMaterials:
+      case FeatureKey.lessonPlans:
+      case FeatureKey.whatsappReports:
+      case FeatureKey.advancedPdfReports:
+      case FeatureKey.studentIdCards:
+      case FeatureKey.meritCertificates:
+        return plan == PlanTier.smart199;
+    }
+  }
+
+  factory SubscriptionModel.free(String instituteId) {
+    return SubscriptionModel(
+      instituteId: instituteId,
+      plan: PlanTier.free,
+      status: 'active',
+    );
+  }
+
+  factory SubscriptionModel.fromFirestore(String instituteId, Map<String, dynamic>? data) {
+    if (data == null || data.isEmpty) {
+      return SubscriptionModel.free(instituteId);
+    }
+
+    final rawPlan = (data['planId'] ?? 'free').toString().toLowerCase();
+    final plan = rawPlan.contains('smart') || rawPlan == 'smart199' || rawPlan == 'smart299'
+        ? PlanTier.smart199
+        : (rawPlan.contains('core') || rawPlan == 'core99' ? PlanTier.core99 : PlanTier.free);
+
+    DateTime? activated;
+    if (data['activatedAt'] != null) {
+      activated = data['activatedAt'] is DateTime
+          ? data['activatedAt'] as DateTime
+          : (data['activatedAt'] as dynamic).toDate();
+    }
+
+    DateTime? validUntil;
+    if (data['validUntil'] != null) {
+      validUntil = data['validUntil'] is DateTime
+          ? data['validUntil'] as DateTime
+          : (data['validUntil'] as dynamic).toDate();
+    }
+
+    return SubscriptionModel(
+      instituteId: instituteId,
+      licenseKey: data['licenseKey'] as String?,
+      plan: plan,
+      status: (data['status'] as String?) ?? 'active',
+      paymentId: data['paymentId'] as String?,
+      activatedAt: activated,
+      validUntil: validUntil,
+    );
+  }
+}

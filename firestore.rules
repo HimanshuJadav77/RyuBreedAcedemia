@@ -1,15 +1,88 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Institute admin has full access to their own data
-    match /institutes/{instituteId} {
-      allow read, write: if request.auth != null && request.auth.uid == instituteId;
+    // Helper to get instituteId from request auth token or auth uid
+    function isInstituteOwner(instituteId) {
+      return request.auth != null && (
+        request.auth.uid == instituteId || 
+        request.auth.token.instituteId == instituteId
+      );
+    }
 
-      // Allow access to all subcollections (students, batches, homeworks, tests, notices, attendance, fees, license)
-      match /{allSubcollections=**} {
-        allow read, write: if request.auth != null && request.auth.uid == instituteId;
+    function getPlanTier() {
+      return request.auth.token.planTier;
+    }
+
+    function isCoreOrSmart() {
+      // If custom claims are set, verify them; otherwise allow owner access by default
+      return getPlanTier() == null || getPlanTier() in ['core', 'smart', 'core99', 'smart199'];
+    }
+
+    // Institute-scoped collections
+    match /institutes/{instituteId} {
+      allow read: if request.auth != null && isInstituteOwner(instituteId);
+      allow create: if request.auth != null && isInstituteOwner(instituteId);
+      // Clients cannot tamper with planTier, licenseKey, or subscription status
+      allow update: if request.auth != null && isInstituteOwner(instituteId) && 
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['planTier', 'licenseKey', 'isLifetime']));
+      allow delete: if false;
+
+      // SECURITY: License collection is strictly READ-ONLY for clients.
+      // Clients CANNOT activate their own subscriptions or forge license records.
+      // Writes are strictly restricted to trusted server backend / Cloud Functions / Admin SDK.
+      match /license/{licenseDoc} {
+        allow read: if request.auth != null && isInstituteOwner(instituteId);
+        allow write: if false;
       }
+      
+      // Subcollections under institute
+      match /students/{studentId} {
+        allow read, write: if isInstituteOwner(instituteId) && isCoreOrSmart();
+      }
+      match /batches/{batchId} {
+        allow read, write: if isInstituteOwner(instituteId) && isCoreOrSmart();
+      }
+      match /feeStructures/{feeStructureId} {
+        allow read, write: if isInstituteOwner(instituteId) && isCoreOrSmart();
+      }
+      match /feePayments/{paymentId} {
+        allow read, write: if isInstituteOwner(instituteId) && isCoreOrSmart();
+      }
+      match /attendanceRecords/{recordId} {
+        allow read, write: if isInstituteOwner(instituteId) && isCoreOrSmart();
+      }
+      match /homeworks/{homeworkId} {
+        allow read, write: if isInstituteOwner(instituteId);
+      }
+      match /tests/{testId} {
+        allow read, write: if isInstituteOwner(instituteId);
+      }
+      match /notices/{noticeId} {
+        allow read, write: if isInstituteOwner(instituteId);
+      }
+      match /timetables/{timetableId} {
+        allow read, write: if isInstituteOwner(instituteId);
+      }
+      match /notifications/{notificationId} {
+        allow read, write: if isInstituteOwner(instituteId);
+      }
+      match /homeworkSubmissions/{submissionId} {
+        allow read, write: if isInstituteOwner(instituteId);
+      }
+      match /studyMaterials/{materialId} {
+        allow read, write: if isInstituteOwner(instituteId);
+      }
+      match /chapters/{chapterId} {
+        allow read, write: if isInstituteOwner(instituteId);
+      }
+      match /lessonPlans/{planId} {
+        allow read, write: if isInstituteOwner(instituteId);
+      }
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
