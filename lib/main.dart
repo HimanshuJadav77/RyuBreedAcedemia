@@ -63,11 +63,14 @@ void _setupErrorHandling() {
   };
 
   // Capture Zone errors (async errors)
-  runZonedGuarded(() {
-    // App runs inside this zone
-  }, (error, stack) {
-    _reportError(error, stack);
-  });
+  runZonedGuarded(
+    () {
+      // App runs inside this zone
+    },
+    (error, stack) {
+      _reportError(error, stack);
+    },
+  );
 }
 
 void _reportError(Object error, StackTrace? stack) {
@@ -80,13 +83,10 @@ void _reportError(Object error, StackTrace? stack) {
     'stack': stack?.toString() ?? 'No stack trace',
     'releaseMode': kReleaseMode,
   };
-  
+
   if (kDebugMode) {
     AppLogger.error('ERROR REPORT: $errorReport');
   }
-  
-  // TODO: Send to error reporting service (Sentry, Crashlytics, etc.)
-  // Example: Sentry.captureException(error, stackTrace: stack);
 }
 
 class SmoothScrollBehavior extends MaterialScrollBehavior {
@@ -237,13 +237,14 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
       if (Firebase.apps.isNotEmpty) {
         User? user = FirebaseAuth.instance.currentUser;
         if (user == null && kIsWeb) {
-          user = await FirebaseAuth.instance
-              .authStateChanges()
-              .first
-              .timeout(const Duration(milliseconds: 900), onTimeout: () => null);
+          user = await FirebaseAuth.instance.authStateChanges().first.timeout(
+            const Duration(milliseconds: 900),
+            onTimeout: () => null,
+          );
         }
         if (user != null) {
-          final name = (user.displayName != null && user.displayName!.isNotEmpty)
+          final name =
+              (user.displayName != null && user.displayName!.isNotEmpty)
               ? user.displayName!
               : (user.email?.split('@').first ?? 'RyuBreed Institute');
           appState.loginInstitute(
@@ -278,7 +279,9 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
     }
 
     // 2. Not logged in → force login (except splash).
-    if (!isLoggedIn && location != AppRoutes.login && location != AppRoutes.splash) {
+    if (!isLoggedIn &&
+        location != AppRoutes.login &&
+        location != AppRoutes.splash) {
       return AppRoutes.login;
     }
 
@@ -320,7 +323,9 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
                 letterSpacing: 0.2,
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                color: isDark
+                    ? AppColors.darkTextSecondary
+                    : AppColors.lightTextSecondary,
               ),
             ),
           ],

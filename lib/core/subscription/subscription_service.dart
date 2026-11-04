@@ -1,8 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import '../../database/sqlite_service.dart';
 import 'subscription_model.dart';
 import 'subscription_api_client.dart';
-import '../security/app_logger.dart';
 
 /// Centralized and secure subscription management service for RyuBreed Academia.
 /// Communicates with Cloudflare Worker Authoritative API and validates licenses.
@@ -11,9 +11,9 @@ class SubscriptionService {
     FirebaseFirestore? firestore,
     SQLiteService? dbService,
     SubscriptionApiClient? apiClient,
-  })  : _customFirestore = firestore,
-        _customDb = dbService,
-        _apiClient = apiClient ?? SubscriptionApiClient();
+  }) : _customFirestore = firestore,
+       _customDb = dbService,
+       _apiClient = apiClient ?? SubscriptionApiClient();
 
   static final SubscriptionService instance = SubscriptionService._();
 
@@ -21,7 +21,8 @@ class SubscriptionService {
   final SQLiteService? _customDb;
   final SubscriptionApiClient _apiClient;
 
-  FirebaseFirestore get firestore => _customFirestore ?? FirebaseFirestore.instance;
+  FirebaseFirestore get firestore =>
+      _customFirestore ?? FirebaseFirestore.instance;
   SQLiteService get _db => _customDb ?? SQLiteService();
   SubscriptionApiClient get apiClient => _apiClient;
 
@@ -56,7 +57,7 @@ class SubscriptionService {
         return _current;
       }
     } catch (e) {
-      AppLogger.info('Cloudflare Worker check notice: $e');
+      debugPrint('Cloudflare Worker check notice: $e');
     }
 
     // 2. Direct Firestore check
@@ -81,7 +82,9 @@ class SubscriptionService {
         if (data['validUntil'] is Timestamp) {
           validUntil = (data['validUntil'] as Timestamp).toDate();
         } else if (data['validUntil'] is int) {
-          validUntil = DateTime.fromMillisecondsSinceEpoch(data['validUntil'] as int);
+          validUntil = DateTime.fromMillisecondsSinceEpoch(
+            data['validUntil'] as int,
+          );
         } else if (data['validUntil'] is String) {
           validUntil = DateTime.tryParse(data['validUntil'] as String);
         }
@@ -90,7 +93,9 @@ class SubscriptionService {
         if (data['activatedAt'] is Timestamp) {
           activatedAt = (data['activatedAt'] as Timestamp).toDate();
         } else if (data['activatedAt'] is int) {
-          activatedAt = DateTime.fromMillisecondsSinceEpoch(data['activatedAt'] as int);
+          activatedAt = DateTime.fromMillisecondsSinceEpoch(
+            data['activatedAt'] as int,
+          );
         } else if (data['activatedAt'] is String) {
           activatedAt = DateTime.tryParse(data['activatedAt'] as String);
         }
@@ -103,7 +108,8 @@ class SubscriptionService {
         }
 
         final now = DateTime.now();
-        final isTemporallyValid = validUntil == null || now.isBefore(validUntil);
+        final isTemporallyValid =
+            validUntil == null || now.isBefore(validUntil);
         final isActiveOrTrial = status == 'active' || status == 'trial';
 
         if (!isActiveOrTrial || !isTemporallyValid) {
@@ -134,7 +140,7 @@ class SubscriptionService {
         return _current;
       }
     } catch (e) {
-      AppLogger.info('Firestore license verification notice: $e');
+      debugPrint('Firestore license verification notice: $e');
     }
 
     // 3. Fallback to local SQLite cache
@@ -158,7 +164,8 @@ class SubscriptionService {
     String status,
     int validUntilMs,
   ) {
-    final payload = '$instituteId:$planName:$status:$validUntilMs:ryubreed_cache_salt_2026';
+    final payload =
+        '$instituteId:$planName:$status:$validUntilMs:ryubreed_cache_salt_2026';
     int hash = 5381;
     for (int i = 0; i < payload.length; i++) {
       hash = ((hash << 5) + hash) + payload.codeUnitAt(i);
@@ -177,10 +184,15 @@ class SubscriptionService {
       }
 
       // Update monotonic high-water mark timestamp to detect device clock rollbacks
-      final existingHwRows = await _db.queryAll('Settings', where: 'key = ?', whereArgs: ['sub_highwater_time']);
+      final existingHwRows = await _db.queryAll(
+        'Settings',
+        where: 'key = ?',
+        whereArgs: ['sub_highwater_time'],
+      );
       int currentHw = 0;
       if (existingHwRows.isNotEmpty) {
-        currentHw = int.tryParse(existingHwRows.first['value'] as String? ?? '0') ?? 0;
+        currentHw =
+            int.tryParse(existingHwRows.first['value'] as String? ?? '0') ?? 0;
       }
       if (observedTime > currentHw) {
         await _db.insert('Settings', {
@@ -222,37 +234,78 @@ class SubscriptionService {
       }
 
       // Compute and persist tamper-detection signature
-      final sig = _computeCacheSignature(sub.instituteId, sub.plan.name, sub.status, validUntilMs);
+      final sig = _computeCacheSignature(
+        sub.instituteId,
+        sub.plan.name,
+        sub.status,
+        validUntilMs,
+      );
       await _db.insert('Settings', {
         'key': 'sub_sig_${sub.instituteId}',
         'value': sig,
         'lastUpdated': nowUtcMs,
       });
     } catch (e) {
-      AppLogger.warning('Failed to cache subscription locally: $e');
+      debugPrint('Failed to cache subscription locally: $e');
     }
   }
 
   /// Loads subscription state from local SQLite cache if offline
-  Future<SubscriptionModel> _loadSubscriptionFromLocalCache(String instituteId) async {
+  Future<SubscriptionModel> _loadSubscriptionFromLocalCache(
+    String instituteId,
+  ) async {
     try {
-      final tierRows = await _db.queryAll('Settings', where: 'key = ?', whereArgs: ['sub_tier_$instituteId']);
-      final statusRows = await _db.queryAll('Settings', where: 'key = ?', whereArgs: ['sub_status_$instituteId']);
-      final licenseRows = await _db.queryAll('Settings', where: 'key = ?', whereArgs: ['sub_license_$instituteId']);
-      final expiryRows = await _db.queryAll('Settings', where: 'key = ?', whereArgs: ['sub_expiry_$instituteId']);
-      final sigRows = await _db.queryAll('Settings', where: 'key = ?', whereArgs: ['sub_sig_$instituteId']);
-      final serverValidRows = await _db.queryAll('Settings', where: 'key = ?', whereArgs: ['sub_server_valid_$instituteId']);
-      final hwRows = await _db.queryAll('Settings', where: 'key = ?', whereArgs: ['sub_highwater_time']);
+      final tierRows = await _db.queryAll(
+        'Settings',
+        where: 'key = ?',
+        whereArgs: ['sub_tier_$instituteId'],
+      );
+      final statusRows = await _db.queryAll(
+        'Settings',
+        where: 'key = ?',
+        whereArgs: ['sub_status_$instituteId'],
+      );
+      final licenseRows = await _db.queryAll(
+        'Settings',
+        where: 'key = ?',
+        whereArgs: ['sub_license_$instituteId'],
+      );
+      final expiryRows = await _db.queryAll(
+        'Settings',
+        where: 'key = ?',
+        whereArgs: ['sub_expiry_$instituteId'],
+      );
+      final sigRows = await _db.queryAll(
+        'Settings',
+        where: 'key = ?',
+        whereArgs: ['sub_sig_$instituteId'],
+      );
+      final serverValidRows = await _db.queryAll(
+        'Settings',
+        where: 'key = ?',
+        whereArgs: ['sub_server_valid_$instituteId'],
+      );
+      final hwRows = await _db.queryAll(
+        'Settings',
+        where: 'key = ?',
+        whereArgs: ['sub_highwater_time'],
+      );
 
       if (tierRows.isNotEmpty) {
         final tierName = tierRows.first['value'] as String?;
-        final statusVal = statusRows.isNotEmpty ? statusRows.first['value'] as String? : 'active';
-        final licenseKey = licenseRows.isNotEmpty ? licenseRows.first['value'] as String? : null;
+        final statusVal = statusRows.isNotEmpty
+            ? statusRows.first['value'] as String?
+            : 'active';
+        final licenseKey = licenseRows.isNotEmpty
+            ? licenseRows.first['value'] as String?
+            : null;
 
         DateTime? validUntil;
         int validUntilMs = 0;
         if (expiryRows.isNotEmpty) {
-          final parsed = int.tryParse(expiryRows.first['value'] as String? ?? '');
+          final parsed = int.tryParse(
+            expiryRows.first['value'] as String? ?? '',
+          );
           if (parsed != null) {
             validUntilMs = parsed;
             validUntil = DateTime.fromMillisecondsSinceEpoch(validUntilMs);
@@ -268,11 +321,20 @@ class SubscriptionService {
         }
 
         String resolvedStatus = statusVal ?? 'active';
-        final expectedSig = _computeCacheSignature(instituteId, plan.name, resolvedStatus, validUntilMs);
-        final storedSig = sigRows.isNotEmpty ? sigRows.first['value'] as String? : null;
+        final expectedSig = _computeCacheSignature(
+          instituteId,
+          plan.name,
+          resolvedStatus,
+          validUntilMs,
+        );
+        final storedSig = sigRows.isNotEmpty
+            ? sigRows.first['value'] as String?
+            : null;
 
         if (storedSig != null && storedSig != expectedSig) {
-          AppLogger.warning('Security warning: SQLite subscription cache tampering detected. Falling back to Local Only.');
+          debugPrint(
+            'Security warning: SQLite subscription cache tampering detected. Falling back to Local Only.',
+          );
           _current = SubscriptionModel.localOnly(instituteId);
           return _current;
         }
@@ -280,16 +342,20 @@ class SubscriptionService {
         // 2. Clock Rollback Check: detect device clock moved backwards
         final currentEpochMs = DateTime.now().toUtc().millisecondsSinceEpoch;
         if (hwRows.isNotEmpty) {
-          final highwater = int.tryParse(hwRows.first['value'] as String? ?? '0') ?? 0;
+          final highwater =
+              int.tryParse(hwRows.first['value'] as String? ?? '0') ?? 0;
           if (currentEpochMs < highwater) {
-            AppLogger.warning('Security warning: Device clock moved backwards (current: $currentEpochMs, highwater: $highwater). Cloud entitlement revoked.');
+            debugPrint(
+              'Security warning: Device clock moved backwards (current: $currentEpochMs, highwater: $highwater). Cloud entitlement revoked.',
+            );
             plan = PlanTier.free;
             resolvedStatus = 'expired';
           }
         }
 
         // 3. Expiration Check evaluated in UTC
-        if (validUntil != null && DateTime.now().toUtc().isAfter(validUntil.toUtc())) {
+        if (validUntil != null &&
+            DateTime.now().toUtc().isAfter(validUntil.toUtc())) {
           plan = PlanTier.free;
           resolvedStatus = 'expired';
         }
@@ -311,12 +377,14 @@ class SubscriptionService {
           status: resolvedStatus,
           isTrial: resolvedStatus == 'trial',
           validUntil: validUntil,
-          serverIsValid: (resolvedStatus == 'active' || resolvedStatus == 'trial') && (serverValid ?? true),
+          serverIsValid:
+              (resolvedStatus == 'active' || resolvedStatus == 'trial') &&
+              (serverValid ?? true),
         );
         return _current;
       }
     } catch (e) {
-      AppLogger.error('Error loading subscription cache: $e');
+      debugPrint('Error loading subscription cache: $e');
     }
 
     _current = SubscriptionModel.localOnly(instituteId);
@@ -332,11 +400,18 @@ class SubscriptionService {
     required String? signature,
   }) async {
     if (paymentId.trim().isEmpty) {
-      return PaymentVerificationResult.failure('Invalid transaction token: Empty paymentId.');
+      return PaymentVerificationResult.failure(
+        'Invalid transaction token: Empty paymentId.',
+      );
     }
 
-    if (orderId == null || orderId.trim().isEmpty || signature == null || signature.trim().isEmpty) {
-      return PaymentVerificationResult.failure('Payment verification rejected: Missing order ID or signature.');
+    if (orderId == null ||
+        orderId.trim().isEmpty ||
+        signature == null ||
+        signature.trim().isEmpty) {
+      return PaymentVerificationResult.failure(
+        'Payment verification rejected: Missing order ID or signature.',
+      );
     }
 
     final backendRes = await _apiClient.verifyPayment(
@@ -348,11 +423,14 @@ class SubscriptionService {
     );
 
     if (backendRes['success'] == true) {
-      final licenseKey = backendRes['data']?['licenseKey'] as String? ?? 'LIC-RYU-${planId.toUpperCase()}';
+      final licenseKey =
+          backendRes['data']?['licenseKey'] as String? ??
+          'LIC-RYU-${planId.toUpperCase()}';
       await fetchAndVerifyLicense(instituteId);
       return PaymentVerificationResult.success(licenseKey);
     } else {
-      final msg = backendRes['data']?['message'] as String? ??
+      final msg =
+          backendRes['data']?['message'] as String? ??
           backendRes['error']?['message'] as String? ??
           'Server payment verification rejected.';
       return PaymentVerificationResult.failure(msg);
@@ -375,11 +453,14 @@ class SubscriptionService {
 
   bool canAccess(FeatureKey feature) => _current.canAccess(feature);
 
-  bool canAddStudent(int currentCount) => _current.isValid && currentCount < _current.maxStudents;
+  bool canAddStudent(int currentCount) =>
+      _current.isValid && currentCount < _current.maxStudents;
 
-  bool canAddBatch(int currentCount) => _current.isValid && currentCount < _current.maxBatches;
+  bool canAddBatch(int currentCount) =>
+      _current.isValid && currentCount < _current.maxBatches;
 
-  bool canAddStaff(int currentCount) => _current.isValid && currentCount < _current.maxStaff;
+  bool canAddStaff(int currentCount) =>
+      _current.isValid && currentCount < _current.maxStaff;
 }
 
 class PaymentVerificationResult {

@@ -17,28 +17,43 @@ abstract class IStaffRepository {
 class StaffRepository implements IStaffRepository {
   final SQLiteService _dbService;
 
-  StaffRepository({SQLiteService? dbService}) : _dbService = dbService ?? SQLiteService();
+  StaffRepository({SQLiteService? dbService})
+    : _dbService = dbService ?? SQLiteService();
 
   static const String _settingKey = 'staff_directory';
 
   @override
   Future<List<StaffModel>> getAllStaff() async {
     try {
-      final rows = await _dbService.queryAll('Settings', where: 'key = ?', whereArgs: [_settingKey]);
+      final rows = await _dbService.queryAll(
+        'Settings',
+        where: 'key = ?',
+        whereArgs: [_settingKey],
+      );
       if (rows.isNotEmpty && rows.first['value'] != null) {
         final decoded = jsonDecode(rows.first['value'] as String) as List;
-        return decoded.map((e) => StaffModel(
-          id: e['id'] ?? '',
-          name: e['name'] ?? '',
-          email: e['email'] ?? '',
-          phone: e['phone'] ?? '',
-          role: e['role'] ?? 'teacher',
-          batchIds: List<String>.from(e['batchIds'] ?? []),
-          isActive: (e['isActive'] ?? true) as bool,
-          createdAt: DateTime.fromMillisecondsSinceEpoch(e['createdAt'] ?? 0),
-          deviceId: e['deviceId'],
-          lastLoginAt: e['lastLoginAt'] != null ? DateTime.fromMillisecondsSinceEpoch(e['lastLoginAt'] as int) : null,
-        )).toList();
+        return decoded
+            .map(
+              (e) => StaffModel(
+                id: e['id'] ?? '',
+                name: e['name'] ?? '',
+                email: e['email'] ?? '',
+                phone: e['phone'] ?? '',
+                role: e['role'] ?? 'teacher',
+                batchIds: List<String>.from(e['batchIds'] ?? []),
+                isActive: (e['isActive'] ?? true) as bool,
+                createdAt: DateTime.fromMillisecondsSinceEpoch(
+                  e['createdAt'] ?? 0,
+                ),
+                deviceId: e['deviceId'],
+                lastLoginAt: e['lastLoginAt'] != null
+                    ? DateTime.fromMillisecondsSinceEpoch(
+                        e['lastLoginAt'] as int,
+                      )
+                    : null,
+              ),
+            )
+            .toList();
       }
     } catch (e) {
       AppLogger.warning('Error reading staff directory from SQLite: $e');
@@ -49,18 +64,24 @@ class StaffRepository implements IStaffRepository {
   @override
   Future<void> saveStaffList(List<StaffModel> staffList) async {
     try {
-      final serialized = jsonEncode(staffList.map((s) => {
-        'id': s.id,
-        'name': s.name,
-        'email': s.email,
-        'phone': s.phone,
-        'role': s.role,
-        'batchIds': s.batchIds,
-        'isActive': s.isActive,
-        'createdAt': s.createdAt.millisecondsSinceEpoch,
-        'deviceId': s.deviceId,
-        'lastLoginAt': s.lastLoginAt?.millisecondsSinceEpoch,
-      }).toList());
+      final serialized = jsonEncode(
+        staffList
+            .map(
+              (s) => {
+                'id': s.id,
+                'name': s.name,
+                'email': s.email,
+                'phone': s.phone,
+                'role': s.role,
+                'batchIds': s.batchIds,
+                'isActive': s.isActive,
+                'createdAt': s.createdAt.millisecondsSinceEpoch,
+                'deviceId': s.deviceId,
+                'lastLoginAt': s.lastLoginAt?.millisecondsSinceEpoch,
+              },
+            )
+            .toList(),
+      );
 
       await _dbService.setSetting(_settingKey, serialized);
     } catch (e) {
