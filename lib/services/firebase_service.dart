@@ -49,7 +49,7 @@ class FirebaseService {
         'planTier': 'core99',
       }).timeout(const Duration(seconds: 12));
     } catch (e) {
-      debugPrint('Firestore profile document write skipped: $e');
+      AppLogger.info('Firestore profile document write skipped: $e');
     }
 
     return cred;
@@ -87,7 +87,7 @@ class FirebaseService {
           .timeout(const Duration(seconds: 12));
       return doc.data();
     } catch (e) {
-      debugPrint('Notice getting institute profile: $e');
+      AppLogger.info('Notice getting institute profile: $e');
       return null;
     }
   }
@@ -127,7 +127,7 @@ class FirebaseService {
           .timeout(const Duration(seconds: 12));
       return doc.data();
     } catch (e) {
-      debugPrint('Notice fetching license: $e');
+      AppLogger.info('Notice fetching license: $e');
       return null;
     }
   }
@@ -263,7 +263,7 @@ class FirebaseService {
         }
       }
     } catch (e) {
-      debugPrint('Error getting attendance: $e');
+      AppLogger.warning('Error getting attendance: $e');
     }
     return null;
   }
@@ -327,7 +327,7 @@ class FirebaseService {
         }
       });
     } catch (e) {
-      debugPrint('Error updating student fees: $e');
+      AppLogger.warning('Error updating student fees: $e');
     }
 
     return receiptNo;
@@ -366,7 +366,7 @@ class FirebaseService {
         );
       }).toList();
     } catch (e) {
-      debugPrint('Error fetching batches: $e');
+      AppLogger.warning('Error fetching batches: $e');
       return [];
     }
   }
@@ -431,7 +431,7 @@ class FirebaseService {
         );
       }).toList();
     } catch (e) {
-      debugPrint('Error fetching students: $e');
+      AppLogger.warning('Error fetching students: $e');
       return [];
     }
   }
@@ -464,7 +464,7 @@ class FirebaseService {
         );
       }).toList();
     } catch (e) {
-      debugPrint('Error fetching homeworks: $e');
+      AppLogger.warning('Error fetching homeworks: $e');
       return [];
     }
   }
@@ -521,7 +521,7 @@ class FirebaseService {
         );
       }).toList();
     } catch (e) {
-      debugPrint('Error fetching tests: $e');
+      AppLogger.warning('Error fetching tests: $e');
       return [];
     }
   }
@@ -583,7 +583,7 @@ class FirebaseService {
         );
       }).toList();
     } catch (e) {
-      debugPrint('Error fetching notices: $e');
+      AppLogger.warning('Error fetching notices: $e');
       return [];
     }
   }
@@ -676,7 +676,7 @@ class FirebaseService {
         );
       }).toList();
     } catch (e) {
-      debugPrint('Error fetching fee structures: $e');
+      AppLogger.warning('Error fetching fee structures: $e');
       return [];
     }
   }
@@ -712,7 +712,7 @@ class FirebaseService {
         );
       }).toList();
     } catch (e) {
-      debugPrint('Error fetching fee payments: $e');
+      AppLogger.warning('Error fetching fee payments: $e');
       return [];
     }
   }
@@ -771,7 +771,7 @@ class FirebaseService {
         );
       }).toList();
     } catch (e) {
-      debugPrint('Error fetching attendance records: $e');
+      AppLogger.warning('Error fetching attendance records: $e');
       return [];
     }
   }
@@ -824,7 +824,7 @@ class FirebaseService {
         );
       }).toList();
     } catch (e) {
-      debugPrint('Error fetching holidays: $e');
+      AppLogger.warning('Error fetching holidays: $e');
       return [];
     }
   }

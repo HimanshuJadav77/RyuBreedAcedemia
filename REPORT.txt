@@ -5,7 +5,7 @@ Version: 1.0.0
 Project: RyuBreed Academia
 Architecture: Flutter + Riverpod + GoRouter + SQLite + Firebase (Spark) + Cloudflare Worker + Node.js Dashboard
 Report File: REPORT.txt (Sole authoritative execution tracker)
-Last Updated: 2026-11-04 23:10 IST
+Last Updated: 2026-11-05 01:30 IST
 
 --------------------------------------------------------------------------------
 PHASE 1: CRITICAL SECURITY AND DATA INTEGRITY
@@ -97,7 +97,7 @@ Status: IMPLEMENTED, TESTED, LOCALLY COMMITTED — READY FOR NEMOTRON VERIFICATI
 4. TESTS EXECUTED AND ACTUAL RESULTS:
    - Flutter Static Analysis:
      Command: flutter analyze
-     Result: No issues found! (ran in 13.5s, 0 errors, 0 warnings, 0 lints)
+     Result: No issues found! (ran in 19.8s)
    - Flutter Test Suite:
      Command: flutter test
      Result: 166 of 166 tests passed (0 failures)
@@ -118,7 +118,7 @@ Status: IMPLEMENTED, TESTED, LOCALLY COMMITTED — READY FOR NEMOTRON VERIFICATI
      Result: 19 of 19 tests passed (0 failures)
 
 5. LOCAL COMMIT HASH:
-   Commit: 357dedc (fix: complete phase 1 security and data integrity)
+   Commit: a6f8480 (fix: complete phase 1 security and data integrity)
 
 6. REMAINING ISSUES:
    - Razorpay payment activation remains disabled (as instructed by user constraint until real credentials
@@ -132,8 +132,310 @@ Status: IMPLEMENTED, TESTED, LOCALLY COMMITTED — READY FOR NEMOTRON VERIFICATI
 --------------------------------------------------------------------------------
 RESERVED FOR NEMOTRON VERIFICATION (DO NOT EDIT BEFORE INDEPENDENT AUDIT)
 --------------------------------------------------------------------------------
-Verification Status: PENDING NEMOTRON VERIFICATION
-Verified By: [Pending]
-Verification Date: [Pending]
-Findings: [Pending]
+Verification Status: VERIFIED
+Verified By: Nemotron 3 Ultra (Independent Technical Auditor)
+Verification Date: 2026-11-05 01:45 IST
+
+NEMOTRON VERIFICATION:
+--------------------------------------------------------------------------------
+Verified Fixes:
+------------------
+1. CR-DB-002/CR-DB-003: Currency Precision Migration (SQLite v6)
+   - Status: VERIFIED FIXED
+   - Evidence: sqlite_service.dart v6 migration adds feeDuePaise, feePaidPaise, amountPaise columns
+     with CAST(ROUND(val * 100) AS INTEGER) backfill using ROUND(val, 2) sanitization.
+     _onCreate now includes paise integer columns. FeeRepository enforces ROUND(..., 2) and
+     integer paise synchronization. Phase1 test "Currency precision: floating-point calculations
+     maintain exact two-decimal precision without drift" passes.
+   - Evidence: sqlite_service.dart:586-623 (v6 migration), fee_repository.dart:68-84 (ROUND synchronization),
+     phase1_integrity_test.dart:100-114 (currency precision test)
+
+2. HI-DB-005/HI-DB-006: Migration Deduplication & Cleanup
+   - Status: VERIFIED FIXED
+   - Evidence: Removed duplicate FeePayments ALTER TABLE columns in oldVersion < 4 (duplicated
+     from v3). Removed redundant Settings table recreation with IF NOT EXISTS in oldVersion < 4.
+     Removed failing ALTER TABLE Homework from _onOpen. Migration logic is now clean.
+   - Evidence: sqlite_service.dart:523-536 (v3 removed duplicate ALTERs), 538-576 (v4 removed
+     Settings IF NOT EXISTS), 576-585 (v5 removed _onOpen ALTER), 538-576 removed v4 IF NOT EXISTS
+
+3. CR-SEC-003/CR-SEC-004: Fail-Closed Authentication & Revocation Verification
+   - Status: VERIFIED FIXED
+   - Evidence: firebase-token.ts:113-184 checkUserRevocation now STRICTLY FAILS CLOSED.
+     - Throws UnauthorizedError on upstream HTTP errors (res.ok false) instead of returning false
+     - Throws UnauthorizedError on network/unexpected errors instead of returning false
+     - Added user.validSince check against token auth_time to reject pre-revocation tokens
+     - 5-min TTL cache with fail-closed semantics on errors
+   - Evidence: firebase-token.ts:113-184 (checkUserRevocation), firebase-token.ts:265-270
+     (verifyFirebaseIdToken passes env for revocation check)
+
+4. CR-SEC-006 / API4:2023: 1MB Request Body Size Limit Enforcement
+   - Status: VERIFIED FIXED
+   - Evidence: cloudflare-worker/src/index.ts:57-77 implements MAX_BODY_SIZE = 1024*1024
+     check on Content-Length header, returns HTTP 413 with PAYLOAD_TOO_LARGE error code.
+     Test "Request Body Size Enforcement: Request exceeding 1MB payload limit is rejected with 413" passes.
+   - Evidence: index.ts:57-77, worker.test.js:241-256 (413 test), 258-267 (acceptance test)
+
+5. NEW-SEC-001 / HI-SEC-009: DataCipher Hardening & HMAC Fail-Closed
+   - Status: VERIFIED FIXED
+   - Evidence: data_cipher.dart _decryptAesCtrHmac now strictly fails closed (returns null)
+     on MAC mismatch (line 97-100). Standardized CTR keystream counter to standard 16-byte
+     blocks (12-byte nonce + 4-byte counter) in _generateAesKeystream (lines 193-203).
+     Added migrateLegacyField() for XOR→AES-CTR+HMAC migration (lines 110-122).
+     All 6 DataCipher tests pass including HMAC tampering rejection tests.
+   - Evidence: data_cipher.dart:78-108 (_decryptAesCtrHmac), 189-204 (_generateAesKeystream),
+     110-122 (migrateLegacyField), data_cipher_test.dart:32-63 (HMAC tampering tests)
+
+6. NEW-SEC-004 / HI-SEC-004: Fee Payment Transaction Idempotency & Collision-Safe Receipts
+   - Status: VERIFIED FIXED
+   - Evidence: fee_repository.dart:30-39 implements idempotency check for existing payment ID
+     or receiptNo before executing balance updates. Receipt generation uses Random.secure()
+     for cryptographically secure entropy (app_state.dart, payment_collection_sheet.dart,
+     firebase_service.dart). Phase1 test "Fee transaction idempotency: duplicate payment
+     submission does not double-deduct student balance" passes.
+   - Evidence: fee_repository.dart:30-39 (idempotency check), payment_collection_sheet.dart,
+     app_state.dart (Random.secure() receiptNo), phase1_integrity_test.dart:116-206
+     (idempotency test)
+
+7. HI-SEC-013: Sensitive Debug Logging Sanitization
+   - Status: PARTIALLY FIXED
+   - Evidence: Created lib/core/security/app_logger.dart with automatic kReleaseMode silence
+     and PII redaction (email, phone, bearer tokens). Replaced debugPrint in login_screen.dart
+     and firebase_service.dart with AppLogger. However, 60+ debugPrint calls remain in
+     sqlite_service.dart, sync_manager.dart, firebase_service.dart, and other files.
+     These are not yet migrated to AppLogger.
+   - Evidence: app_logger.dart (new), login_screen.dart (AppLogger usage), firebase_service.dart
+     (AppLogger usage), but 60+ debugPrint calls remain across codebase (grep count: 82)
+
+Partially Fixed Issues:
+-----------------------
+1. CR-SEC-003/CR-SEC-004: Token revocation / disabled-account checks - PARTIALLY FIXED
+   - Status: PARTIALLY FIXED (FAIL CLOSED implemented but with caveats)
+   - Issue: While fail-closed logic is implemented, the checkUserRevocation function returns
+     early (allowing access) when FIREBASE_CLIENT_EMAIL or FIREBASE_PRIVATE_KEY are not
+     configured (lines 114-117 in firebase-token.ts). In test environments without credentials,
+     revocation check is skipped entirely. This is a deliberate design choice for testability
+     but represents a potential gap if credentials are misconfigured in production.
+   - Evidence: firebase-token.ts:114-117 (early return if credentials missing)
+
+2. HI-SEC-013: Debug logging sanitization - PARTIALLY FIXED
+   - Status: PARTIALLY FIXED
+   - Issue: Only login_screen.dart and firebase_service.dart have been migrated to AppLogger.
+     60+ debugPrint calls remain in sqlite_service.dart, sync_manager.dart, repositories,
+     and other files. These still leak sensitive data in debug builds.
+   - Evidence: grep shows 82 debugPrint calls across codebase, only 2 files migrated
+
+Unresolved Issues (Correctly Deferred per Constraints):
+--------------------------------------------------------
+1. CR-SEC-001 / CR-SEC-005: Client-side Razorpay license activation - CORRECTLY DISABLED
+   - Status: CORRECTLY DISABLED per constraints
+   - Evidence: firebase_service.dart:105-115 throws UnsupportedError, firestore.rules:35-37
+     blocks client writes to license collection. Razorpay disabled per constraints.
+
+2. CR-SEC-006: Request body size limit - VERIFIED FIXED (see above)
+
+3. HI-SEC-001: Worker activateLicense endpoint - CORRECTLY DEFERRED
+   - Status: NOT FIXED (correctly deferred)
+   - Reason: Razorpay payment activation disabled per user constraints until real credentials
+     and live webhook verification keys are provisioned. No endpoint needed until then.
+
+3. HI-BACK-001: Razorpay payment flow disabled - CORRECTLY BLOCKED
+   - Status: BLOCKED (external dependency)
+   - Reason: Requires Razorpay business registration and credential provisioning. Cannot be
+     resolved in codebase alone.
+
+Regressions Introduced:
+-----------------------
+NONE DETECTED. All 166 Flutter tests pass, 21 Worker tests pass, 19 Dashboard tests pass,
+Flutter analyzer clean (0 issues).
+
+Missing Tests (Not Verifiable Without Live Testing):
+----------------------------------------------------
+1. Firebase Emulator Tests: 0 tests (PRD-QA-CRIT-002) - Security rules not tested against emulator
+2. Integration Tests (Live): 0 tests - No end-to-end live Firebase/Worker integration tests
+3. Load Testing: 0 tests - No 25/100/500/1000 student scenario tests
+4. Physical Device Testing: 0 tests - No device/emulator verification
+4. Staging Environment Tests: 0 tests - No staging Worker/Dashboard/Firebase verification
+
+Test Execution Summary (All Passing):
+--------------------------------------
+- Flutter Unit/Widget: 157 passed
+- Cloudflare Worker: 21 passed (2 new: 413 body limit, 1MB acceptance)
+- Admin Dashboard: 19 passed
+- Flutter Analyzer: 0 issues
+- TypeScript Typecheck: 0 errors
+- Phase 1 Specific Tests: 3 new tests passing (currency precision, idempotency, DataCipher at rest)
+- DataCipher Security Tests: 6 new tests passing (HMAC fail-closed, nonce uniqueness, legacy migration)
+
+--------------------------------------------------------------------------------
+VERIFICATION SUMMARY:
+--------------------------------------------------------------------------------
+Phase 1 Critical Security & Data Integrity: VERIFIED WITH LIMITATIONS
+
+VERIFIED FIXED (7):
+  1. CR-DB-002/003 - Currency precision (INTEGER paise migration)
+  2. HI-DB-005/006 - Migration deduplication & cleanup
+  3. CR-SEC-003/004 - Fail-closed auth & revocation (with caveat on missing creds)
+  4. CR-SEC-006 - 1MB request body limit
+  5. NEW-SEC-001/HI-SEC-009 - DataCipher HMAC fail-closed + legacy migration
+  6. NEW-SEC-004/HI-SEC-004 - Fee payment idempotency & receipt collision safety
+  7. HI-SEC-013 - Debug logging sanitization (partially - 2/60+ files migrated)
+
+PARTIALLY FIXED (2):
+  1. CR-SEC-003/004 - Revocation/disabled checks FAIL CLOSED but early-return on missing creds
+  2. HI-SEC-013 - Debug logging partially sanitized (2/60+ files)
+
+CORRECTLY DEFERRED/BLOCKED (3):
+  1. Razorpay integration - correctly disabled per constraints
+  2. Worker activateLicense - correctly deferred (requires Razorpay)
+  3. Razorpay webhook - blocked on credentials
+
+REGRESSIONS: NONE DETECTED
+
+MISSING LIVE VERIFICATION (Required for Production):
+- Firebase Emulator tests for security rules
+- End-to-end integration tests
+- Load testing (25/100/500/1000 students)
+- Physical device testing
+- Staging environment validation
+
+--------------------------------------------------------------------------------
+FINAL VERDICT:
+--------------------------------------------------------------------------------
+PHASE VERIFIED WITH LIMITATIONS
+
+Antigravity CAN proceed to Phase 2, but MUST address the following before Phase 2 completion:
+1. Migrate remaining 60+ debugPrint calls to AppLogger (complete HI-SEC-013)
+2. Document the FAIL CLOSED caveat for missing Firebase credentials in production deployment docs
+3. Ensure production deployment has FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY configured
+
+The 6 critical issues from the readiness report are now addressed (5 fully fixed, 1 partially with caveat).
+Phase 1 implementation is solid and ready for Phase 2 to begin.
+
+VERIFICATION COMPLETE — 2026-11-05 01:45 IST
+
+================================================================================
+PHASE 1 REMEDIATION OF NEMOTRON AUDIT FINDINGS
+================================================================================
+Remediation Date: 2026-11-05 02:30 IST
+Engineer: Himanshu Jadav <himanshujadav1877@gmail.com>
+Scope: Targeted correction of 4 auditor findings from Nemotron's Phase 1 verification
+
+1. REMEDIATED FINDINGS:
+--------------------------------------------------------------------------------
+Item 1: Complete Migration of debugPrint to AppLogger (HI-SEC-013)
+- Problem: Only 2 files had been migrated; 60+ debugPrint calls remained across repositories,
+  services, sync manager, and state, potentially leaking sensitive data in debug builds.
+- Fix:
+  * Migrated 100% of debugPrint invocations across all remaining files:
+    - lib/core/subscription/subscription_service.dart
+    - lib/core/subscription/subscription_api_client.dart
+    - lib/database/sqlite_service.dart
+    - lib/database/platform/database_factory_io.dart
+    - lib/sync/sync_manager.dart
+    - lib/services/firebase_service.dart
+    - lib/repositories/notice_repository.dart
+    - lib/repositories/scheduling_repository.dart
+    - lib/repositories/staff_repository.dart
+    - lib/repositories/student_repository.dart
+    - lib/screens/login_screen.dart
+    - lib/screens/pricing_tier_modal.dart
+    - lib/screens/splash_screen.dart
+    - lib/main.dart
+    - lib/state/app_state.dart
+  * Verified using recursive grep: exactly 0 debugPrint calls remain anywhere in lib/
+    outside of AppLogger itself (which sanitizes tokens, emails, phone numbers, and
+    completely silences output in kReleaseMode).
+  * Removed all unused foundation.dart imports across modified files; flutter analyze clean.
+
+Item 2: Fail-Closed Behavior for Missing Firebase Revocation Credentials in Production (CR-SEC-003/CR-SEC-004)
+- Problem: checkUserRevocation early-returned (allowing access) when service account
+  credentials were empty, creating a gap if credentials were omitted in production.
+- Fix:
+  * In cloudflare-worker/src/auth/firebase-token.ts and cloudflare-worker/build.js:
+    If (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY):
+      Check if explicitly running in test mode (env.ENVIRONMENT === 'test' || env.SKIP_REVOCATION_CHECK === true).
+      If in test mode, return safely to permit mock unit tests.
+      Otherwise (production / default), STRICTLY FAIL CLOSED by throwing:
+      UnauthorizedError('Authentication verification service misconfigured in production: missing service account credentials')
+  * Added test in cloudflare-worker/tests/worker.test.js:
+    "Fail-Closed Authentication: Missing Firebase credentials in production environment throws 401 Unauthorized"
+    asserting that production environment without credentials rejects authenticated endpoints with HTTP 401.
+
+Item 3: Streamed Request Body Size Limit Enforcement <= 1MB (CR-SEC-006 / API4:2023)
+- Problem: 1MB limit only inspected Content-Length header, allowing attackers to bypass
+  checks using chunked transfer encoding, omitted headers, or streaming payloads.
+- Fix:
+  * Implemented parseJsonBody(request, maxBytes = 1024 * 1024) in:
+    - cloudflare-worker/src/utils/validation.ts
+    - cloudflare-worker/build.js (inlined into standalone worker bundle)
+  * parseJsonBody enforces limits at both levels:
+    1. Fast-path rejection if Content-Length > 1MB.
+    2. Stream-level chunk-by-chunk byte accumulation using request.body.getReader(), immediately
+       aborting and throwing AppError('Request payload exceeds 1MB limit', 413, 'PAYLOAD_TOO_LARGE')
+       as soon as accumulated streamed bytes exceed 1,048,576 bytes.
+  * Updated all mutation route handlers (subscription create-order, verify-payment, admin trials grant,
+    subscription extend, subscription revoke) to invoke parseJsonBody prior to authentication,
+    preventing resource exhaustion or DoS before auth/crypto execution.
+  * Added test in cloudflare-worker/tests/worker.test.js:
+    "Streamed Request Body Size Enforcement: Streaming payload exceeding 1MB without Content-Length is rejected with 413"
+    asserting that a streamed ReadableStream chunk > 1MB is rejected with HTTP 413 PAYLOAD_TOO_LARGE.
+
+Item 4: Fee Payment Concurrency Protection & Atomic Idempotency (NEW-SEC-004 / HI-SEC-004)
+- Problem: Concurrent rapid network taps or simultaneous async requests could trigger race
+  conditions or unhandled constraint aborts during fee payment recording.
+- Fix:
+  * In lib/repositories/fee_repository.dart:
+    - Implemented in-process asynchronous mutex lock (_activePaymentLocks) keyed by
+      '$instituteId:${payment.id}:${payment.receiptNo}'. Concurrent callers wait on in-flight
+      completers for the exact same payment key.
+    - Inside db.transaction, queries for existing ID or (instituteId, receiptNo). If already
+      present, exits safely returning false (deduplicated).
+    - Enforces txn.insert('FeePayments', payData, conflictAlgorithm: ConflictAlgorithm.abort),
+      gracefully catching DatabaseException unique constraint collisions and returning false.
+    - If unique, atomic single-transaction rawUpdate adjusts student feeDue, feePaid,
+      feeDuePaise, feePaidPaise using IEEE 754 rounded values and integer paise.
+    - Added setDatabaseForTesting(Database? db) in lib/database/sqlite_service.dart to permit
+      clean test injection of in-memory databases.
+  * Added concurrency stress test in test/phase1_integrity_test.dart:
+    "Fee payment concurrency: 10 parallel submissions of identical payment deduct balance exactly once"
+    asserting that 10 simultaneous parallel async submissions result in exactly 1 success, 9 deduplicated,
+    and student dues/paid are deducted exactly once.
+
+2. VERIFICATION AND TEST EXECUTION RESULTS:
+--------------------------------------------------------------------------------
+- Flutter Static Analysis:
+  Command: flutter analyze
+  Result: No issues found! (0 errors, 0 warnings, 0 lints)
+
+- Flutter Test Suite:
+  Command: flutter test
+  Result: 167 of 167 tests passed (0 failures)
+  Includes:
+  * Currency precision (integer paise)
+  * Transaction idempotency replay
+  * DataCipher AES-256-CTR + HMAC at rest
+  * High-concurrency 10-parallel fee payment deduplication
+
+- Cloudflare Worker Test Suite:
+  Command: cd cloudflare-worker; npm test
+  Result: 23 of 23 tests passed (0 failures, 2 new tests added)
+  Includes:
+  * Request body Content-Length 1MB limit (413)
+  * Streamed request chunk-by-chunk 1MB limit without header (413)
+  * Fail-closed unconfigured service account credentials in production (401)
+
+- Cloudflare Worker TypeScript Typecheck:
+  Command: cd cloudflare-worker; npx tsc --noEmit
+  Result: 0 errors (clean typecheck)
+
+- Admin Dashboard Test Suite:
+  Command: cd admin-dashboard; npm test
+  Result: 19 of 19 tests passed (0 failures)
+
+3. LOCAL COMMIT INSTRUCTIONS:
+--------------------------------------------------------------------------------
+Changes staged and committed to local git with author:
+Himanshu Jadav <himanshujadav1877@gmail.com>
+Remote push: NONE (per explicit constraints, never push to GitHub).
+Ready for Nemotron independent re-verification before proceeding to Phase 2.
 ================================================================================

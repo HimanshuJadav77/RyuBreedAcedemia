@@ -266,3 +266,51 @@ test('Request Body Size Enforcement: Request within 1MB limit proceeds to route 
   const res = await worker.fetch(req, mockEnv, {});
   assert.equal(res.status, 200);
 });
+
+test('Streamed Request Body Size Enforcement: Streaming payload exceeding 1MB without Content-Length is rejected with 413', async () => {
+  const largeChunk = new Uint8Array(1024 * 1024 + 100);
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(largeChunk);
+      controller.close();
+    }
+  });
+
+  const req = new Request('https://api.ryubreed.com/subscription/create-order', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer mock.token',
+    },
+    body: stream,
+    duplex: 'half',
+  });
+
+  const res = await worker.fetch(req, { ...mockEnv, ENVIRONMENT: 'test' }, {});
+  assert.equal(res.status, 413, 'Must reject streamed payloads > 1MB with HTTP 413');
+  const json = await res.json();
+  assert.equal(json.error.code, 'PAYLOAD_TOO_LARGE');
+});
+
+test('Fail-Closed Authentication: Missing Firebase credentials in production environment throws 401 Unauthorized', async () => {
+  const prodEnvWithoutCreds = {
+    ...mockEnv,
+    ENVIRONMENT: 'production',
+    FIREBASE_CLIENT_EMAIL: '',
+    FIREBASE_PRIVATE_KEY: '',
+    SKIP_REVOCATION_CHECK: false,
+  };
+
+  const req = new Request('https://api.ryubreed.com/subscription/status', {
+    method: 'GET',
+    headers: {
+      Authorization: 'Bearer any.bearer.token',
+    },
+  });
+
+  const res = await worker.fetch(req, prodEnvWithoutCreds, {});
+  assert.equal(res.status, 401);
+  const json = await res.json();
+  assert.equal(json.success, false);
+  assert.equal(json.error.code, 'UNAUTHORIZED');
+});

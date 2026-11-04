@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import '../database/sqlite_service.dart';
 import '../models/holiday_model.dart';
 import '../providers/scheduling_provider.dart' show TimetableSlotModel;
+import '../core/security/app_logger.dart';
 
 /// Repository contract for timetable slots and institute holidays.
 abstract class ISchedulingRepository {
@@ -37,7 +37,7 @@ class SchedulingRepository implements ISchedulingRepository {
         return decoded.map((e) => TimetableSlotModel.fromJson(e as Map<String, dynamic>)).toList();
       }
     } catch (e) {
-      debugPrint('Error reading timetable from SQLite: $e');
+      AppLogger.warning('Error reading timetable from SQLite: $e');
     }
     return [];
   }
@@ -48,7 +48,7 @@ class SchedulingRepository implements ISchedulingRepository {
       final encoded = jsonEncode(slots.map((s) => s.toJson()).toList());
       await _dbService.setSetting(_timetableKey, encoded);
     } catch (e) {
-      debugPrint('Error writing timetable to SQLite: $e');
+      AppLogger.warning('Error writing timetable to SQLite: $e');
       rethrow;
     }
   }
@@ -94,7 +94,7 @@ class SchedulingRepository implements ISchedulingRepository {
         )).toList();
       }
     } catch (e) {
-      debugPrint('Error reading holidays from SQLite: $e');
+      AppLogger.warning('Error reading holidays from SQLite: $e');
     }
     return [];
   }
@@ -112,7 +112,7 @@ class SchedulingRepository implements ISchedulingRepository {
       }).toList());
       await _dbService.setSetting(_holidaysKey, encoded);
     } catch (e) {
-      debugPrint('Error writing holidays to SQLite: $e');
+      AppLogger.warning('Error writing holidays to SQLite: $e');
       rethrow;
     }
   }

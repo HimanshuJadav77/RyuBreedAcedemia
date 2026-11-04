@@ -6,7 +6,7 @@ import { TrialService } from '../subscription/trial-service';
 import { PaymentService } from '../subscription/payment-service';
 import { jsonResponse } from '../utils/response';
 import { UnauthorizedError, AppError } from '../utils/errors';
-import { assertRequiredString } from '../utils/validation';
+import { assertRequiredString, parseJsonBody } from '../utils/validation';
 
 async function authenticateRequest(
   request: Request,
@@ -73,8 +73,8 @@ export async function handleCreateOrder(
   firestore: FirestoreClient,
   origin = '*'
 ): Promise<Response> {
+  const body = await parseJsonBody(request);
   const { user, instituteId } = await authenticateRequest(request, env);
-  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const planId = assertRequiredString(body.planId, 'planId');
 
   const paymentService = new PaymentService(env, firestore);
@@ -89,8 +89,8 @@ export async function handleVerifyPayment(
   firestore: FirestoreClient,
   origin = '*'
 ): Promise<Response> {
+  const body = await parseJsonBody(request);
   const { user, instituteId } = await authenticateRequest(request, env);
-  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
 
   const planId = assertRequiredString(body.planId, 'planId');
   const paymentId = assertRequiredString(body.paymentId, 'paymentId');

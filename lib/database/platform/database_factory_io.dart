@@ -1,8 +1,8 @@
 import 'dart:io' show Platform;
-import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import '../../core/security/app_logger.dart';
 
 DatabaseFactory? getPlatformDatabaseFactory() {
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
@@ -18,7 +18,7 @@ Future<String> getPlatformDatabasePath() async {
     final docsDir = await getApplicationDocumentsDirectory();
     return join(docsDir.path, 'ryubreed.db');
   } catch (e) {
-    debugPrint('Fallback to sqflite getDatabasesPath: $e');
+    AppLogger.info('Fallback to sqflite getDatabasesPath: $e');
     final databasesPath = await getDatabasesPath();
     return join(databasesPath, 'ryubreed.db');
   }

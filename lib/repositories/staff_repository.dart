@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import '../database/sqlite_service.dart';
 import '../models/staff_model.dart';
+import '../core/security/app_logger.dart';
 
 /// Repository contract for managing institutional staff and faculty records.
 abstract class IStaffRepository {
@@ -41,7 +41,7 @@ class StaffRepository implements IStaffRepository {
         )).toList();
       }
     } catch (e) {
-      debugPrint('Error reading staff directory from SQLite: $e');
+      AppLogger.warning('Error reading staff directory from SQLite: $e');
     }
     return [];
   }
@@ -64,7 +64,7 @@ class StaffRepository implements IStaffRepository {
 
       await _dbService.setSetting(_settingKey, serialized);
     } catch (e) {
-      debugPrint('Error writing staff directory to SQLite: $e');
+      AppLogger.warning('Error writing staff directory to SQLite: $e');
       rethrow;
     }
   }

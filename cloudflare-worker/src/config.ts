@@ -13,6 +13,8 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   PUBLIC_APP_ORIGIN?: string; // Kept for backward compatibility
   RATE_LIMIT_KV?: any;
+  ENVIRONMENT?: string;
+  SKIP_REVOCATION_CHECK?: boolean | string;
 }
 
 export const SUBSCRIPTION_PLANS = [

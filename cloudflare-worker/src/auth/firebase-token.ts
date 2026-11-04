@@ -111,9 +111,16 @@ async function getCryptoKey(jwk: JwkKey): Promise<CryptoKey> {
  * STRICTLY FAILS CLOSED on API/network error to guarantee security.
  */
 async function checkUserRevocation(env: Env, uid: string, authTime?: number): Promise<void> {
-  // If service account is unconfigured (e.g. test environment without credentials), return safely
+  // If service account is unconfigured:
   if (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) {
-    return;
+    const isTestEnv = env.ENVIRONMENT === 'test' ||
+                      env.SKIP_REVOCATION_CHECK === true ||
+                      env.SKIP_REVOCATION_CHECK === 'true';
+    if (isTestEnv) {
+      return;
+    }
+    // FAIL CLOSED in production: missing credentials is an unrecoverable security misconfiguration
+    throw new UnauthorizedError('Authentication verification service misconfigured in production: missing service account credentials');
   }
 
   const now = Date.now();

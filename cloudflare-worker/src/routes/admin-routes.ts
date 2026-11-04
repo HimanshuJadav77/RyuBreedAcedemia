@@ -7,7 +7,7 @@ import { AnalyticsService } from '../admin/analytics-service';
 import { TrialService } from '../subscription/trial-service';
 import { jsonResponse } from '../utils/response';
 import { UnauthorizedError } from '../utils/errors';
-import { assertRequiredNumber, assertRequiredString } from '../utils/validation';
+import { assertRequiredNumber, assertRequiredString, parseJsonBody } from '../utils/validation';
 
 async function authenticateAdmin(request: Request, env: Env, firestore: FirestoreClient) {
   const authHeader = request.headers.get('Authorization');
@@ -95,8 +95,8 @@ export async function handleAdminGrantTrial(
   firestore: FirestoreClient,
   origin = '*'
 ): Promise<Response> {
+  const body = await parseJsonBody(request);
   const admin = await authenticateAdmin(request, env, firestore);
-  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
 
   const instituteId = assertRequiredString(body.instituteId, 'instituteId');
   const durationDays = assertRequiredNumber(body.durationDays, 'durationDays', 1);
@@ -114,8 +114,8 @@ export async function handleAdminExtendSubscription(
   firestore: FirestoreClient,
   origin = '*'
 ): Promise<Response> {
+  const body = await parseJsonBody(request);
   const admin = await authenticateAdmin(request, env, firestore);
-  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
 
   const subscriptionId = assertRequiredString(body.subscriptionId, 'subscriptionId');
   const days = assertRequiredNumber(body.days, 'days', 1);
@@ -133,8 +133,8 @@ export async function handleAdminRevokeSubscription(
   firestore: FirestoreClient,
   origin = '*'
 ): Promise<Response> {
+  const body = await parseJsonBody(request);
   const admin = await authenticateAdmin(request, env, firestore);
-  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
 
   const instituteId = assertRequiredString(body.instituteId, 'instituteId');
   const reason = assertRequiredString(body.reason, 'reason');

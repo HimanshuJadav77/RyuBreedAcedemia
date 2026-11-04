@@ -4,6 +4,7 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../core/subscription/subscription_service.dart';
+import '../core/security/app_logger.dart';
 
 class PricingTierModal extends StatefulWidget {
   final AppState state;
@@ -456,7 +457,7 @@ class _PricingTierModalState extends State<PricingTierModal> {
                         try {
                           _razorpay!.open(options);
                         } catch (e) {
-                          debugPrint("Error opening Razorpay: $e");
+                          AppLogger.warning("Error opening Razorpay: $e");
                         }
                       } else {
                         if (!context.mounted) return;

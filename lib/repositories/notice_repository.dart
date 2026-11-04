@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import '../database/sqlite_service.dart';
 import '../models/notice_model.dart';
+import '../core/security/app_logger.dart';
 
 /// Repository contract for managing institutional notices and circulars.
 abstract class INoticeRepository {
@@ -70,7 +70,7 @@ class NoticeRepository implements INoticeRepository {
         );
       }).toList();
     } catch (e) {
-      debugPrint('Error reading notices from SQLite: $e');
+      AppLogger.warning('Error reading notices from SQLite: $e');
       return [];
     }
   }

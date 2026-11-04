@@ -1,9 +1,14 @@
+import 'dart:async';
+import 'package:sqflite/sqflite.dart';
 import '../database/sqlite_service.dart';
 import '../state/app_state.dart';
 import '../core/security/data_cipher.dart';
 
 class FeeRepository {
-  final SQLiteService dbService = SQLiteService();
+  final SQLiteService dbService;
+  static final Map<String, Completer<void>> _activePaymentLocks = {};
+
+  FeeRepository({SQLiteService? dbService}) : dbService = dbService ?? SQLiteService();
 
   Future<List<FeePaymentModel>> getAllPayments() async {
     final rows = await dbService.queryAll('FeePayments');
@@ -15,74 +20,105 @@ class FeeRepository {
     return rows.map((e) => _structureFromMap(e)).toList();
   }
 
-  /// Records fee payment and atomically updates student fee due & fee paid in a single transaction
-  Future<void> recordPaymentWithStudentBalanceUpdate({
+  /// Records fee payment and atomically updates student fee due & fee paid in a single transaction.
+  /// Protected by both an in-process key lock and database transaction with unique constraints
+  /// to ensure absolute idempotency under concurrent invocations.
+  /// Returns true if newly recorded, false if deduplicated.
+  Future<bool> recordPaymentWithStudentBalanceUpdate({
     required FeePaymentModel payment,
     required String instituteId,
   }) async {
-    final db = await dbService.database;
-    await db.transaction((txn) async {
-      final now = DateTime.now().millisecondsSinceEpoch;
+    final lockKey = '$instituteId:${payment.id}:${payment.receiptNo}';
 
-      // 1. Transaction Idempotency Check:
-      // If a payment with the same ID or receipt number already exists for this institute,
-      // exit safely to prevent double-charging or deducting student dues twice.
-      final existing = await txn.query(
-        'FeePayments',
-        columns: ['id'],
-        where: 'id = ? OR (instituteId = ? AND receiptNo = ?)',
-        whereArgs: [payment.id, instituteId, payment.receiptNo],
-        limit: 1,
-      );
-      if (existing.isNotEmpty) {
-        return;
+    // Wait if an identical payment is already being processed concurrently
+    while (_activePaymentLocks.containsKey(lockKey)) {
+      try {
+        await _activePaymentLocks[lockKey]!.future;
+      } catch (_) {}
+    }
+
+    final completer = Completer<void>();
+    _activePaymentLocks[lockKey] = completer;
+
+    try {
+      final db = await dbService.database;
+      return await db.transaction<bool>((txn) async {
+        final now = DateTime.now().millisecondsSinceEpoch;
+
+        // 1. Transaction Idempotency Check:
+        // If a payment with the same ID or receipt number already exists for this institute,
+        // exit safely to prevent double-charging or deducting student dues twice.
+        final existing = await txn.query(
+          'FeePayments',
+          columns: ['id'],
+          where: 'id = ? OR (instituteId = ? AND receiptNo = ?)',
+          whereArgs: [payment.id, instituteId, payment.receiptNo],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          return false;
+        }
+
+        final roundedAmount = ((payment.amount * 100).round()) / 100.0;
+        final amountPaise = (roundedAmount * 100).round();
+
+        final payData = {
+          'id': payment.id,
+          'instituteId': instituteId,
+          'studentId': payment.studentId,
+          'studentName': payment.studentName,
+          'batch': payment.batch,
+          'amount': roundedAmount,
+          'amountPaise': amountPaise,
+          'paymentMethod': payment.paymentMethod,
+          'receiptNo': payment.receiptNo,
+          'paymentDate': payment.paymentDate.millisecondsSinceEpoch,
+          'notes': DataCipher.encrypt(payment.notes),
+          'receiptUrl': payment.receiptUrl,
+          'status': payment.status.name,
+          'gatewayTxnId': DataCipher.encrypt(payment.gatewayTxnId),
+          'razorpayOrderId': payment.razorpayOrderId,
+          'razorpayPaymentId': DataCipher.encrypt(payment.razorpayPaymentId),
+          'syncStatus': 0,
+          'lastModified': now,
+        };
+
+        try {
+          await txn.insert('FeePayments', payData, conflictAlgorithm: ConflictAlgorithm.abort);
+        } on DatabaseException catch (e) {
+          if (e.isUniqueConstraintError() || e.toString().contains('UNIQUE')) {
+            return false;
+          }
+          rethrow;
+        }
+
+        // Atomically update student fee balances with explicit ROUND(..., 2) to eliminate float precision drift
+        await txn.rawUpdate('''
+          UPDATE Students 
+          SET feeDue = ROUND(CASE WHEN (feeDue - ?) < 0 THEN 0.0 ELSE (feeDue - ?) END, 2),
+              feePaid = ROUND(feePaid + ?, 2),
+              feeDuePaise = CAST(ROUND(CASE WHEN (feeDue - ?) < 0 THEN 0.0 ELSE (feeDue - ?) END * 100) AS INTEGER),
+              feePaidPaise = CAST(ROUND((feePaid + ?) * 100) AS INTEGER),
+              syncStatus = 0,
+              lastModified = ?
+          WHERE id = ?
+        ''', [
+          roundedAmount, roundedAmount,
+          roundedAmount,
+          roundedAmount, roundedAmount,
+          roundedAmount,
+          now,
+          payment.studentId,
+        ]);
+
+        return true;
+      });
+    } finally {
+      _activePaymentLocks.remove(lockKey);
+      if (!completer.isCompleted) {
+        completer.complete();
       }
-
-      final roundedAmount = ((payment.amount * 100).round()) / 100.0;
-      final amountPaise = (roundedAmount * 100).round();
-
-      final payData = {
-        'id': payment.id,
-        'instituteId': instituteId,
-        'studentId': payment.studentId,
-        'studentName': payment.studentName,
-        'batch': payment.batch,
-        'amount': roundedAmount,
-        'amountPaise': amountPaise,
-        'paymentMethod': payment.paymentMethod,
-        'receiptNo': payment.receiptNo,
-        'paymentDate': payment.paymentDate.millisecondsSinceEpoch,
-        'notes': DataCipher.encrypt(payment.notes),
-        'receiptUrl': payment.receiptUrl,
-        'status': payment.status.name,
-        'gatewayTxnId': DataCipher.encrypt(payment.gatewayTxnId),
-        'razorpayOrderId': payment.razorpayOrderId,
-        'razorpayPaymentId': DataCipher.encrypt(payment.razorpayPaymentId),
-        'syncStatus': 0,
-        'lastModified': now,
-      };
-
-      await txn.insert('FeePayments', payData);
-
-      // Atomically update student fee balances with explicit ROUND(..., 2) to eliminate float precision drift
-      await txn.rawUpdate('''
-        UPDATE Students 
-        SET feeDue = ROUND(CASE WHEN (feeDue - ?) < 0 THEN 0.0 ELSE (feeDue - ?) END, 2),
-            feePaid = ROUND(feePaid + ?, 2),
-            feeDuePaise = CAST(ROUND(CASE WHEN (feeDue - ?) < 0 THEN 0.0 ELSE (feeDue - ?) END * 100) AS INTEGER),
-            feePaidPaise = CAST(ROUND((feePaid + ?) * 100) AS INTEGER),
-            syncStatus = 0,
-            lastModified = ?
-        WHERE id = ?
-      ''', [
-        roundedAmount, roundedAmount,
-        roundedAmount,
-        roundedAmount, roundedAmount,
-        roundedAmount,
-        now,
-        payment.studentId,
-      ]);
-    });
+    }
   }
 
   Future<int> insertStructure(FeeStructureModel structure, String instituteId) async {

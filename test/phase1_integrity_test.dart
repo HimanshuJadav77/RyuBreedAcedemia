@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:ryubreedacedemia/models/fee_model.dart';
 import 'package:ryubreedacedemia/core/security/data_cipher.dart';
+import 'package:ryubreedacedemia/repositories/fee_repository.dart';
+import 'package:ryubreedacedemia/database/sqlite_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -239,6 +241,75 @@ void main() {
       expect(decrypted, equals(confidentialNote), reason: 'Decryption must restore exact note');
 
       await db.close();
+    });
+
+    test('Fee payment concurrency: 10 parallel submissions of identical payment deduct balance exactly once', () async {
+      final db = await openDatabase(inMemoryDatabasePath);
+      SQLiteService().setDatabaseForTesting(db);
+      final feeRepo = FeeRepository();
+
+      // Seed a fresh student with 2000.00 dues
+      await db.insert('Students', {
+        'id': 'stud_concurrent_001',
+        'instituteId': 'inst_test',
+        'studentId': 'STU_CONC_001',
+        'name': 'Priya Patel',
+        'batch': 'Batch B',
+        'rollNo': '201',
+        'feeDue': 2000.0,
+        'feePaid': 0.0,
+        'feeDuePaise': 200000,
+        'feePaidPaise': 0,
+        'syncStatus': 0,
+        'lastModified': DateTime.now().millisecondsSinceEpoch,
+      });
+
+      final payment = FeePaymentModel(
+        id: 'PAY_CONCURRENT_001',
+        studentId: 'stud_concurrent_001',
+        studentName: 'Priya Patel',
+        batch: 'Batch B',
+        amount: 500.0,
+        paymentMethod: 'UPI',
+        receiptNo: 'RCP_CONC_9999',
+        paymentDate: DateTime.now(),
+        notes: 'Tuition payment subject to high concurrency',
+        status: FeePaymentStatus.success,
+      );
+
+      // Fire 10 parallel asynchronous calls simultaneously
+      final results = await Future.wait(
+        List.generate(
+          10,
+          (_) => feeRepo.recordPaymentWithStudentBalanceUpdate(
+            payment: payment,
+            instituteId: 'inst_test',
+          ),
+        ),
+      );
+
+      // Exactly one submission must succeed, and 9 must be deduplicated safely
+      final successes = results.where((r) => r == true).length;
+      final deduplicated = results.where((r) => r == false).length;
+
+      expect(successes, equals(1), reason: 'Exactly one concurrent payment should succeed');
+      expect(deduplicated, equals(9), reason: 'Remaining 9 concurrent attempts must be safely deduplicated');
+
+      // Verify Student balance was deducted exactly ONCE
+      final studentRows = await db.query('Students', where: 'id = ?', whereArgs: ['stud_concurrent_001']);
+      expect(studentRows.length, equals(1));
+      final student = studentRows.first;
+      expect(student['feeDue'], equals(1500.0));
+      expect(student['feePaid'], equals(500.0));
+      expect(student['feeDuePaise'], equals(150000));
+      expect(student['feePaidPaise'], equals(50000));
+
+      // Verify only 1 payment row exists in FeePayments table
+      final paymentRows = await db.query('FeePayments', where: 'id = ?', whereArgs: ['PAY_CONCURRENT_001']);
+      expect(paymentRows.length, equals(1));
+
+      await db.close();
+      SQLiteService().setDatabaseForTesting(null);
     });
   });
 }

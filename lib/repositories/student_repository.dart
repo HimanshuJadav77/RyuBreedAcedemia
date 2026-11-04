@@ -1,7 +1,7 @@
-import 'package:flutter/foundation.dart';
 import '../database/sqlite_service.dart';
 import '../state/app_state.dart';
 import 'base_repository.dart';
+import '../core/security/app_logger.dart';
 
 class StudentRepository implements BaseRepository<StudentModel> {
   @override
@@ -102,7 +102,7 @@ class StudentRepository implements BaseRepository<StudentModel> {
     String? batchId,
   }) async {
     if (enteredPassword.trim() != expectedPassword.trim()) {
-      debugPrint('Admin password mismatch for student deletion.');
+      AppLogger.warning('Admin password mismatch for student deletion.');
       return false;
     }
 

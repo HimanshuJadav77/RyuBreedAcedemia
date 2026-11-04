@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../services/firebase_service.dart';
 import '../database/sqlite_service.dart';
+import '../core/security/app_logger.dart';
 // Modular Domain Models & Subscription Exports
 export '../core/subscription/subscription_model.dart' show PlanTier, PlanTierConfig, FeatureKey, SubscriptionModel;
 export '../models/portal_user_model.dart';
@@ -573,7 +574,7 @@ class AppState extends ChangeNotifier {
         ));
       }
     } catch (e) {
-      debugPrint('Error loading from SQLite: $e');
+      AppLogger.warning('Error loading from SQLite: $e');
     } finally {
       _isLoadingData = false;
       notifyListeners();
@@ -1065,7 +1066,7 @@ class AppState extends ChangeNotifier {
       }
       notifyListeners();
     } catch (e) {
-      debugPrint('Error loading toolkit state: $e');
+      AppLogger.warning('Error loading toolkit state: $e');
     }
   }
 
@@ -1078,7 +1079,7 @@ class AppState extends ChangeNotifier {
         jsonEncode(_generatedGroups),
       );
     } catch (e) {
-      debugPrint('Error saving toolkit state: $e');
+      AppLogger.warning('Error saving toolkit state: $e');
     }
   }
 

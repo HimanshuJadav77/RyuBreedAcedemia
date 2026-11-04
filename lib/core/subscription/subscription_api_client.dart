@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'subscription_model.dart';
+import '../security/app_logger.dart';
 
 class SubscriptionApiClient {
   SubscriptionApiClient({String? baseUrl, http.Client? client})
@@ -25,7 +26,7 @@ class SubscriptionApiClient {
     try {
       return await user.getIdToken();
     } catch (e) {
-      debugPrint('Error getting Firebase ID token: $e');
+      AppLogger.warning('Error getting Firebase ID token: $e');
       return null;
     }
   }
@@ -62,7 +63,7 @@ class SubscriptionApiClient {
         }
       }
     } catch (e) {
-      debugPrint('SubscriptionApiClient.fetchStatus notice: $e');
+      AppLogger.info('SubscriptionApiClient.fetchStatus notice: $e');
     }
     return null;
   }
@@ -76,7 +77,7 @@ class SubscriptionApiClient {
       final body = jsonDecode(res.body) as Map<String, dynamic>;
       return body;
     } catch (e) {
-      debugPrint('SubscriptionApiClient.startTrial error: $e');
+      AppLogger.error('SubscriptionApiClient.startTrial error', e);
       return {'success': false, 'error': {'message': e.toString()}};
     }
   }
@@ -93,7 +94,7 @@ class SubscriptionApiClient {
         }
       }
     } catch (e) {
-      debugPrint('SubscriptionApiClient.fetchPlans error: $e');
+      AppLogger.info('SubscriptionApiClient.fetchPlans notice: $e');
     }
     return [];
   }

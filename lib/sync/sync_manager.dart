@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import '../database/sqlite_service.dart';
 import '../core/subscription/subscription_service.dart';
 import '../core/subscription/subscription_model.dart';
+import '../core/security/app_logger.dart';
 
 enum SyncStatus {
   success,
@@ -121,7 +121,7 @@ class SyncManager {
     if (!force) {
       final canSkip = await shouldSkipDailySync(instituteId);
       if (canSkip) {
-        debugPrint('Daily sync skipped: Already synced today with 0 pending local changes.');
+        AppLogger.info('Daily sync skipped: Already synced today with 0 pending local changes.');
         return const SyncResult(
           status: SyncStatus.alreadyUpToDate,
           message: 'Already up to date. No pending changes.',
@@ -132,7 +132,7 @@ class SyncManager {
     // Auth check: verify valid Firebase session before attempting remote network calls
     final currentUser = FirebaseAuth.instance.currentUser;
     if (currentUser == null) {
-      debugPrint('Sync notice: No active Firebase Auth session. Local SQLite is active.');
+      AppLogger.info('Sync notice: No active Firebase Auth session. Local SQLite is active.');
       return const SyncResult(
         status: SyncStatus.offline,
         message: 'Cloud sync requires an active login session. Changes saved locally in SQLite.',
@@ -142,7 +142,7 @@ class SyncManager {
     // Entitlement check: Cloud sync requires active subscription or trial
     final sub = SubscriptionService.instance.current;
     if (!sub.canAccess(FeatureKey.cloudSync)) {
-      debugPrint('Sync notice: Cloud sync is disabled (unsubscribed / expired). SQLite local storage is active.');
+      AppLogger.info('Sync notice: Cloud sync is disabled (unsubscribed / expired). SQLite local storage is active.');
       return const SyncResult(
         status: SyncStatus.offline,
         message: 'Cloud sync requires an active Core or Smart subscription or 7-day trial. Local changes remain safely in SQLite.',
@@ -150,7 +150,7 @@ class SyncManager {
     }
 
     _isSyncing = true;
-    debugPrint('Starting bidirectional sync for institute: $instituteId');
+    AppLogger.info('Starting bidirectional sync for institute: $instituteId');
 
     int pushedCount = 0;
     int pulledCount = 0;
@@ -164,7 +164,7 @@ class SyncManager {
             .get()
             .timeout(const Duration(seconds: 12));
       } catch (probeError) {
-        debugPrint('Cloud probe notice (Firestore unreachable, operating in local mode): $probeError');
+        AppLogger.info('Cloud probe notice (Firestore unreachable, operating in local mode): $probeError');
         final err = probeError.toString();
         final isNotFound = err.contains('NOT_FOUND') ||
             err.contains('does not exist') ||
@@ -224,7 +224,7 @@ class SyncManager {
             }
           }
         } catch (tablePushErr) {
-          debugPrint('Notice: Error pushing local changes for table $table: $tablePushErr');
+          AppLogger.warning('Notice: Error pushing local changes for table $table: $tablePushErr');
         }
       }
 
@@ -275,7 +275,7 @@ class SyncManager {
           await db.delete('DeletedRecords', where: 'instituteId = ?', whereArgs: [instituteId]);
         }
       } catch (delErr) {
-        debugPrint('Notice: Error syncing deleted tombstones: $delErr');
+        AppLogger.warning('Notice: Error syncing deleted tombstones: $delErr');
       }
 
       // -------------------------------------------------------------
@@ -319,7 +319,7 @@ class SyncManager {
                   final localModified = (localRow['lastModified'] as num?)?.toInt() ?? 0;
                   if (localStatus == 0 && localModified > remoteDeletedAt) {
                     // Local edit happened strictly AFTER remote deletion: local edit wins and will be pushed on next sync
-                    debugPrint('Conflict: Local edit on ${doc.id} in $table is newer than remote deletion ($localModified > $remoteDeletedAt). Preserving local edit.');
+                    AppLogger.info('Conflict: Local edit on ${doc.id} in $table is newer than remote deletion ($localModified > $remoteDeletedAt). Preserving local edit.');
                     continue;
                   }
                 }
@@ -335,7 +335,7 @@ class SyncManager {
                 whereArgs: [table, doc.id, instituteId],
               );
               if (pendingLocalDel.isNotEmpty) {
-                debugPrint('Skipping resurrect of $table record ${doc.id} due to pending local deletion.');
+                AppLogger.info('Skipping resurrect of $table record ${doc.id} due to pending local deletion.');
                 continue;
               }
 
@@ -347,11 +347,11 @@ class SyncManager {
               await _dbService.insertOrUpdateFromRemote(table, data, pk);
               pulledCount++;
             } catch (docErr) {
-              debugPrint('Notice: Error updating local record ${doc.id} in $table: $docErr');
+              AppLogger.warning('Notice: Error updating local record ${doc.id} in $table: $docErr');
             }
           }
         } catch (colErr) {
-          debugPrint('Notice: Error downloading remote changes for collection $collection: $colErr');
+          AppLogger.warning('Notice: Error downloading remote changes for collection $collection: $colErr');
         }
       }
 
@@ -373,7 +373,7 @@ class SyncManager {
         recordsPulled: pulledCount,
       );
     } catch (e) {
-      debugPrint('Bidirectional Sync Notice: $e');
+      AppLogger.info('Bidirectional Sync Notice: $e');
       await _logSync(false, e.toString());
 
       final errStr = e.toString();
@@ -432,7 +432,7 @@ class SyncManager {
     // Auth check: verify valid Firebase session before attempting cloud restore
     final currentUser = FirebaseAuth.instance.currentUser;
     if (currentUser == null) {
-      debugPrint('Cloud restore skipped: No active Firebase Auth session. Operating in local mode.');
+      AppLogger.info('Cloud restore skipped: No active Firebase Auth session. Operating in local mode.');
       return const SyncResult(
         status: SyncStatus.offline,
         message: 'No active cloud session. Local database active.',
@@ -440,7 +440,7 @@ class SyncManager {
     }
 
     _isSyncing = true;
-    debugPrint('Fetching all existing data from cloud for institute: $instituteId');
+    AppLogger.info('Fetching all existing data from cloud for institute: $instituteId');
     int pulledCount = 0;
 
     try {
@@ -452,7 +452,7 @@ class SyncManager {
             .get()
             .timeout(const Duration(seconds: 12));
       } catch (probeError) {
-        debugPrint('Cloud restore probe notice (Firestore unreachable, using local data): $probeError');
+        AppLogger.info('Cloud restore probe notice (Firestore unreachable, using local data): $probeError');
         final err = probeError.toString();
         final isNotFound = err.contains('NOT_FOUND') ||
             err.contains('does not exist') ||
@@ -490,11 +490,11 @@ class SyncManager {
               await _dbService.insertOrUpdateFromRemote(table, data, pk);
               pulledCount++;
             } catch (docErr) {
-              debugPrint('Notice: Error restoring doc ${doc.id} in $table: $docErr');
+              AppLogger.warning('Notice: Error restoring doc ${doc.id} in $table: $docErr');
             }
           }
         } catch (colErr) {
-          debugPrint('Notice: Error restoring collection $collection from cloud: $colErr');
+          AppLogger.warning('Notice: Error restoring collection $collection from cloud: $colErr');
         }
       }
 
@@ -531,7 +531,7 @@ class SyncManager {
         recordsPulled: pulledCount,
       );
     } catch (e) {
-      debugPrint('Cloud data restore notice: $e');
+      AppLogger.info('Cloud data restore notice: $e');
       final errStr = e.toString();
       final isDatabaseNotFound = (e is FirebaseException && e.code == 'not-found') ||
           errStr.contains('NOT_FOUND') ||

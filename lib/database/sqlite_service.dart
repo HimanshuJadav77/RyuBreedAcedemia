@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:sqflite/sqflite.dart';
 import 'package:flutter/foundation.dart';
 import 'platform/database_factory_provider.dart';
+import '../core/security/app_logger.dart';
 
 class SQLiteService {
   static final SQLiteService _instance = SQLiteService._internal();
@@ -26,6 +27,11 @@ class SQLiteService {
     if (_database != null) return _database!;
     _database = await _initDatabase();
     return _database!;
+  }
+
+  @visibleForTesting
+  void setDatabaseForTesting(Database? db) {
+    _database = db;
   }
 
   Future<Database> _initDatabase() async {
@@ -117,13 +123,13 @@ class SQLiteService {
       await db.execute('CREATE INDEX IF NOT EXISTS idx_deleted_records_table ON DeletedRecords(tableName);');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_sync_logs_time ON SyncLogs(syncTime);');
     } catch (e) {
-      debugPrint('Index creation notice: $e');
+      AppLogger.info('Index creation notice: $e');
     }
   }
 
 
   Future<void> _onCreate(Database db, int version) async {
-    debugPrint('Creating SQLite Database tables...');
+    AppLogger.info('Creating SQLite Database tables...');
     
     // Core settings table (e.g., active Institute, last sync time)
     await db.execute('''
@@ -435,7 +441,7 @@ class SQLiteService {
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    debugPrint('Upgrading SQLite Database from v$oldVersion to v$newVersion...');
+    AppLogger.info('Upgrading SQLite Database from v$oldVersion to v$newVersion...');
     if (oldVersion < 2) {
       // Homework Submissions Table
       await db.execute('''
@@ -580,7 +586,7 @@ class SQLiteService {
       try {
         await db.execute('ALTER TABLE Homework ADD COLUMN attachments TEXT;');
       } catch (e) {
-        debugPrint('Notice adding attachments column to Homework: $e');
+        AppLogger.info('Notice adding attachments column to Homework: $e');
       }
     }
     if (oldVersion < 6) {
@@ -716,7 +722,7 @@ class SQLiteService {
 
       // Conflict resolution: If local has unsynced edits that are strictly newer than remote, skip overwriting
       if (localStatus == 0 && localModified > remoteModified) {
-        debugPrint('Sync conflict: Local record $idVal in $table is newer than remote ($localModified > $remoteModified). Keeping local edit.');
+        AppLogger.info('Sync conflict: Local record $idVal in $table is newer than remote ($localModified > $remoteModified). Keeping local edit.');
         return;
       }
     }
@@ -763,7 +769,7 @@ class SQLiteService {
           totalUnsynced += (result.first['count'] as num?)?.toInt() ?? 0;
         }
       } catch (e) {
-        debugPrint('Error querying unsynced count in $table: $e');
+        AppLogger.warning('Error querying unsynced count in $table: $e');
       }
     }
 
@@ -773,7 +779,7 @@ class SQLiteService {
         totalUnsynced += (delResult.first['count'] as num?)?.toInt() ?? 0;
       }
     } catch (e) {
-      debugPrint('Error querying DeletedRecords count: $e');
+      AppLogger.warning('Error querying DeletedRecords count: $e');
     }
 
     return totalUnsynced;
@@ -808,11 +814,11 @@ class SQLiteService {
       final isHealthy = result.isNotEmpty && 
           result.first.values.first == 'ok';
       if (!isHealthy) {
-        debugPrint('Database integrity check failed: $result');
+        AppLogger.error('Database integrity check failed: $result');
       }
       return isHealthy;
     } catch (e) {
-      debugPrint('Integrity check error: $e');
+      AppLogger.error('Integrity check error: $e');
       return false;
     }
   }
@@ -822,9 +828,9 @@ class SQLiteService {
     final db = await database;
     try {
       await db.execute('VACUUM');
-      debugPrint('Database VACUUM completed');
+      AppLogger.info('Database VACUUM completed');
     } catch (e) {
-      debugPrint('VACUUM error: $e');
+      AppLogger.warning('VACUUM error: $e');
     }
   }
 
@@ -844,7 +850,7 @@ class SQLiteService {
                      (pageSize.first.values.first as num).toInt(),
       };
     } catch (e) {
-      debugPrint('Database stats error: $e');
+      AppLogger.warning('Database stats error: $e');
       return {};
     }
   }
@@ -856,7 +862,7 @@ class SQLiteService {
       final planSql = 'EXPLAIN QUERY PLAN $sql';
       return await db.rawQuery(planSql, args);
     } catch (e) {
-      debugPrint('EXPLAIN QUERY PLAN error: $e');
+      AppLogger.warning('EXPLAIN QUERY PLAN error: $e');
       return [];
     }
   }
@@ -868,7 +874,7 @@ class SQLiteService {
       final result = await db.rawQuery('PRAGMA foreign_keys');
       return (result.first.values.first as int) == 1;
     } catch (e) {
-      debugPrint('Foreign keys check error: $e');
+      AppLogger.warning('Foreign keys check error: $e');
       return false;
     }
   }

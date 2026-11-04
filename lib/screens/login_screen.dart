@@ -186,7 +186,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           try {
             final syncResult = await SyncManager().pullInitialDataFromCloud(uid);
             if (syncResult.recordsPulled > 0) {
-              debugPrint('Login cloud restore fetched ${syncResult.recordsPulled} records for $uid.');
+              AppLogger.info('Login cloud restore fetched ${syncResult.recordsPulled} records for $uid.');
             }
           } catch (e) {
             AppLogger.info('Initial cloud restore error or skipped: $e');

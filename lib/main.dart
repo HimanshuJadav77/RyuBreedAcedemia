@@ -17,6 +17,7 @@ import 'screens/login_screen.dart';
 import 'app/navigation/app_shell.dart';
 import 'database/sqlite_service.dart';
 import 'routes/app_routes.dart';
+import 'core/security/app_logger.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,7 +34,7 @@ Future<void> main() async {
         persistenceEnabled: true,
       );
     } catch (e) {
-      debugPrint('Firestore config notice: $e');
+      AppLogger.info('Firestore config notice: $e');
     }
   }
 
@@ -81,7 +82,7 @@ void _reportError(Object error, StackTrace? stack) {
   };
   
   if (kDebugMode) {
-    debugPrint('ERROR REPORT: $errorReport');
+    AppLogger.error('ERROR REPORT: $errorReport');
   }
   
   // TODO: Send to error reporting service (Sentry, Crashlytics, etc.)
@@ -254,7 +255,7 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
         }
       }
     } catch (e) {
-      debugPrint('Startup auth check notice: $e');
+      AppLogger.info('Startup auth check notice: $e');
     } finally {
       if (mounted) {
         setState(() {

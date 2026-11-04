@@ -109,6 +109,58 @@ function assertRequiredNumber(value, fieldName, min = 0) {
   return value;
 }
 
+async function parseJsonBody(request, maxBytes = 1024 * 1024) {
+  const contentLength = request.headers.get('content-length');
+  if (contentLength && parseInt(contentLength, 10) > maxBytes) {
+    throw new AppError('Request payload exceeds 1MB limit', 413, 'PAYLOAD_TOO_LARGE');
+  }
+
+  if (!request.body) return {};
+
+  if (typeof request.body.getReader !== 'function') {
+    return await request.json().catch(() => ({}));
+  }
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.length;
+        if (totalBytes > maxBytes) {
+          throw new AppError('Request payload exceeds 1MB limit', 413, 'PAYLOAD_TOO_LARGE');
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (chunks.length === 0) return {};
+
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+
+  const text = new TextDecoder('utf-8').decode(merged);
+  if (!text.trim()) return {};
+
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError('Malformed JSON payload', 400, 'BAD_REQUEST');
+  }
+}
+
 function resolveCorsOrigin(request, allowedOriginsConfig) {
   const requestOrigin = request.headers.get('Origin');
   if (!requestOrigin) {
@@ -243,7 +295,11 @@ const revocationCache = new Map();
 const REVOCATION_CACHE_TTL = 5 * 60 * 1000;
 
 async function checkUserRevocation(env, uid, authTime) {
-  if (!env || !env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) return;
+  if (!env || !env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) {
+    const isTestEnv = env && (env.ENVIRONMENT === 'test' || env.SKIP_REVOCATION_CHECK === true || env.SKIP_REVOCATION_CHECK === 'true');
+    if (isTestEnv) return;
+    throw new UnauthorizedError('Authentication verification service misconfigured in production: missing service account credentials');
+  }
   const now = Date.now();
   const cached = revocationCache.get(uid);
   if (cached && cached.expiresAt > now) {
@@ -1301,15 +1357,15 @@ export default {
         return jsonResponse({ success: true, refreshed: true, data }, 200, origin);
       }
       if (path === '/subscription/create-order' && method === 'POST') {
+        const body = await parseJsonBody(request);
         const { user, instituteId } = await getAuthUser();
-        const body = await request.json().catch(() => ({}));
         const planId = assertRequiredString(body.planId, 'planId');
         const data = await new PaymentService(env, firestore).createOrder(instituteId, planId, user.uid);
         return jsonResponse({ success: data.success, data }, 200, origin);
       }
       if (path === '/subscription/verify-payment' && method === 'POST') {
+        const body = await parseJsonBody(request);
         const { user, instituteId } = await getAuthUser();
-        const body = await request.json().catch(() => ({}));
         const data = await new PaymentService(env, firestore).verifyPayment({
           instituteId,
           planId: assertRequiredString(body.planId, 'planId'),
@@ -1385,8 +1441,8 @@ export default {
         return jsonResponse({ success: true, data: sub }, 200, origin);
       }
       if (path === '/admin/trials/grant' && method === 'POST') {
+        const body = await parseJsonBody(request);
         const admin = await getAuthAdmin();
-        const body = await request.json().catch(() => ({}));
         const data = await new TrialService(firestore).grantAdminTrial(
           assertRequiredString(body.instituteId, 'instituteId'),
           assertRequiredNumber(body.durationDays, 'durationDays', 1),
@@ -1396,8 +1452,8 @@ export default {
         return jsonResponse({ success: true, data }, 200, origin);
       }
       if (path === '/admin/subscriptions/extend' && method === 'POST') {
+        const body = await parseJsonBody(request);
         const admin = await getAuthAdmin();
-        const body = await request.json().catch(() => ({}));
         const subId = assertRequiredString(body.subscriptionId, 'subscriptionId');
         const days = assertRequiredNumber(body.days, 'days', 1);
         const reason = assertRequiredString(body.reason, 'reason');
@@ -1416,8 +1472,8 @@ export default {
         return jsonResponse({ success: true, data: { subscriptionId: subId, instituteId: sub.instituteId, newEndAt: newEnd.toISOString() } }, 200, origin);
       }
       if (path === '/admin/subscriptions/revoke' && method === 'POST') {
+        const body = await parseJsonBody(request);
         const admin = await getAuthAdmin();
-        const body = await request.json().catch(() => ({}));
         const data = await new TrialService(firestore).revokeSubscription(
           assertRequiredString(body.instituteId, 'instituteId'),
           assertRequiredString(body.reason, 'reason'),
