@@ -1,16 +1,30 @@
 import { SUBSCRIPTION_PLANS } from '../config';
+import { FirestoreClient } from '../firebase/firestore';
 import { jsonResponse } from '../utils/response';
 import { nowIso } from '../utils/dates';
 
-export function handleHealth(origin = '*'): Response {
+export async function handleHealth(firestore?: FirestoreClient, origin = '*'): Promise<Response> {
+  let firestoreHealth: { healthy: boolean; latencyMs?: number; error?: string } = { healthy: true, latencyMs: 0 };
+  if (firestore) {
+    firestoreHealth = await firestore.checkHealth();
+  }
+
+  const isHealthy = firestoreHealth.healthy;
   return jsonResponse(
     {
-      success: true,
-      status: 'healthy',
+      success: isHealthy,
+      status: isHealthy ? 'healthy' : 'degraded',
       service: 'ryubreed-subscription-api',
       timestamp: nowIso(),
+      dependencies: {
+        firestore: {
+          status: isHealthy ? 'up' : 'down',
+          latencyMs: firestoreHealth.latencyMs,
+          ...(firestoreHealth.error ? { error: firestoreHealth.error } : {}),
+        },
+      },
     },
-    200,
+    isHealthy ? 200 : 503,
     origin
   );
 }

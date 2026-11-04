@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import '../core/security/app_logger.dart';
@@ -11,6 +13,8 @@ class FirebaseService {
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  StreamSubscription<String>? _fcmTokenRefreshSubscription;
+  StreamSubscription<String>? get fcmTokenRefreshSubscription => _fcmTokenRefreshSubscription;
 
   User? get currentUser => _auth.currentUser;
   String? get currentInstituteId => _auth.currentUser?.uid;
@@ -52,6 +56,10 @@ class FirebaseService {
       AppLogger.info('Firestore profile document write skipped: $e');
     }
 
+    try {
+      await initFcmToken(uid);
+    } catch (_) {}
+
     return cred;
   }
 
@@ -64,7 +72,76 @@ class FirebaseService {
       email: email.trim(),
       password: password,
     );
+
+    try {
+      if (cred.user != null) {
+        await initFcmToken(cred.user!.uid);
+      }
+    } catch (_) {}
+
     return cred;
+  }
+
+  /// Initialize FCM push notifications and attach token refresh listener (HI-SEC-011)
+  Future<void> initFcmToken(String instituteId) async {
+    if (instituteId.isEmpty) return;
+    try {
+      final messaging = FirebaseMessaging.instance;
+      // Request permission on platforms requiring explicit consent
+      final settings = await messaging.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+
+      if (settings.authorizationStatus == AuthorizationStatus.authorized ||
+          settings.authorizationStatus == AuthorizationStatus.provisional) {
+        // Attach registration listener to automatically update rotated tokens
+        await _fcmTokenRefreshSubscription?.cancel();
+        _fcmTokenRefreshSubscription = messaging.onRegistered.listen(
+          (newToken) async {
+            AppLogger.info('FCM registration refreshed for institute $instituteId');
+            await updateFcmToken(instituteId, newToken);
+          },
+          onError: (err) {
+            AppLogger.warning('FCM onRegistered error', err);
+          },
+        );
+
+        // Register app instance to generate/retrieve token
+        await messaging.register();
+      }
+    } catch (e) {
+      // Gracefully bypass if FCM is unavailable on this platform or test environment
+      AppLogger.info('FCM token initialization notice: $e');
+    }
+  }
+
+  /// Persist active FCM token to Firestore institute document
+  Future<void> updateFcmToken(String instituteId, String token) async {
+    if (instituteId.isEmpty || token.isEmpty) return;
+    try {
+      await _firestore.collection('institutes').doc(instituteId).set({
+        'fcmToken': token,
+        'fcmUpdatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      // Also persist to settings/fcm subcollection for dual-path compatibility
+      try {
+        await _firestore
+            .collection('institutes')
+            .doc(instituteId)
+            .collection('settings')
+            .doc('fcm')
+            .set({
+          'fcmToken': token,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (_) {}
+      AppLogger.info('FCM token synchronized for institute');
+    } catch (e) {
+      AppLogger.warning('Failed to synchronize FCM token', e);
+    }
   }
 
   /// Send password reset link to Institute email
@@ -72,8 +149,12 @@ class FirebaseService {
     await _auth.sendPasswordResetEmail(email: email.trim());
   }
 
-  /// Sign out current institute
+  /// Sign out current institute and cleanup listeners
   Future<void> signOut() async {
+    try {
+      await _fcmTokenRefreshSubscription?.cancel();
+      _fcmTokenRefreshSubscription = null;
+    } catch (_) {}
     await _auth.signOut();
   }
 

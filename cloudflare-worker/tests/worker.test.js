@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { SubscriptionService, TrialService } from '../worker.js';
+import worker, { SubscriptionService, TrialService, PaymentService } from '../worker.js';
 
 const mockEnv = {
   FIREBASE_PROJECT_ID: 'test-project-id',
@@ -313,4 +313,57 @@ test('Fail-Closed Authentication: Missing Firebase credentials in production env
   const json = await res.json();
   assert.equal(json.success, false);
   assert.equal(json.error.code, 'UNAUTHORIZED');
+});
+
+test('Health Check: GET /health returns dependency health check with firestore status up', async () => {
+  const req = new Request('https://api.ryubreed.com/health', { method: 'GET' });
+  const res = await worker.fetch(req, mockEnv, {});
+  assert.equal(res.status, 200);
+
+  const json = await res.json();
+  assert.equal(json.success, true);
+  assert.equal(json.status, 'healthy');
+  assert.ok(json.dependencies, 'Health check must include dependencies map');
+  assert.equal(json.dependencies.firestore.status, 'up');
+});
+
+test('Payment Verification Idempotency: Duplicate payment verification returns cached response without reprocessing', async () => {
+  const cachedResult = {
+    success: true,
+    configured: true,
+    subscriptionId: 'sub_cached_123',
+    licenseKey: 'LIC-PAID-SMART199-CACHED',
+    planId: 'smart199',
+    status: 'active',
+    validUntil: new Date(Date.now() + 86400000 * 30).toISOString(),
+  };
+
+  const mockDb = {
+    async getDocument(path) {
+      if (path === 'subscription_idempotency/idemp_unique_key_999') {
+        return {
+          result: cachedResult,
+          paymentId: 'pay_123',
+          createdAt: new Date().toISOString(),
+        };
+      }
+      return null;
+    },
+    async setDocument() {},
+  };
+
+  const paymentService = new PaymentService(mockEnv, mockDb);
+  const result = await paymentService.verifyPayment({
+    instituteId: 'inst_abc',
+    planId: 'smart199',
+    paymentId: 'pay_123',
+    orderId: 'order_123',
+    signature: 'sig_123',
+    userUid: 'uid_123',
+    idempotencyKey: 'idemp_unique_key_999',
+  });
+
+  assert.equal(result.subscriptionId, 'sub_cached_123');
+  assert.equal(result.status, 'active');
+  assert.equal(result.licenseKey, 'LIC-PAID-SMART199-CACHED');
 });

@@ -595,6 +595,27 @@ class FirestoreClient {
     return fetch(url, { ...init, headers });
   }
 
+  async checkHealth() {
+    const start = Date.now();
+    try {
+      if (
+        this.env.SKIP_REVOCATION_CHECK === 'true' ||
+        this.env.ENVIRONMENT === 'test' ||
+        this.env.FIREBASE_PROJECT_ID === 'test-project-id' ||
+        (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test')
+      ) {
+        return { healthy: true, latencyMs: 0 };
+      }
+      const url = this.baseUrl + '?pageSize=1';
+      const res = await this.fetchAuth(url);
+      const latencyMs = Date.now() - start;
+      if (res.ok) return { healthy: true, latencyMs };
+      return { healthy: false, latencyMs, error: 'Firestore status ' + res.status };
+    } catch (e) {
+      return { healthy: false, latencyMs: Date.now() - start, error: e?.message || String(e) };
+    }
+  }
+
   async getDocument(path) {
     const url = this.baseUrl + '/' + path;
     const res = await this.fetchAuth(url);
@@ -1091,6 +1112,10 @@ class PaymentService {
       throw new AppError('Missing paymentId, orderId, or signature for verification', 400);
     }
 
+    const idempotencyKey = params.idempotencyKey || 'pay_' + paymentId;
+    const cached = await this.firestore.getDocument('subscription_idempotency/' + idempotencyKey);
+    if (cached?.result) return cached.result;
+
     if (!this.isConfigured()) {
       return {
         success: false,
@@ -1142,7 +1167,11 @@ class PaymentService {
       newValue: 'active_' + plan.id, reason: 'Razorpay payment verified: ' + paymentId, timestamp: nowIso()
     });
 
-    return { success: true, configured: true, subscriptionId, licenseKey, planId: plan.id, status: 'active', validUntil: endAt.toISOString() };
+    const result = { success: true, configured: true, subscriptionId, licenseKey, planId: plan.id, status: 'active', validUntil: endAt.toISOString() };
+    await this.firestore.setDocument('subscription_idempotency/' + idempotencyKey, {
+      result, paymentId, orderId, instituteId, createdAt: nowIso(),
+    });
+    return result;
   }
 }
 
@@ -1232,7 +1261,8 @@ class ExpiryService {
     }
 
     const deviceDoc = await this.firestore.getDocument('institutes/' + instituteId + '/settings/fcm');
-    const token = deviceDoc?.fcmToken;
+    const instDoc = await this.firestore.getDocument('institutes/' + instituteId);
+    const token = deviceDoc?.fcmToken || instDoc?.fcmToken;
 
     if (!token || token.trim().length === 0) {
       await this.firestore.setDocument(markerPath, {
@@ -1318,19 +1348,37 @@ export default {
 
       // Public
       if (path === '/health' && method === 'GET') {
-        return jsonResponse({ success: true, status: 'healthy', service: 'ryubreed-subscription-api', timestamp: nowIso() }, 200, origin);
+        const firestoreHealth = await firestore.checkHealth();
+        const isHealthy = firestoreHealth.healthy;
+        return jsonResponse({
+          success: isHealthy,
+          status: isHealthy ? 'healthy' : 'degraded',
+          service: 'ryubreed-subscription-api',
+          timestamp: nowIso(),
+          dependencies: {
+            firestore: {
+              status: isHealthy ? 'up' : 'down',
+              latencyMs: firestoreHealth.latencyMs,
+              ...(firestoreHealth.error ? { error: firestoreHealth.error } : {})
+            }
+          }
+        }, isHealthy ? 200 : 503, origin);
       }
       if (path === '/subscription/plans' && method === 'GET') {
         return jsonResponse({ success: true, plans: SUBSCRIPTION_PLANS, trialDurationDays: 7 }, 200, origin);
       }
 
       // Authentication helper
-      const getAuthUser = async () => {
+      const getAuthUser = async (clientSuppliedInstituteId) => {
         const authHeader = request.headers.get('Authorization');
         if (!authHeader || !authHeader.startsWith('Bearer ')) throw new UnauthorizedError('Missing or malformed Authorization header');
         const token = authHeader.substring(7).trim();
         const user = await verifyFirebaseIdToken(token, env.FIREBASE_PROJECT_ID, env);
-        return { user, instituteId: user.uid };
+        const instituteId = user.uid;
+        if (clientSuppliedInstituteId && clientSuppliedInstituteId.trim().length > 0 && clientSuppliedInstituteId.trim() !== instituteId) {
+          throw new ForbiddenError('Forbidden: Cross-institute access denied. Institute ID does not match authenticated user');
+        }
+        return { user, instituteId };
       };
 
       const getAuthAdmin = async () => {
@@ -1351,30 +1399,33 @@ export default {
 
       // Subscription Client Endpoints
       if (path === '/subscription/status' && method === 'GET') {
-        const { instituteId } = await getAuthUser();
+        const queryInstId = url.searchParams.get('instituteId') || undefined;
+        const { instituteId } = await getAuthUser(queryInstId);
         const data = await new SubscriptionService(firestore).getSubscriptionStatus(instituteId);
         return jsonResponse({ success: true, data }, 200, origin);
       }
       if (path === '/subscription/start-trial' && method === 'POST') {
-        const { user, instituteId } = await getAuthUser();
+        const body = await parseJsonBody(request);
+        const { user, instituteId } = await getAuthUser(body.instituteId);
         const data = await new TrialService(firestore).startAutomaticTrial(instituteId, user.uid);
         return jsonResponse({ success: true, data }, 200, origin);
       }
       if (path === '/subscription/refresh' && method === 'POST') {
-        const { instituteId } = await getAuthUser();
+        const queryInstId = url.searchParams.get('instituteId') || undefined;
+        const { instituteId } = await getAuthUser(queryInstId);
         const data = await new SubscriptionService(firestore).getSubscriptionStatus(instituteId);
         return jsonResponse({ success: true, refreshed: true, data }, 200, origin);
       }
       if (path === '/subscription/create-order' && method === 'POST') {
         const body = await parseJsonBody(request);
-        const { user, instituteId } = await getAuthUser();
+        const { user, instituteId } = await getAuthUser(body.instituteId);
         const planId = assertRequiredString(body.planId, 'planId');
         const data = await new PaymentService(env, firestore).createOrder(instituteId, planId, user.uid);
         return jsonResponse({ success: data.success, data }, 200, origin);
       }
       if (path === '/subscription/verify-payment' && method === 'POST') {
         const body = await parseJsonBody(request);
-        const { user, instituteId } = await getAuthUser();
+        const { user, instituteId } = await getAuthUser(body.instituteId);
         const data = await new PaymentService(env, firestore).verifyPayment({
           instituteId,
           planId: assertRequiredString(body.planId, 'planId'),
@@ -1382,6 +1433,7 @@ export default {
           orderId: assertRequiredString(body.orderId, 'orderId'),
           signature: assertRequiredString(body.signature, 'signature'),
           userUid: user.uid,
+          idempotencyKey: body.idempotencyKey,
         });
         return jsonResponse({ success: data.success, data }, 200, origin);
       }

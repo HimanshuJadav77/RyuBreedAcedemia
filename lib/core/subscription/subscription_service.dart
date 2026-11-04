@@ -1,6 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/foundation.dart';
 import '../../database/sqlite_service.dart';
+import '../security/app_logger.dart';
 import 'subscription_model.dart';
 import 'subscription_api_client.dart';
 
@@ -57,7 +57,7 @@ class SubscriptionService {
         return _current;
       }
     } catch (e) {
-      debugPrint('Cloudflare Worker check notice: $e');
+      AppLogger.info('Cloudflare Worker check notice: $e');
     }
 
     // 2. Direct Firestore check
@@ -140,7 +140,7 @@ class SubscriptionService {
         return _current;
       }
     } catch (e) {
-      debugPrint('Firestore license verification notice: $e');
+      AppLogger.info('Firestore license verification notice: $e');
     }
 
     // 3. Fallback to local SQLite cache
@@ -246,7 +246,7 @@ class SubscriptionService {
         'lastUpdated': nowUtcMs,
       });
     } catch (e) {
-      debugPrint('Failed to cache subscription locally: $e');
+      AppLogger.warning('Failed to cache subscription locally', e);
     }
   }
 
@@ -332,7 +332,7 @@ class SubscriptionService {
             : null;
 
         if (storedSig != null && storedSig != expectedSig) {
-          debugPrint(
+          AppLogger.warning(
             'Security warning: SQLite subscription cache tampering detected. Falling back to Local Only.',
           );
           _current = SubscriptionModel.localOnly(instituteId);
@@ -345,7 +345,7 @@ class SubscriptionService {
           final highwater =
               int.tryParse(hwRows.first['value'] as String? ?? '0') ?? 0;
           if (currentEpochMs < highwater) {
-            debugPrint(
+            AppLogger.warning(
               'Security warning: Device clock moved backwards (current: $currentEpochMs, highwater: $highwater). Cloud entitlement revoked.',
             );
             plan = PlanTier.free;
@@ -384,7 +384,7 @@ class SubscriptionService {
         return _current;
       }
     } catch (e) {
-      debugPrint('Error loading subscription cache: $e');
+      AppLogger.warning('Error loading subscription cache', e);
     }
 
     _current = SubscriptionModel.localOnly(instituteId);

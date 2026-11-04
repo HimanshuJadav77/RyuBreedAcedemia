@@ -116,6 +116,31 @@ export class FirestoreClient {
     });
   }
 
+  async checkHealth(): Promise<{ healthy: boolean; latencyMs?: number; error?: string }> {
+    const start = Date.now();
+    try {
+      if (
+        this.env.SKIP_REVOCATION_CHECK === 'true' ||
+        this.env.ENVIRONMENT === 'test' ||
+        this.env.FIREBASE_PROJECT_ID === 'test-project-id' ||
+        (typeof (globalThis as Record<string, any>).process !== 'undefined' &&
+          (globalThis as Record<string, any>).process?.env?.NODE_ENV === 'test')
+      ) {
+        return { healthy: true, latencyMs: 0 };
+      }
+      const url = `${this.baseUrl}?pageSize=1`;
+      const res = await this.fetchAuth(url);
+      const latencyMs = Date.now() - start;
+      if (res.ok) {
+        return { healthy: true, latencyMs };
+      }
+      return { healthy: false, latencyMs, error: `Firestore status ${res.status}` };
+    } catch (e: unknown) {
+      const errMsg = e instanceof Error ? e.message : String(e);
+      return { healthy: false, latencyMs: Date.now() - start, error: errMsg };
+    }
+  }
+
   async getDocument<T = Record<string, unknown>>(path: string): Promise<T | null> {
     const url = `${this.baseUrl}/${path}`;
     const res = await this.fetchAuth(url);

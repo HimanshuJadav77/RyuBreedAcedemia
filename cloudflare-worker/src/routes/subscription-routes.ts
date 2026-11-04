@@ -5,12 +5,13 @@ import { SubscriptionService } from '../subscription/subscription-service';
 import { TrialService } from '../subscription/trial-service';
 import { PaymentService } from '../subscription/payment-service';
 import { jsonResponse } from '../utils/response';
-import { UnauthorizedError, AppError } from '../utils/errors';
+import { UnauthorizedError, ForbiddenError, AppError } from '../utils/errors';
 import { assertRequiredString, parseJsonBody } from '../utils/validation';
 
 async function authenticateRequest(
   request: Request,
-  env: Env
+  env: Env,
+  clientSuppliedInstituteId?: string
 ): Promise<{ user: FirebaseTokenPayload; instituteId: string }> {
   const authHeader = request.headers.get('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -21,9 +22,19 @@ async function authenticateRequest(
   // Pass env for token revocation / account disabled check
   const user = await verifyFirebaseIdToken(token, env.FIREBASE_PROJECT_ID, env);
 
-  // Derive or assert institute association
-  // In RyuBreed Academia, institute owner UID is user.uid
+  // Derive authoritative institute association from verified token
   const instituteId = user.uid;
+
+  // Strict cross-institute IDOR authorization check
+  if (
+    clientSuppliedInstituteId &&
+    clientSuppliedInstituteId.trim().length > 0 &&
+    clientSuppliedInstituteId.trim() !== instituteId
+  ) {
+    throw new ForbiddenError(
+      'Forbidden: Cross-institute access denied. Institute ID does not match authenticated user'
+    );
+  }
 
   return { user, instituteId };
 }
@@ -34,7 +45,9 @@ export async function handleSubscriptionStatus(
   firestore: FirestoreClient,
   origin = '*'
 ): Promise<Response> {
-  const { instituteId } = await authenticateRequest(request, env);
+  const url = new URL(request.url);
+  const queryInstId = url.searchParams.get('instituteId') || undefined;
+  const { instituteId } = await authenticateRequest(request, env, queryInstId);
   const service = new SubscriptionService(firestore);
   const status = await service.getSubscriptionStatus(instituteId);
 
@@ -47,7 +60,12 @@ export async function handleStartTrial(
   firestore: FirestoreClient,
   origin = '*'
 ): Promise<Response> {
-  const { user, instituteId } = await authenticateRequest(request, env);
+  const body = await parseJsonBody(request);
+  const { user, instituteId } = await authenticateRequest(
+    request,
+    env,
+    body.instituteId as string | undefined
+  );
   const trialService = new TrialService(firestore);
   const result = await trialService.startAutomaticTrial(instituteId, user.uid);
 
@@ -60,7 +78,9 @@ export async function handleRefreshSubscription(
   firestore: FirestoreClient,
   origin = '*'
 ): Promise<Response> {
-  const { instituteId } = await authenticateRequest(request, env);
+  const url = new URL(request.url);
+  const queryInstId = url.searchParams.get('instituteId') || undefined;
+  const { instituteId } = await authenticateRequest(request, env, queryInstId);
   const service = new SubscriptionService(firestore);
   const status = await service.getSubscriptionStatus(instituteId);
 
@@ -74,7 +94,11 @@ export async function handleCreateOrder(
   origin = '*'
 ): Promise<Response> {
   const body = await parseJsonBody(request);
-  const { user, instituteId } = await authenticateRequest(request, env);
+  const { user, instituteId } = await authenticateRequest(
+    request,
+    env,
+    body.instituteId as string | undefined
+  );
   const planId = assertRequiredString(body.planId, 'planId');
 
   const paymentService = new PaymentService(env, firestore);
@@ -90,12 +114,17 @@ export async function handleVerifyPayment(
   origin = '*'
 ): Promise<Response> {
   const body = await parseJsonBody(request);
-  const { user, instituteId } = await authenticateRequest(request, env);
+  const { user, instituteId } = await authenticateRequest(
+    request,
+    env,
+    body.instituteId as string | undefined
+  );
 
   const planId = assertRequiredString(body.planId, 'planId');
   const paymentId = assertRequiredString(body.paymentId, 'paymentId');
   const orderId = assertRequiredString(body.orderId, 'orderId');
   const signature = assertRequiredString(body.signature, 'signature');
+  const idempotencyKey = body.idempotencyKey as string | undefined;
 
   const paymentService = new PaymentService(env, firestore);
   const verifyResult = await paymentService.verifyPayment({
@@ -105,6 +134,7 @@ export async function handleVerifyPayment(
     orderId,
     signature,
     userUid: user.uid,
+    idempotencyKey,
   });
 
   return jsonResponse({ success: verifyResult.success, data: verifyResult }, 200, origin);

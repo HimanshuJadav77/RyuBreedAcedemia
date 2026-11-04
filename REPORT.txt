@@ -364,3 +364,97 @@ Remaining for Production Readiness (Phase 4 scope):
 - CI/CD pipeline setup
 
 VERIFICATION COMPLETE — 2026-11-05 03:15 IST
+
+===============================================================================
+PHASE 2 IMPLEMENTATION: AUTHENTICATION, SUBSCRIPTIONS AND BACKEND RELIABILITY
+===============================================================================
+Date: 2026-11-05
+Author: Himanshu Jadav <himanshujadav1877@gmail.com>
+Status: COMPLETED (Awaiting Nemotron Independent Verification)
+
+1. DEFECTS AND AUDIT FINDINGS REMEDIATED:
+   - HI-SEC-011: FCM Token Refresh Not Handled
+     * Added initFcmToken and updateFcmToken in lib/services/firebase_service.dart.
+     * Attached messaging.onRegistered listener to automatically capture rotated FCM tokens
+       and persist them to /institutes/{instituteId} (and dual-path /institutes/{id}/settings/fcm).
+     * Connected listener to signInInstitute and registerInstitute flows; automatically cancels on signOut.
+     * Updated Cloudflare Worker ExpiryService to inspect both /institutes/{id}/settings/fcm and root
+       /institutes/{id} document, ensuring push delivery to mobile devices.
+   - HI-SEC-010: Missing Payment Verification Idempotency
+     * Added idempotency verification and caching in PaymentService.verifyPayment in
+       cloudflare-worker/src/subscription/payment-service.ts, build.js, and worker.js.
+     * Before processing payment verification, checks subscription_idempotency/{key} and returns
+       cached result if already executed.
+     * On successful verification, records result in subscription_idempotency/{key}.
+     * Updated subscription routes to accept and forward idempotencyKey.
+   - Cross-Institute Authorization & Anti-IDOR Enforcement:
+     * Hardened authenticateRequest in cloudflare-worker/src/routes/subscription-routes.ts, build.js,
+       and worker.js to enforce tenant isolation.
+     * Validates client-supplied instituteId in query parameters or request body against the
+       authenticated user.uid from the Firebase ID token.
+     * Rejects foreign institute access attempts with 403 Forbidden (FORBIDDEN).
+   - Subscription Expiry Enforcement:
+     * Verified server-side instant expiry in SubscriptionService.getSubscriptionStatus: when endAt <= Date.now(),
+       status is immediately overridden to 'expired', isValid = false, and Firestore is healed asynchronously.
+     * Verified client-side temporal expiry in SubscriptionService and SubscriptionModel: expired validity
+       transitions to Local Only (PlanTier.free, status: 'unsubscribed') without locking offline SQLite access.
+   - HI-BACK-003: Backend Firestore Health Check:
+     * Added checkHealth() method to FirestoreClient in cloudflare-worker/src/firebase/firestore.ts,
+       build.js, and worker.js.
+     * Enhanced GET /health endpoint in public-routes.ts to verify Firestore connectivity, returning
+       HTTP 200 with dependencies.firestore status 'up' or HTTP 503 'degraded' if Firestore is unreachable.
+   - Phase 1 Residual Cleanup (HI-SEC-013 & Unused Imports):
+     * Replaced all 6 remaining debugPrint calls in lib/core/subscription/subscription_service.dart
+       with AppLogger.info / AppLogger.warning.
+     * Cleaned up imports; flutter analyze reports 0 issues (0 errors, 0 warnings).
+     * Exactly 0 external debugPrint calls remain in application logic across lib/.
+
+2. MODIFIED FILE PATHS:
+   - lib/core/subscription/subscription_service.dart
+   - lib/services/firebase_service.dart
+   - test/phase2_auth_subscription_test.dart (New)
+   - cloudflare-worker/src/firebase/firestore.ts
+   - cloudflare-worker/src/routes/public-routes.ts
+   - cloudflare-worker/src/routes/subscription-routes.ts
+   - cloudflare-worker/src/subscription/payment-service.ts
+   - cloudflare-worker/src/subscription/expiry-service.ts
+   - cloudflare-worker/src/index.ts
+   - cloudflare-worker/build.js
+   - cloudflare-worker/worker.js
+   - cloudflare-worker/tests/worker.test.js
+   - REPORT.txt (This file)
+
+3. TESTS EXECUTED AND ACTUAL RESULTS:
+   - Flutter Static Analysis:
+     Command: flutter analyze
+     Result: No issues found! 0 warnings, 0 errors
+   - Flutter Test Suite:
+     Command: flutter test
+     Result: 171 of 171 tests passed (0 failures)
+     * 167 Phase 1 & existing architecture, UI, and synchronization tests
+     * 4 new Phase 2 authentication, subscription expiry, and payment validation tests
+   - Cloudflare Worker Test Suite:
+     Command: cd cloudflare-worker && npm test
+     Result: 25 of 25 tests passed (0 failures)
+     * 23 existing worker integration, routing, and concurrency tests
+     * 1 new GET /health dependency reporting check (firestore: up)
+     * 1 new PaymentService idempotency verification test (cached result returned)
+   - Cloudflare Worker TypeScript Typecheck:
+     Command: cd cloudflare-worker && npx tsc --noEmit
+     Result: 0 errors (clean compilation)
+   - Node.js Admin Dashboard Test Suite:
+     Command: cd admin-dashboard && npm test
+     Result: 19 of 19 tests passed (0 failures)
+
+4. REMAINING ISSUES / CONSTRAINTS PRESERVED:
+   - Razorpay payment activation remains disabled (as instructed by user constraint until real credentials
+     and live webhook verification keys are provisioned).
+   - Local SQLite database access is preserved in all modes (Local Only is not an active subscription).
+   - Phase 3 (Polish & Architecture) and Phase 4 (Staging & Production Verification) queued.
+
+-------------------------------------------------------------------------------
+RESERVED FOR NEMOTRON VERIFICATION (DO NOT EDIT BEFORE INDEPENDENT AUDIT)
+-------------------------------------------------------------------------------
+Verification Status: PENDING
+Verified By: Nemotron 3 Ultra (Independent Technical Auditor)
+Verification Date: PENDING

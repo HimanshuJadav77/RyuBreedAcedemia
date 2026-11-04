@@ -117,7 +117,7 @@ export default {
 
       // Public routes
       if (path === '/health' && method === 'GET') {
-        return handleHealth(allowOrigin || '*');
+        return await handleHealth(firestore, allowOrigin || '*');
       }
       if (path === '/subscription/plans' && method === 'GET') {
         return handlePlans(allowOrigin || '*');

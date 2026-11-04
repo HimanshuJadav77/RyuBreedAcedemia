@@ -99,11 +99,24 @@ export class PaymentService {
     orderId: string;
     signature: string;
     userUid: string;
+    idempotencyKey?: string;
   }) {
     const { instituteId, planId, paymentId, orderId, signature, userUid } = params;
 
     if (!paymentId || !orderId || !signature) {
       throw new AppError('Missing paymentId, orderId, or signature for verification', 400);
+    }
+
+    const idempotencyKey = params.idempotencyKey || `pay_${paymentId}`;
+
+    // Check idempotency cache (HI-SEC-010)
+    const cachedIdempotency = await this.firestore.getDocument<{
+      result: Record<string, unknown>;
+      createdAt: string;
+    }>(`subscription_idempotency/${idempotencyKey}`);
+
+    if (cachedIdempotency?.result) {
+      return cachedIdempotency.result;
     }
 
     if (!this.isConfigured()) {
@@ -216,7 +229,7 @@ export class PaymentService {
       timestamp: nowIso(),
     });
 
-    return {
+    const result = {
       success: true,
       configured: true,
       subscriptionId,
@@ -225,6 +238,17 @@ export class PaymentService {
       status: 'active',
       validUntil: endAt.toISOString(),
     };
+
+    // Store idempotency record for duplicate request safety (HI-SEC-010)
+    await this.firestore.setDocument(`subscription_idempotency/${idempotencyKey}`, {
+      result,
+      paymentId,
+      orderId,
+      instituteId,
+      createdAt: nowIso(),
+    });
+
+    return result;
   }
 }
 

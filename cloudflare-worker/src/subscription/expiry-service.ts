@@ -161,11 +161,14 @@ export class ExpiryService {
         .catch((e) => console.warn('In-app notification write notice:', e));
     }
 
-    // 5. Fetch device FCM token if available
+    // 5. Fetch device FCM token if available (supports both settings/fcm and root institute doc)
     const deviceDoc = await this.firestore.getDocument<{ fcmToken?: string }>(
       `institutes/${instituteId}/settings/fcm`
     );
-    const token = deviceDoc?.fcmToken;
+    const instDoc = await this.firestore.getDocument<{ fcmToken?: string }>(
+      `institutes/${instituteId}`
+    );
+    const token = deviceDoc?.fcmToken || instDoc?.fcmToken;
 
     if (!token || token.trim().length === 0) {
       // No mobile device token registered; mark as 'no_token'
