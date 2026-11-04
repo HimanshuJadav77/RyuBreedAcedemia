@@ -428,6 +428,7 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
         onPressed: () => NoticeFormSheet.show(context),
         backgroundColor: AppColors.accent,
         foregroundColor: Colors.white,

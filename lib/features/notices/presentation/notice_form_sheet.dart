@@ -282,22 +282,25 @@ class _NoticeFormSheetState extends ConsumerState<NoticeFormSheet> {
                   borderRadius: BorderRadius.circular(12),
                   color: _isUrgent ? AppColors.error.withValues(alpha: 0.05) : Colors.transparent,
                 ),
-                child: SwitchListTile(
-                  title: Text(
-                    'Mark as Urgent',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: _isUrgent ? AppColors.error : textPrimary,
+                child: Material(
+                  color: Colors.transparent,
+                  child: SwitchListTile(
+                    title: Text(
+                      'Mark as Urgent',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: _isUrgent ? AppColors.error : textPrimary,
+                      ),
                     ),
+                    subtitle: Text(
+                      'Flags this notice with high priority in student stream',
+                      style: TextStyle(fontSize: 12, color: textSecondary),
+                    ),
+                    value: _isUrgent,
+                    activeThumbColor: AppColors.error,
+                    onChanged: (val) => setState(() => _isUrgent = val),
                   ),
-                  subtitle: Text(
-                    'Flags this notice with high priority in student stream',
-                    style: TextStyle(fontSize: 12, color: textSecondary),
-                  ),
-                  value: _isUrgent,
-                  activeThumbColor: AppColors.error,
-                  onChanged: (val) => setState(() => _isUrgent = val),
                 ),
               ),
               const SizedBox(height: 24),

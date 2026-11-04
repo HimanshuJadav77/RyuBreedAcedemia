@@ -45,6 +45,12 @@ app.*.map.json
 /android/app/release
 .kotlin/
 
+# Android Production Signing Keys
+*.jks
+*.keystore
+**/android/key.properties
+android/key.properties
+
 
 # Node / Firebase Functions
 node_modules/

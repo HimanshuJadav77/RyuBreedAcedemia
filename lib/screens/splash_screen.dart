@@ -23,18 +23,17 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   late AnimationController _animController;
   late Animation<double> _scaleAnimation;
   late Animation<double> _fadeAnimation;
-  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
     _animController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1400),
+      duration: const Duration(milliseconds: 500),
     );
 
-    _scaleAnimation = Tween<double>(begin: 0.8, end: 1.0).animate(
-      CurvedAnimation(parent: _animController, curve: Curves.easeOutBack),
+    _scaleAnimation = Tween<double>(begin: 0.85, end: 1.0).animate(
+      CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic),
     );
 
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
@@ -42,17 +41,21 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     );
 
     _animController.forward();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _checkActiveSession();
-      }
-    });
+    _initializeDataAndProceed();
+  }
 
-    _timer = Timer(const Duration(milliseconds: 2400), () {
-      if (mounted) {
-        widget.onFinished();
-      }
-    });
+  Future<void> _initializeDataAndProceed() async {
+    final startTime = DateTime.now();
+    await _checkActiveSession();
+    final elapsed = DateTime.now().difference(startTime);
+    // Ensure smooth minimum display of 500ms
+    const minDisplay = Duration(milliseconds: 500);
+    if (elapsed < minDisplay) {
+      await Future.delayed(minDisplay - elapsed);
+    }
+    if (mounted) {
+      widget.onFinished();
+    }
   }
 
   Future<void> _checkActiveSession() async {
@@ -78,7 +81,6 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
 
   @override
   void dispose() {
-    _timer?.cancel();
     _animController.dispose();
     super.dispose();
   }
@@ -88,10 +90,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     final isDark = widget.state.isDarkMode;
 
     return GestureDetector(
-      onTap: () {
-        _timer?.cancel();
-        widget.onFinished();
-      },
+      onTap: widget.onFinished,
       child: Scaffold(
         backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
         body: Stack(

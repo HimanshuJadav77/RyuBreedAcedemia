@@ -99,7 +99,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Subscription & License'), findsOneWidget);
-    expect(find.text('FREE'), findsOneWidget);
+    expect(find.text('LOCAL ONLY'), findsOneWidget);
     expect(find.text('₹0/month'), findsOneWidget);
     expect(find.text('Upgrade'), findsOneWidget);
   });

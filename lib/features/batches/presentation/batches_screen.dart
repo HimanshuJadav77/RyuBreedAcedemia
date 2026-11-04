@@ -9,6 +9,8 @@ import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
 import 'batch_form_sheet.dart';
 import 'batch_details_screen.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
 
 /// Clean Material 3 Batches Management Screen.
 /// Displays active classroom batches, teacher schedules, room allocations,
@@ -23,6 +25,22 @@ class BatchesScreen extends ConsumerStatefulWidget {
 class _BatchesScreenState extends ConsumerState<BatchesScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _selectedSubjectFilter = 'All';
+
+  void _openCreateBatch(BuildContext context) {
+    final sub = ref.read(subscriptionProvider);
+    final batchCount = ref.read(batchesProvider).valueOrNull?.length ?? 0;
+    if (!sub.canAddBatch(batchCount)) {
+      SubscriptionGuardModal.show(
+        context,
+        FeatureKey.cloudSync,
+        customMessage: sub.isValid
+            ? 'Your current plan (${sub.plan.title}) allows up to ${sub.maxBatches} batches. Upgrade to create more batches.'
+            : 'Your subscription or trial has expired. Subscribe to create new batches.',
+      );
+      return;
+    }
+    BatchFormSheet.show(context);
+  }
 
   @override
   void dispose() {
@@ -194,7 +212,7 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                         : 'No batch found matching the current search criteria.',
                     actionLabel: batches.isEmpty ? 'Create Batch' : null,
                     onAction: batches.isEmpty
-                        ? () => BatchFormSheet.show(context)
+                        ? () => _openCreateBatch(context)
                         : null,
                   );
                 }
@@ -257,7 +275,8 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => BatchFormSheet.show(context),
+        heroTag: null,
+        onPressed: () => _openCreateBatch(context),
         icon: const Icon(Icons.add),
         label: const Text('Create Batch'),
       ),

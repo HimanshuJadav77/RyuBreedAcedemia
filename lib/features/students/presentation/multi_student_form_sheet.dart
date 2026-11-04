@@ -4,6 +4,8 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
 
 /// Internal data holder for each student entry in the multi-enrollment session.
 class _StudentEntry {
@@ -215,7 +217,28 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
       return;
     }
 
-    // 4. Check Free-Tier Subscription Limits if applicable
+    // 4. Check Subscription & Quota Limits
+    final sub = ref.read(subscriptionProvider);
+    final currentCount = existingStudents.length;
+
+    if (!sub.isValid) {
+      SubscriptionGuardModal.show(
+        context,
+        FeatureKey.cloudSync,
+        customMessage: 'Your subscription or trial has expired. Subscribe to enroll students.',
+      );
+      return;
+    }
+
+    if (currentCount + _entries.length > sub.maxStudents) {
+      SubscriptionGuardModal.show(
+        context,
+        FeatureKey.cloudSync,
+        customMessage: 'Enrolling ${_entries.length} students would exceed your plan limit of ${sub.maxStudents} students (currently enrolled: $currentCount).',
+      );
+      return;
+    }
+
     final appState = ref.read(appStateProvider);
     if (appState.isFreeTier && !appState.canAddStudent) {
       ScaffoldMessenger.of(context).showSnackBar(

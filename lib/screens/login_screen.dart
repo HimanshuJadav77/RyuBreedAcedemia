@@ -6,7 +6,10 @@ import '../services/firebase_service.dart';
 import '../state/app_state.dart';
 import '../sync/sync_manager.dart';
 import '../theme/app_theme.dart';
+import 'package:go_router/go_router.dart';
+import '../routes/app_routes.dart';
 import 'forgot_password_screen.dart';
+import '../core/security/app_logger.dart';
 
 class LoginScreen extends StatefulWidget {
   final AppState state;
@@ -186,12 +189,12 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
               debugPrint('Login cloud restore fetched ${syncResult.recordsPulled} records for $uid.');
             }
           } catch (e) {
-            debugPrint('Initial cloud restore error or skipped: $e');
+            AppLogger.info('Initial cloud restore error or skipped: $e');
           }
         }());
       }
     } on FirebaseAuthException catch (e) {
-      debugPrint('FirebaseAuthException during sign in: [${e.code}] ${e.message}');
+      AppLogger.warning('FirebaseAuthException during sign in: [${e.code}]');
       setState(() {
         if (e.code == 'user-not-found') {
           _errorMessage = 'No account found with this email. Please register your institute under the "Register Institute" tab.';
@@ -214,7 +217,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         }
       });
     } catch (e, stack) {
-      debugPrint('General error during sign in: $e\n$stack');
+      AppLogger.error('General error during sign in', e, stack);
       setState(() => _errorMessage = 'Authentication error: ${e.toString()}');
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -293,7 +296,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         plan: PlanTier.core99,
       );
     } on FirebaseAuthException catch (e) {
-      debugPrint('FirebaseAuthException during registration: [${e.code}] ${e.message}');
+      AppLogger.warning('FirebaseAuthException during registration: [${e.code}]');
       setState(() {
         if (e.code == 'email-already-in-use') {
           _errorMessage = 'An account already exists with this email. We have switched you to Sign In.';
@@ -312,7 +315,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         }
       });
     } catch (e, stack) {
-      debugPrint('General error during registration: $e\n$stack');
+      AppLogger.error('General error during registration', e, stack);
       setState(() => _errorMessage = 'Registration error: ${e.toString()}');
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -363,6 +366,157 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                   ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildAlreadyLoggedInCard(bool isDark, Color borderColor, Color surfaceColor) {
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final instituteName = widget.state.instituteName.isNotEmpty
+        ? widget.state.instituteName
+        : 'RyuBreed Institute';
+    final email = widget.state.instituteEmail.isNotEmpty
+        ? widget.state.instituteEmail
+        : (FirebaseAuth.instance.currentUser?.email ?? 'academia@ryubreed.com');
+
+    return Container(
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: borderColor),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.05),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 58,
+            height: 58,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: AppColors.accent.withValues(alpha: 0.12),
+              border: Border.all(color: AppColors.accent.withValues(alpha: 0.35), width: 2),
+            ),
+            child: const Icon(Icons.verified_user_rounded, color: AppColors.accent, size: 32),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Already Signed In',
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              color: textPrimary,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'You are currently logged into this device with the following active institute credential:',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              color: textSecondary,
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(height: 20),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: isDark ? AppColors.darkBg : AppColors.lightBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: borderColor),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.school_rounded, size: 18, color: AppColors.accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        instituteName,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(Icons.email_outlined, size: 16, color: textSecondary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        email,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              onPressed: () => context.go(AppRoutes.dashboard),
+              icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+              label: const Text(
+                'Continue to Dashboard',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                await FirebaseAuth.instance.signOut();
+                widget.state.logout();
+                setState(() {});
+              },
+              icon: const Icon(Icons.switch_account_rounded, size: 17),
+              label: const Text(
+                'Log in with Another Account',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.error,
+                side: BorderSide(color: AppColors.error.withValues(alpha: 0.4)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -553,6 +707,9 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   }
 
   Widget _buildAuthCard(bool isDark, Color borderColor, Color surfaceColor) {
+    if (widget.state.isLoggedIn) {
+      return _buildAlreadyLoggedInCard(isDark, borderColor, surfaceColor);
+    }
     return Container(
       decoration: BoxDecoration(
         color: surfaceColor,

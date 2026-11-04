@@ -6,6 +6,8 @@ import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../services/student_excel_service.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
 
 /// Modal bottom sheet implementing the safe multi-step Excel student import workflow:
 /// Step 1: Select File & Download Template
@@ -150,12 +152,32 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
       return;
     }
 
+    final sub = ref.read(subscriptionProvider);
+    final appState = ref.read(appStateProvider);
+    final currentStudents = ref.read(studentsProvider).valueOrNull ?? appState.students;
+    int startingCount = currentStudents.length;
+
+    if (!sub.isValid) {
+      SubscriptionGuardModal.show(
+        context,
+        FeatureKey.cloudSync,
+        customMessage: 'Your subscription or trial has expired. Subscribe to import students.',
+      );
+      return;
+    }
+
+    if (startingCount + selectedRows.length > sub.maxStudents) {
+      SubscriptionGuardModal.show(
+        context,
+        FeatureKey.cloudSync,
+        customMessage: 'Importing ${selectedRows.length} students would exceed your plan limit of ${sub.maxStudents} students (currently enrolled: $startingCount).',
+      );
+      return;
+    }
+
     setState(() => _isImporting = true);
 
     try {
-      final appState = ref.read(appStateProvider);
-      final currentStudents = ref.read(studentsProvider).valueOrNull ?? appState.students;
-      int startingCount = currentStudents.length;
       final baseTimestamp = DateTime.now().millisecondsSinceEpoch;
 
       final newStudents = <StudentModel>[];

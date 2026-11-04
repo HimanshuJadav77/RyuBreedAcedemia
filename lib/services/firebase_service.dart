@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
+import '../core/security/app_logger.dart';
 
 class FirebaseService {
   FirebaseService._();
@@ -94,44 +95,24 @@ class FirebaseService {
   // -------------------------------------------------------------
   // LICENSE MANAGEMENT (Stored under /institutes/{id}/license/current)
   // -------------------------------------------------------------
+  // NOTE: Client-side license activation is DISABLED for security.
+  // License activation MUST go through Cloudflare Worker's verifyPayment endpoint
+  // which validates Razorpay HMAC signature server-side.
+  // Firestore rules (firestore.rules:33-36) block client writes to /license/current.
 
-  /// Activate or update license upon successful Razorpay payment
+  /// @deprecated Client-side license activation is forbidden by Firestore security rules.
+  /// Use Cloudflare Worker POST /subscription/verify-payment instead.
+  @Deprecated('Use Cloudflare Worker verifyPayment endpoint. Client writes to license collection are blocked by Firestore rules.')
   Future<String> activateLicense({
     required String instituteId,
     required String planId,
     required String paymentId,
   }) async {
-    final randomSuffix = Random().nextInt(900000) + 100000;
-    final licenseKey = 'LIC-RYU-${planId.toUpperCase()}-$randomSuffix';
-    final now = DateTime.now();
-    final validUntil = now.add(const Duration(days: 365));
-
-    final licenseData = {
-      'licenseKey': licenseKey,
-      'planId': planId,
-      'paymentId': paymentId,
-      'status': 'active',
-      'activatedAt': Timestamp.fromDate(now),
-      'validUntil': Timestamp.fromDate(validUntil),
-    };
-
-    try {
-      await _firestore
-          .collection('institutes')
-          .doc(instituteId)
-          .collection('license')
-          .doc('current')
-          .set(licenseData, SetOptions(merge: true));
-
-      // Also update plan on the root institute profile
-      await _firestore.collection('institutes').doc(instituteId).update({
-        'planTier': planId,
-      }).catchError((_) {});
-    } catch (e) {
-      debugPrint('Cloud license activation notice: $e');
-    }
-
-    return licenseKey;
+    throw UnsupportedError(
+      'Client-side license activation is disabled for security. '
+      'Use Cloudflare Worker /subscription/verify-payment endpoint which validates '
+      'Razorpay HMAC signature server-side before writing license.'
+    );
   }
 
   /// Fetch active license
@@ -301,7 +282,8 @@ class FirebaseService {
     required String paymentMethod,
     String? notes,
   }) async {
-    final receiptNo = 'REC-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
+    final entropy = (Random.secure().nextInt(9000) + 1000).toString();
+    final receiptNo = 'REC-${DateTime.now().millisecondsSinceEpoch}-$entropy';
 
     final feeDoc = _firestore
         .collection('institutes')
@@ -633,16 +615,15 @@ class FirebaseService {
 
     // Trigger FCM Push Notification
     try {
-      debugPrint('Triggering FCM Push Notification for Notice: ${notice.title}...');
-      // In a production environment, this should be triggered via a Cloud Function (e.g. onCreate of notices document).
-      // Here we simulate the FCM API call to blast to a topic
+      AppLogger.info('Triggering FCM Push Notification for Notice');
+      // In a production environment, this should be triggered via a Cloud Function or Cloudflare Worker.
       final String topic = notice.target == 'All Students' ? 'all_students_$instituteId' : 'batch_${notice.target.replaceAll(' ', '_')}_$instituteId';
       
       // Mock FCM HTTP request
       await Future.delayed(const Duration(milliseconds: 500));
-      debugPrint('SUCCESS: Push Notification sent to topic $topic');
+      AppLogger.info('SUCCESS: Push Notification sent to topic $topic');
     } catch (e) {
-      debugPrint('Error triggering FCM Push Notification: $e');
+      AppLogger.error('Error triggering FCM Push Notification', e);
     }
   }
 

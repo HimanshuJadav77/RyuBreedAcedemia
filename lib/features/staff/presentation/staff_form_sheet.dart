@@ -4,6 +4,8 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
 
 /// Clean Material 3 Modal Bottom Sheet for Adding and Editing Staff Members.
 /// Google Classroom simplicity: Clear inputs, role dropdown, batch chips, plan limit checks.
@@ -74,6 +76,19 @@ class _StaffFormSheetState extends ConsumerState<StaffFormSheet> {
 
     // Subscription Limit Check when creating new staff
     if (!isEditing) {
+      final sub = ref.read(subscriptionProvider);
+      final currentCount = staffList.length;
+      if (!sub.canAddStaff(currentCount)) {
+        SubscriptionGuardModal.show(
+          context,
+          FeatureKey.cloudSync,
+          customMessage: sub.isValid
+              ? 'Your current plan (${sub.plan.title}) allows up to ${sub.maxStaff} staff members. Upgrade to add more staff.'
+              : 'Your subscription or trial has expired. Subscribe to add new staff members.',
+        );
+        return;
+      }
+
       final maxStaffAllowed = appState.maxStaff;
       if (staffList.length >= maxStaffAllowed) {
         ScaffoldMessenger.of(context).showSnackBar(

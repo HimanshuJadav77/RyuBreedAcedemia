@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
 
 /// Clean Material 3 Bottom Sheet for creating and editing Homework assignments.
 /// Google Classroom simplicity: Clear fields, batch dropdown, date picker, double-tap prevention.
@@ -90,6 +92,12 @@ class _HomeworkFormSheetState extends ConsumerState<HomeworkFormSheet> {
           backgroundColor: AppColors.error,
         ),
       );
+      return;
+    }
+
+    final sub = ref.read(subscriptionProvider);
+    if (!sub.canAccess(FeatureKey.homework)) {
+      SubscriptionGuardModal.show(context, FeatureKey.homework);
       return;
     }
 

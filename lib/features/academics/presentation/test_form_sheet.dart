@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
 
 /// Clean Material 3 Bottom Sheet for Scheduling and Editing Tests and Exams.
 /// Inspired by Google Classroom simplicity: Clean inputs, batch dropdown, date selector, marks validation.
@@ -102,6 +104,12 @@ class _TestFormSheetState extends ConsumerState<TestFormSheet> {
           backgroundColor: AppColors.error,
         ),
       );
+      return;
+    }
+
+    final sub = ref.read(subscriptionProvider);
+    if (!sub.canAccess(FeatureKey.tests)) {
+      SubscriptionGuardModal.show(context, FeatureKey.tests);
       return;
     }
 

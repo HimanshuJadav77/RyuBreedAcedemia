@@ -6,6 +6,8 @@ import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../batches/presentation/batch_form_sheet.dart';
 import 'multi_student_form_sheet.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
 
 /// Clean Material 3 Form Bottom Sheet for Adding and Editing Students.
 /// Strictly enforces batch selection via DropdownButtonFormField backed by real batches.
@@ -90,6 +92,19 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
           backgroundColor: AppColors.warning,
           behavior: SnackBarBehavior.floating,
         ),
+      );
+      return;
+    }
+
+    final sub = ref.read(subscriptionProvider);
+    final currentCount = ref.read(studentsProvider).valueOrNull?.length ?? 0;
+    if (!isEditing && !sub.canAddStudent(currentCount)) {
+      SubscriptionGuardModal.show(
+        context,
+        FeatureKey.cloudSync,
+        customMessage: sub.isValid
+            ? 'Your current plan (${sub.plan.title}) allows up to ${sub.maxStudents} students. Upgrade to enroll more students.'
+            : 'Your subscription or trial has expired. Subscribe to enroll new students.',
       );
       return;
     }

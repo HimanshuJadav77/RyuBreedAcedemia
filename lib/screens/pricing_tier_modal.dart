@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
-import '../services/firebase_service.dart';
 import '../core/subscription/subscription_service.dart';
 
 class PricingTierModal extends StatefulWidget {
@@ -36,6 +35,39 @@ class _PricingTierModalState extends State<PricingTierModal> {
     }
   }
 
+  bool _isTrialLoading = false;
+
+  Future<void> _handleStartTrial() async {
+    setState(() => _isTrialLoading = true);
+    final success = await SubscriptionService.instance.startTrial(widget.state.instituteId);
+    setState(() => _isTrialLoading = false);
+
+    if (mounted) {
+      if (success) {
+        widget.state.activateSmartLicense(
+          'smart199',
+          SubscriptionService.instance.current.licenseKey ?? 'LIC-TRIAL',
+        );
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.success,
+            content: Text('7-Day Free Trial activated successfully! Enjoy full access.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.error,
+            content: Text('Trial activation rejected or already consumed for this institute.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
   void _handlePaymentSuccess(PaymentSuccessResponse response) async {
     final paymentId = response.paymentId;
     if (paymentId == null || paymentId.trim().isEmpty) {
@@ -51,18 +83,23 @@ class _PricingTierModalState extends State<PricingTierModal> {
       return;
     }
 
-    final isValid = await SubscriptionService.instance.verifyPaymentResponse(
+    final planId = (_selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299) ? 'smart199' : 'core99';
+
+    // Verify cryptographic payment signature and order status with trusted backend / Cloud Functions
+    final result = await SubscriptionService.instance.verifyAndActivateSubscription(
+      instituteId: widget.state.instituteId,
+      planId: planId,
       paymentId: paymentId,
       orderId: response.orderId,
       signature: response.signature,
     );
 
-    if (!isValid) {
+    if (!result.isSuccess) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             backgroundColor: AppColors.error,
-            content: Text('Payment verification rejected: Invalid payment signature.'),
+            content: Text(result.errorMessage ?? 'Payment verification rejected by server.'),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -70,29 +107,11 @@ class _PricingTierModalState extends State<PricingTierModal> {
       return;
     }
 
-    final planId = (_selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299) ? 'smart199' : 'core99';
-
-    try {
-      final licenseKey = await FirebaseService.instance.activateLicense(
-        instituteId: widget.state.instituteId,
-        planId: planId,
-        paymentId: paymentId,
-      );
-      widget.state.activateSmartLicense(planId, licenseKey);
-      await SubscriptionService.instance.fetchAndVerifyLicense(widget.state.instituteId);
-      if (mounted) {
-        _showSuccessDialog(paymentId, licenseKey);
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.error,
-            content: Text('Payment registered, but cloud activation failed: $e. Contact support.'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+    final licenseKey = result.licenseKey ?? 'LIC-RYU-${planId.toUpperCase()}';
+    widget.state.activateSmartLicense(planId, licenseKey);
+    await SubscriptionService.instance.fetchAndVerifyLicense(widget.state.instituteId);
+    if (mounted) {
+      _showSuccessDialog(paymentId, licenseKey);
     }
   }
 
@@ -365,6 +384,27 @@ class _PricingTierModalState extends State<PricingTierModal> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (SubscriptionService.instance.current.trialEligible) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: AppColors.accent, width: 1.5),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      ),
+                      onPressed: _isTrialLoading ? null : _handleStartTrial,
+                      icon: _isTrialLoading
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.flash_on, color: AppColors.accent, size: 18),
+                      label: Text(
+                        _isTrialLoading ? 'Activating Trial...' : 'Start 7-Day Free Trial (Smart Tier)',
+                        style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.accent),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 SizedBox(
                   width: double.infinity,
                   height: 50,
@@ -377,14 +417,30 @@ class _PricingTierModalState extends State<PricingTierModal> {
                         borderRadius: BorderRadius.circular(16),
                       ),
                     ),
-                    onPressed: () {
-                       const String razorpayKey = String.fromEnvironment('RAZORPAY_KEY', defaultValue: 'rzp_test_ThvdGsqh67jrBT');
-                       final isSmart = _selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299;
-                       var options = {
-                         'key': razorpayKey,
-                         'amount': _isAnnual
-                             ? (isSmart ? 190800 : 94800)
-                             : (isSmart ? 19900 : 9900),
+                    onPressed: () async {
+                      final planId = (_selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299) ? 'smart199' : 'core99';
+                      final orderRes = await SubscriptionService.instance.apiClient.createOrder(widget.state.instituteId, planId);
+                      if (orderRes['configured'] == false) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              backgroundColor: AppColors.warning,
+                              content: Text(orderRes['message'] as String? ?? 'Payment gateway credentials are not yet configured on the server.'),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                        return;
+                      }
+
+                      const String razorpayKey = String.fromEnvironment('RAZORPAY_KEY', defaultValue: 'rzp_test_ThvdGsqh67jrBT');
+                      final isSmart = _selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299;
+                      var options = {
+                        'key': orderRes['keyId'] ?? razorpayKey,
+                        'order_id': orderRes['orderId'],
+                        'amount': _isAnnual
+                            ? (isSmart ? 190800 : 94800)
+                            : (isSmart ? 19900 : 9900),
                         'name': 'RyuBreed',
                         'description': 'Academia Subscription - ${_selectedPlan.title}',
                         'prefill': {
@@ -403,6 +459,7 @@ class _PricingTierModalState extends State<PricingTierModal> {
                           debugPrint("Error opening Razorpay: $e");
                         }
                       } else {
+                        if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             backgroundColor: AppColors.accent,

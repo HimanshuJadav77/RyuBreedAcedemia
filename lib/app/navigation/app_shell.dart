@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:responsive_framework/responsive_framework.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
@@ -16,6 +17,7 @@ import '../../features/scheduling/presentation/scheduling_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../providers/app_providers.dart';
 import '../../sync/sync_manager.dart';
+import '../../routes/app_routes.dart';
 
 /// Clean Material 3 Root Navigation Shell.
 /// Features:
@@ -25,8 +27,13 @@ import '../../sync/sync_manager.dart';
 /// - AMOLED pure-black dark theme and pure-white light theme
 class AppShell extends ConsumerStatefulWidget {
   final AppState state;
+  final int initialIndex;
 
-  const AppShell({super.key, required this.state});
+  const AppShell({
+    super.key,
+    required this.state,
+    this.initialIndex = 0,
+  });
 
   @override
   ConsumerState<AppShell> createState() => _AppShellState();
@@ -37,7 +44,17 @@ class _AppShellState extends ConsumerState<AppShell> {
   
   // 0: Home (Dashboard), 1: Students, 2: Batches, 3: Attendance, 4: Fees
   // 5+: Drawer modules (Academics, Notices, Reports, Staff, Scheduling, Settings)
-  int _selectedNavIndex = 0;
+  late int _selectedNavIndex = widget.initialIndex;
+
+  @override
+  void didUpdateWidget(covariant AppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialIndex != widget.initialIndex && _selectedNavIndex != widget.initialIndex) {
+      setState(() {
+        _selectedNavIndex = widget.initialIndex;
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -64,6 +81,13 @@ class _AppShellState extends ConsumerState<AppShell> {
       ref.invalidate(testsProvider);
       ref.invalidate(noticesProvider);
     }
+  }
+
+  void _navigateToIndex(int index) {
+    setState(() => _selectedNavIndex = index);
+    try {
+      GoRouter.maybeOf(context)?.go(AppRoutes.indexToRoute(index));
+    } catch (_) {}
   }
 
   Widget _buildAnimatedBodyContent() {
@@ -110,9 +134,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               minWidth: 72,
               backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
               selectedIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
-              onDestinationSelected: (index) {
-                setState(() => _selectedNavIndex = index);
-              },
+              onDestinationSelected: _navigateToIndex,
               useIndicator: true,
               indicatorColor: isDark
                   ? AppColors.accent.withValues(alpha: 0.22)
@@ -198,9 +220,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       body: _buildAnimatedBodyContent(),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedNavIndex < 5 ? _selectedNavIndex : 0,
-        onDestinationSelected: (index) {
-          setState(() => _selectedNavIndex = index);
-        },
+        onDestinationSelected: _navigateToIndex,
         backgroundColor: surfaceColor,
         indicatorColor: AppColors.accent.withValues(alpha: 0.15),
         destinations: const [
@@ -292,9 +312,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       selectedIndex: _selectedNavIndex >= 5 ? (_selectedNavIndex - 5) : null,
       onDestinationSelected: (index) {
         Navigator.pop(context); // Close drawer
-        setState(() {
-          _selectedNavIndex = index + 5;
-        });
+        _navigateToIndex(index + 5);
       },
       children: [
         // Drawer Header with Institute Info
@@ -394,9 +412,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     switch (_selectedNavIndex) {
       case 0:
         return DashboardScreen(
-          onNavigateTab: (index) {
-            setState(() => _selectedNavIndex = index);
-          },
+          onNavigateTab: _navigateToIndex,
         );
       case 1:
         return const StudentsScreen();
@@ -420,9 +436,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         return const SettingsScreen();
       default:
         return DashboardScreen(
-          onNavigateTab: (index) {
-            setState(() => _selectedNavIndex = index);
-          },
+          onNavigateTab: _navigateToIndex,
         );
     }
   }

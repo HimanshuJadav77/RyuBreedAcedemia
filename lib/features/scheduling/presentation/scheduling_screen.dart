@@ -197,6 +197,7 @@ class _SchedulingScreenState extends ConsumerState<SchedulingScreen> with Single
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
         onPressed: () {
           if (_tabController.index == 0) {
             TimetableFormSheet.show(context, initialDay: _selectedDay);

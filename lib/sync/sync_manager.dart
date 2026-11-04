@@ -4,6 +4,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import '../database/sqlite_service.dart';
+import '../core/subscription/subscription_service.dart';
+import '../core/subscription/subscription_model.dart';
 
 enum SyncStatus {
   success,
@@ -134,6 +136,16 @@ class SyncManager {
       return const SyncResult(
         status: SyncStatus.offline,
         message: 'Cloud sync requires an active login session. Changes saved locally in SQLite.',
+      );
+    }
+
+    // Entitlement check: Cloud sync requires active subscription or trial
+    final sub = SubscriptionService.instance.current;
+    if (!sub.canAccess(FeatureKey.cloudSync)) {
+      debugPrint('Sync notice: Cloud sync is disabled (unsubscribed / expired). SQLite local storage is active.');
+      return const SyncResult(
+        status: SyncStatus.offline,
+        message: 'Cloud sync requires an active Core or Smart subscription or 7-day trial. Local changes remain safely in SQLite.',
       );
     }
 

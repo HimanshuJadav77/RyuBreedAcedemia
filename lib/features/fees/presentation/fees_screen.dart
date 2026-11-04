@@ -10,6 +10,8 @@ import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
 import '../../../services/pdf_service.dart';
 import 'payment_collection_sheet.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
 
 /// Clean Material 3 Fees Management Screen.
 /// Inspired by Google Classroom simplicity: Outstanding dues list, payment ledger, and instant PDF receipts.
@@ -41,6 +43,15 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
   }
 
   void _shareReceipt(FeePaymentModel payment, StudentModel? student) {
+    final sub = ref.read(subscriptionProvider);
+    if (!sub.canAccess(FeatureKey.pdfReceipts)) {
+      SubscriptionGuardModal.show(
+        context,
+        FeatureKey.pdfReceipts,
+        customMessage: 'Custom PDF receipt generation is available on Core and Smart plans.',
+      );
+      return;
+    }
     final appState = ref.read(appStateProvider);
     final mockOrRealStudent = student ?? StudentModel(
       id: payment.studentId,
@@ -68,6 +79,10 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
       amountPaidNow: payment.amount,
       paymentMode: payment.paymentMethod,
     );
+  }
+
+  void _openCollectPayment(BuildContext context, StudentModel s) {
+    PaymentCollectionSheet.show(context, preselectedStudent: s);
   }
 
   @override
@@ -381,7 +396,7 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                                   ),
                                 ),
                                 OutlinedButton(
-                                  onPressed: () => PaymentCollectionSheet.show(context, preselectedStudent: s),
+                                  onPressed: () => _openCollectPayment(context, s),
                                   style: OutlinedButton.styleFrom(
                                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),

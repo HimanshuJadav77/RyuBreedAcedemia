@@ -8,6 +8,8 @@ import '../../../core/ui/error_view.dart';
 import 'homework_form_sheet.dart';
 import 'test_form_sheet.dart';
 import 'study_material_form_sheet.dart';
+import '../../../core/subscription/subscription_feature_guard.dart';
+import '../../../core/subscription/subscription_model.dart';
 
 /// Clean Material 3 Academics Screen.
 /// Inspired by Google Classroom simplicity: Classwork-oriented tabs for Homework, Tests, and Study Materials.
@@ -85,7 +87,9 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                   subtitle: Text('Post practice questions, homework, and deadlines', style: TextStyle(color: textSecondary, fontSize: 12)),
                   onTap: () {
                     Navigator.pop(ctx);
-                    HomeworkFormSheet.show(context);
+                    SubscriptionFeatureGuard.protect(context, ref, FeatureKey.homework, () {
+                      HomeworkFormSheet.show(context);
+                    });
                   },
                 ),
                 ListTile(
@@ -101,7 +105,9 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                   subtitle: Text('Schedule tests, record marks, and monitor performance', style: TextStyle(color: textSecondary, fontSize: 12)),
                   onTap: () {
                     Navigator.pop(ctx);
-                    TestFormSheet.show(context);
+                    SubscriptionFeatureGuard.protect(context, ref, FeatureKey.tests, () {
+                      TestFormSheet.show(context);
+                    });
                   },
                 ),
                 ListTile(
@@ -117,7 +123,9 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                   subtitle: Text('Upload notes, chapter summaries, and references', style: TextStyle(color: textSecondary, fontSize: 12)),
                   onTap: () {
                     Navigator.pop(ctx);
-                    StudyMaterialFormSheet.show(context);
+                    SubscriptionFeatureGuard.protect(context, ref, FeatureKey.studyMaterials, () {
+                      StudyMaterialFormSheet.show(context);
+                    });
                   },
                 ),
               ],
@@ -300,6 +308,7 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
         onPressed: () => _showCreateOptions(context),
         backgroundColor: AppColors.accent,
         foregroundColor: Colors.white,

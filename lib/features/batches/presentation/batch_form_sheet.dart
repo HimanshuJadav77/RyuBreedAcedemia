@@ -4,6 +4,8 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
 
 /// Material 3 Form Bottom Sheet for Creating and Editing Batches.
 class BatchFormSheet extends ConsumerStatefulWidget {
@@ -102,6 +104,19 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
 
   Future<void> _handleSave() async {
     if (!_formKey.currentState!.validate()) return;
+
+    final sub = ref.read(subscriptionProvider);
+    final currentCount = ref.read(batchesProvider).valueOrNull?.length ?? 0;
+    if (!isEditing && !sub.canAddBatch(currentCount)) {
+      SubscriptionGuardModal.show(
+        context,
+        FeatureKey.cloudSync,
+        customMessage: sub.isValid
+            ? 'Your current plan (${sub.plan.title}) allows up to ${sub.maxBatches} batches. Upgrade to create more batches.'
+            : 'Your subscription or trial has expired. Subscribe to create new batches.',
+      );
+      return;
+    }
 
     final appState = ref.read(appStateProvider);
     if (!isEditing && appState.isFreeTier && !appState.canAddBatch) {

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/security/data_cipher.dart';
 import '../database/sqlite_service.dart';
 import '../state/app_state.dart';
 import '../repositories/fee_repository.dart';
@@ -86,15 +87,15 @@ class FeePaymentsNotifier extends AsyncNotifier<List<FeePaymentModel>> {
       paymentDate: e['paymentDate'] != null 
           ? DateTime.fromMillisecondsSinceEpoch(e['paymentDate'] as int)
           : DateTime.now(),
-      notes: e['notes'] ?? '',
+      notes: DataCipher.decrypt(e['notes'] as String?) ?? '',
       receiptUrl: e['receiptUrl'] ?? '',
       status: FeePaymentStatus.values.firstWhere(
         (s) => s.name == (e['status'] ?? 'pending'),
         orElse: () => FeePaymentStatus.pending,
       ),
-      gatewayTxnId: e['gatewayTxnId'],
+      gatewayTxnId: DataCipher.decrypt(e['gatewayTxnId'] as String?),
       razorpayOrderId: e['razorpayOrderId'],
-      razorpayPaymentId: e['razorpayPaymentId'],
+      razorpayPaymentId: DataCipher.decrypt(e['razorpayPaymentId'] as String?),
     )).toList();
   }
 
@@ -115,12 +116,12 @@ class FeePaymentsNotifier extends AsyncNotifier<List<FeePaymentModel>> {
       'paymentMethod': payment.paymentMethod,
       'receiptNo': payment.receiptNo,
       'paymentDate': payment.paymentDate.millisecondsSinceEpoch,
-      'notes': payment.notes,
+      'notes': DataCipher.encrypt(payment.notes),
       'receiptUrl': payment.receiptUrl,
       'status': payment.status.name,
-      'gatewayTxnId': payment.gatewayTxnId ?? '',
+      'gatewayTxnId': DataCipher.encrypt(payment.gatewayTxnId ?? ''),
       'razorpayOrderId': payment.razorpayOrderId ?? '',
-      'razorpayPaymentId': payment.razorpayPaymentId ?? '',
+      'razorpayPaymentId': DataCipher.encrypt(payment.razorpayPaymentId ?? ''),
       'syncStatus': 0,
       'lastModified': DateTime.now().millisecondsSinceEpoch,
     });

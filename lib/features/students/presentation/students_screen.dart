@@ -11,6 +11,8 @@ import 'student_form_sheet.dart';
 import 'student_details_screen.dart';
 import 'multi_student_form_sheet.dart';
 import 'student_excel_import_sheet.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
 
 /// Clean Material 3 Students Management Screen.
 /// Provides searching, filtering by batch, detailed student profiles,
@@ -181,12 +183,23 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: () => MultiStudentFormSheet.show(
-                      context,
-                      initialBatch: _selectedBatchFilter != 'All' && _selectedBatchFilter != 'Inactive'
-                          ? _selectedBatchFilter
-                          : null,
-                    ),
+                    onPressed: () {
+                      final sub = ref.read(subscriptionProvider);
+                      if (!sub.isValid) {
+                        SubscriptionGuardModal.show(
+                          context,
+                          FeatureKey.cloudSync,
+                          customMessage: 'Your subscription or trial has ended. Renew to enroll new students.',
+                        );
+                        return;
+                      }
+                      MultiStudentFormSheet.show(
+                        context,
+                        initialBatch: _selectedBatchFilter != 'All' && _selectedBatchFilter != 'Inactive'
+                            ? _selectedBatchFilter
+                            : null,
+                      );
+                    },
                     icon: const Icon(Icons.group_add_outlined, size: 16),
                     label: const Text(
                       'Add Multiple',
@@ -203,7 +216,18 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: () => StudentExcelImportSheet.show(context),
+                    onPressed: () {
+                      final sub = ref.read(subscriptionProvider);
+                      if (!sub.isValid) {
+                        SubscriptionGuardModal.show(
+                          context,
+                          FeatureKey.cloudSync,
+                          customMessage: 'Your subscription or trial has ended. Renew to import students from Excel.',
+                        );
+                        return;
+                      }
+                      StudentExcelImportSheet.show(context);
+                    },
                     icon: const Icon(Icons.upload_file_outlined, size: 16, color: Color(0xFF16A34A)),
                     label: const Text(
                       'Import Excel',
@@ -410,7 +434,22 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => StudentFormSheet.show(context),
+        heroTag: null,
+        onPressed: () {
+          final sub = ref.read(subscriptionProvider);
+          final studentCount = ref.read(studentsProvider).valueOrNull?.length ?? 0;
+          if (!sub.canAddStudent(studentCount)) {
+            SubscriptionGuardModal.show(
+              context,
+              FeatureKey.cloudSync,
+              customMessage: sub.isValid
+                  ? 'Your current plan (${sub.plan.title}) allows up to ${sub.maxStudents} students. Upgrade your plan to enroll more students.'
+                  : 'Your subscription or trial has expired. Subscribe to add new students.',
+            );
+            return;
+          }
+          StudentFormSheet.show(context);
+        },
         icon: const Icon(Icons.person_add_alt_1),
         label: const Text('Add Student'),
       ),

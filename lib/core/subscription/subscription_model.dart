@@ -26,11 +26,21 @@ class PlanTierConfig {
 
 /// Available subscription tiers in RyuBreed Academia
 enum PlanTier {
-  free('Free', 'Local Only', Color(0xFF6B7280), 0),
+  free('Local Only', 'Unsubscribed / Offline Only', Color(0xFF6B7280), 0),
   core99('Core ₹99', 'Starter Cloud Operations', Color(0xFF10B981), 99),
-  smart199('Smart ₹199', 'Full Academics & Intelligence Hub', Color(0xFF2563EB), 199),
+  smart199(
+    'Smart ₹199',
+    'Full Academics & Intelligence Hub',
+    Color(0xFF2563EB),
+    199,
+  ),
   @Deprecated('Use smart199 instead')
-  smart299('Smart ₹199', 'Full Academics & Intelligence Hub', Color(0xFF2563EB), 199);
+  smart299(
+    'Smart ₹199',
+    'Full Academics & Intelligence Hub',
+    Color(0xFF2563EB),
+    199,
+  );
 
   final String title;
   final String tag;
@@ -114,42 +124,94 @@ class SubscriptionModel {
   final String instituteId;
   final String? licenseKey;
   final PlanTier plan;
-  final String status; // 'active', 'expired', 'pending', 'cancelled'
+  final String
+  status; // 'trial', 'active', 'expired', 'revoked', 'pending', 'cancelled'
+  final bool isTrial;
+  final bool trialEligible;
+  final bool trialUsed;
   final String? paymentId;
   final DateTime? activatedAt;
   final DateTime? validUntil;
+  final bool? serverIsValid;
+  final int? serverTimestamp;
 
   const SubscriptionModel({
     required this.instituteId,
     this.licenseKey,
     this.plan = PlanTier.free,
-    this.status = 'active',
+    this.status = 'unsubscribed',
+    this.isTrial = false,
+    this.trialEligible = true,
+    this.trialUsed = false,
     this.paymentId,
     this.activatedAt,
     this.validUntil,
+    this.serverIsValid,
+    this.serverTimestamp,
   });
 
-  /// True if the subscription is active and within valid dates
+  /// True if the subscription is active or in trial and strictly within valid dates.
+  /// Server-authoritative: if the server marked it invalid, client-side time cannot override.
+  /// Evaluates strictly in UTC to make device timezone manipulation irrelevant.
   bool get isValid {
-    if (plan == PlanTier.free) return true;
-    if (status.toLowerCase() != 'active') return false;
+    final s = status.toLowerCase();
+    if (s != 'active' && s != 'trial') return false;
+    if (serverIsValid != null && !serverIsValid!) return false;
     if (validUntil == null) return false;
-    final now = DateTime.now();
-    return now.isBefore(validUntil!);
+    final nowUtc = DateTime.now().toUtc();
+    return nowUtc.isBefore(validUntil!.toUtc());
+  }
+
+  /// Remaining days until expiry calculated strictly in UTC
+  int get remainingDays {
+    if (validUntil == null) return 0;
+    final diff = validUntil!.toUtc().difference(DateTime.now().toUtc()).inDays;
+    return diff > 0 ? diff : 0;
   }
 
   /// Max student enrollment limit
-  int get maxStudents => plan.maxStudents;
+  int get maxStudents =>
+      isTrial ? PlanTier.smart199.maxStudents : plan.maxStudents;
 
   /// Max batch creation limit
-  int get maxBatches => plan.maxBatches;
+  int get maxBatches =>
+      isTrial ? PlanTier.smart199.maxBatches : plan.maxBatches;
 
   /// Max staff creation limit
-  int get maxStaff => plan.maxStaff;
+  int get maxStaff => isTrial ? PlanTier.smart199.maxStaff : plan.maxStaff;
+
+  /// Check if a student can be added given current count
+  bool canAddStudent(int currentCount) {
+    if (isValid) {
+      return currentCount < maxStudents;
+    }
+    // Local-only offline fallback allows up to local quota (25)
+    return currentCount < PlanTier.free.maxStudents;
+  }
+
+  /// Check if a batch can be added given current count
+  bool canAddBatch(int currentCount) {
+    if (isValid) {
+      return currentCount < maxBatches;
+    }
+    // Local-only offline fallback allows up to local quota (2)
+    return currentCount < PlanTier.free.maxBatches;
+  }
+
+  /// Check if a staff member can be added given current count
+  bool canAddStaff(int currentCount) {
+    if (isValid) {
+      return currentCount < maxStaff;
+    }
+    // Local-only offline fallback allows up to local quota (1)
+    return currentCount < PlanTier.free.maxStaff;
+  }
 
   /// Centralized entitlement check
   bool canAccess(FeatureKey feature) {
     if (!isValid) return false;
+    // Active trials grant full Smart features to experience the entire app
+    if (isTrial) return true;
 
     switch (feature) {
       // Core ₹99 features (included in Core and Smart)
@@ -172,23 +234,94 @@ class SubscriptionModel {
     }
   }
 
-  factory SubscriptionModel.free(String instituteId) {
+  /// Factory for institutes retaining local SQLite data with no active cloud subscription
+  factory SubscriptionModel.localOnly(
+    String instituteId, {
+    bool trialEligible = true,
+    bool trialUsed = false,
+  }) {
     return SubscriptionModel(
       instituteId: instituteId,
       plan: PlanTier.free,
-      status: 'active',
+      status: 'unsubscribed',
+      trialEligible: trialEligible,
+      trialUsed: trialUsed,
     );
   }
 
-  factory SubscriptionModel.fromFirestore(String instituteId, Map<String, dynamic>? data) {
+  /// Backward-compatible alias for local-only state
+  factory SubscriptionModel.free(String instituteId) =>
+      SubscriptionModel.localOnly(instituteId);
+
+  factory SubscriptionModel.expired(String instituteId) {
+    return SubscriptionModel(
+      instituteId: instituteId,
+      plan: PlanTier.free,
+      status: 'expired',
+      trialEligible: false,
+      trialUsed: true,
+    );
+  }
+
+  factory SubscriptionModel.fromBackendJson(
+    String instituteId,
+    Map<String, dynamic> json,
+  ) {
+    final rawPlan = (json['planId'] ?? 'core99').toString().toLowerCase();
+    final plan =
+        rawPlan.contains('smart') ||
+            rawPlan == 'smart199' ||
+            rawPlan == 'smart299'
+        ? PlanTier.smart199
+        : (rawPlan.contains('core') || rawPlan == 'core99'
+              ? PlanTier.core99
+              : PlanTier.free);
+
+    DateTime? activated;
+    if (json['startAt'] != null) {
+      activated = DateTime.tryParse(json['startAt'].toString());
+    }
+
+    DateTime? validUntil;
+    if (json['endAt'] != null) {
+      validUntil = DateTime.tryParse(json['endAt'].toString());
+    }
+
+    final bool? serverValid = json['isValid'] is bool ? json['isValid'] as bool : null;
+    final int? serverTimestamp = json['serverTimestamp'] is int ? json['serverTimestamp'] as int : null;
+
+    return SubscriptionModel(
+      instituteId: instituteId,
+      licenseKey: json['licenseKey'] as String?,
+      plan: plan,
+      status: (json['status'] as String?) ?? 'expired',
+      isTrial: json['isTrial'] == true,
+      trialEligible: json['trialEligible'] == true,
+      trialUsed: json['trialUsed'] == true,
+      activatedAt: activated,
+      validUntil: validUntil,
+      serverIsValid: serverValid,
+      serverTimestamp: serverTimestamp,
+    );
+  }
+
+  factory SubscriptionModel.fromFirestore(
+    String instituteId,
+    Map<String, dynamic>? data,
+  ) {
     if (data == null || data.isEmpty) {
       return SubscriptionModel.free(instituteId);
     }
 
     final rawPlan = (data['planId'] ?? 'free').toString().toLowerCase();
-    final plan = rawPlan.contains('smart') || rawPlan == 'smart199' || rawPlan == 'smart299'
+    final plan =
+        rawPlan.contains('smart') ||
+            rawPlan == 'smart199' ||
+            rawPlan == 'smart299'
         ? PlanTier.smart199
-        : (rawPlan.contains('core') || rawPlan == 'core99' ? PlanTier.core99 : PlanTier.free);
+        : (rawPlan.contains('core') || rawPlan == 'core99'
+              ? PlanTier.core99
+              : PlanTier.free);
 
     DateTime? activated;
     if (data['activatedAt'] != null) {
@@ -204,11 +337,14 @@ class SubscriptionModel {
           : (data['validUntil'] as dynamic).toDate();
     }
 
+    final isTrial = data['isTrial'] == true;
+
     return SubscriptionModel(
       instituteId: instituteId,
       licenseKey: data['licenseKey'] as String?,
       plan: plan,
       status: (data['status'] as String?) ?? 'active',
+      isTrial: isTrial,
       paymentId: data['paymentId'] as String?,
       activatedAt: activated,
       validUntil: validUntil,

@@ -8,6 +8,8 @@ import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
 import 'staff_form_sheet.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
 
 /// Clean Material 3 Staff Management Screen.
 /// Google Classroom simplicity: Faculty & staff directory, role badges, assigned batches, and plan quota indicator.
@@ -22,6 +24,22 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   String _selectedRoleFilter = 'all'; // 'all', 'teacher', 'admin', 'accountant'
+
+  void _openAddStaff(BuildContext context) {
+    final sub = ref.read(subscriptionProvider);
+    final staffCount = ref.read(staffProvider).valueOrNull?.length ?? 0;
+    if (!sub.canAddStaff(staffCount)) {
+      SubscriptionGuardModal.show(
+        context,
+        FeatureKey.cloudSync,
+        customMessage: sub.isValid
+            ? 'Your current plan (${sub.plan.title}) allows up to ${sub.maxStaff} staff members. Upgrade to add more staff.'
+            : 'Your subscription or trial has expired. Subscribe to add new staff members.',
+      );
+      return;
+    }
+    StaffFormSheet.show(context);
+  }
 
   @override
   void initState() {
@@ -258,7 +276,7 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                         : 'Faculty teachers and staff members will appear here.',
                     icon: Icons.badge_outlined,
                     actionLabel: '+ Add Staff',
-                    onAction: () => StaffFormSheet.show(context),
+                    onAction: () => _openAddStaff(context),
                   );
                 }
 
@@ -315,7 +333,8 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => StaffFormSheet.show(context),
+        heroTag: null,
+        onPressed: () => _openAddStaff(context),
         backgroundColor: AppColors.accent,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add),

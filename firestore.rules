@@ -14,23 +14,35 @@ service cloud.firestore {
     }
 
     function isCoreOrSmart() {
-      // If custom claims are set, verify them; otherwise allow owner access by default
-      return getPlanTier() == null || getPlanTier() in ['core', 'smart', 'core99', 'smart199'];
+      // Require explicit planTier claim; null means no subscription
+      // Only core99 and smart199 plans have cloud access
+      return getPlanTier() in ['core', 'smart', 'core99', 'smart199'];
     }
 
     // Institute-scoped collections
     match /institutes/{instituteId} {
       allow read: if request.auth != null && isInstituteOwner(instituteId);
       allow create: if request.auth != null && isInstituteOwner(instituteId);
-      // Clients cannot tamper with planTier, licenseKey, or subscription status
+      // Clients cannot tamper with planTier, licenseKey, subscriptionStatus, or isLifetime
+      // These are managed exclusively by Cloudflare Worker / Admin SDK
       allow update: if request.auth != null && isInstituteOwner(instituteId) && 
-        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['planTier', 'licenseKey', 'isLifetime']));
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['planTier', 'licenseKey', 'subscriptionStatus', 'isLifetime']));
       allow delete: if false;
 
       // SECURITY: License collection is strictly READ-ONLY for clients.
       // Clients CANNOT activate their own subscriptions or forge license records.
       // Writes are strictly restricted to trusted server backend / Cloud Functions / Admin SDK.
       match /license/{licenseDoc} {
+        allow read: if request.auth != null && isInstituteOwner(instituteId);
+        allow write: if false;
+      }
+
+      // Orders and processed payments are strictly server-managed by Cloud Functions
+      match /subscription_orders/{orderId} {
+        allow read: if request.auth != null && isInstituteOwner(instituteId);
+        allow write: if false;
+      }
+      match /processed_payments/{paymentId} {
         allow read: if request.auth != null && isInstituteOwner(instituteId);
         allow write: if false;
       }
@@ -78,6 +90,41 @@ service cloud.firestore {
       match /lessonPlans/{planId} {
         allow read, write: if isInstituteOwner(instituteId);
       }
+    }
+
+    // --- Subscription & Licensing Collections (Managed exclusively by Cloudflare Worker Service Account) ---
+    // Subscriptions: Institute owner can read their active subscription doc; all writes strictly blocked for clients.
+    match /subscriptions/{subId} {
+      allow read: if request.auth != null && (
+        resource == null || resource.data.instituteId == request.auth.uid
+      );
+      allow write: if false; // Only Cloudflare Worker with Service Account can mutate subscriptions
+    }
+
+    // Trial Records: Institute owner can view their trial status; writes are strictly server-only to prevent replay
+    match /subscription_trials/{trialId} {
+      allow read: if request.auth != null && (
+        resource == null || resource.data.instituteId == request.auth.uid
+      );
+      allow write: if false; // One trial per institute enforced by backend
+    }
+
+    // Payments: Institutes can read their payment records; writes are strictly server-only upon signature verification
+    match /subscription_payments/{paymentId} {
+      allow read: if request.auth != null && (
+        resource == null || resource.data.instituteId == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // Audit logs: Internal to backend, strictly no client access
+    match /subscription_audit_logs/{logId} {
+      allow read, write: if false;
+    }
+
+    // Admin Users: Strictly server-only credentials & roles
+    match /admin_users/{adminId} {
+      allow read, write: if false;
     }
 
     // Default deny

@@ -8,6 +8,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../services/pdf_service.dart';
+import '../../../core/subscription/subscription_feature_guard.dart';
 
 /// Clean Material 3 Reports & Analytics Screen.
 /// Google Classroom simplicity: Structured KPIs, batch utilization analysis, instant PDF/CSV export.
@@ -44,6 +45,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     required double averageAttendancePct,
     required List<BatchModel> batches,
   }) async {
+    final allowed = SubscriptionFeatureGuard.protect(
+      context,
+      ref,
+      FeatureKey.advancedPdfReports,
+      () {},
+    );
+    if (!allowed) return;
+
     if (_isExporting) return;
     setState(() => _isExporting = true);
 
@@ -69,6 +78,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
   }
 
   Future<void> _exportParentPdf(String instituteName) async {
+    final allowed = SubscriptionFeatureGuard.protect(
+      context,
+      ref,
+      FeatureKey.advancedPdfReports,
+      () {},
+    );
+    if (!allowed) return;
+
     if (_selectedStudentForReport == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please select a student first'), backgroundColor: AppColors.error),

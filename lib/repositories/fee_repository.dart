@@ -1,5 +1,6 @@
 import '../database/sqlite_service.dart';
 import '../state/app_state.dart';
+import '../core/security/data_cipher.dart';
 
 class FeeRepository {
   final SQLiteService dbService = SQLiteService();
@@ -23,37 +24,64 @@ class FeeRepository {
     await db.transaction((txn) async {
       final now = DateTime.now().millisecondsSinceEpoch;
 
+      // 1. Transaction Idempotency Check:
+      // If a payment with the same ID or receipt number already exists for this institute,
+      // exit safely to prevent double-charging or deducting student dues twice.
+      final existing = await txn.query(
+        'FeePayments',
+        columns: ['id'],
+        where: 'id = ? OR (instituteId = ? AND receiptNo = ?)',
+        whereArgs: [payment.id, instituteId, payment.receiptNo],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        return;
+      }
+
+      final roundedAmount = ((payment.amount * 100).round()) / 100.0;
+      final amountPaise = (roundedAmount * 100).round();
+
       final payData = {
         'id': payment.id,
         'instituteId': instituteId,
         'studentId': payment.studentId,
         'studentName': payment.studentName,
         'batch': payment.batch,
-        'amount': payment.amount,
+        'amount': roundedAmount,
+        'amountPaise': amountPaise,
         'paymentMethod': payment.paymentMethod,
         'receiptNo': payment.receiptNo,
         'paymentDate': payment.paymentDate.millisecondsSinceEpoch,
-        'notes': payment.notes,
+        'notes': DataCipher.encrypt(payment.notes),
         'receiptUrl': payment.receiptUrl,
         'status': payment.status.name,
-        'gatewayTxnId': payment.gatewayTxnId,
+        'gatewayTxnId': DataCipher.encrypt(payment.gatewayTxnId),
         'razorpayOrderId': payment.razorpayOrderId,
-        'razorpayPaymentId': payment.razorpayPaymentId,
+        'razorpayPaymentId': DataCipher.encrypt(payment.razorpayPaymentId),
         'syncStatus': 0,
         'lastModified': now,
       };
 
       await txn.insert('FeePayments', payData);
 
-      // Atomically update student fee balances
+      // Atomically update student fee balances with explicit ROUND(..., 2) to eliminate float precision drift
       await txn.rawUpdate('''
         UPDATE Students 
-        SET feeDue = CASE WHEN (feeDue - ?) < 0 THEN 0.0 ELSE (feeDue - ?) END,
-            feePaid = feePaid + ?,
+        SET feeDue = ROUND(CASE WHEN (feeDue - ?) < 0 THEN 0.0 ELSE (feeDue - ?) END, 2),
+            feePaid = ROUND(feePaid + ?, 2),
+            feeDuePaise = CAST(ROUND(CASE WHEN (feeDue - ?) < 0 THEN 0.0 ELSE (feeDue - ?) END * 100) AS INTEGER),
+            feePaidPaise = CAST(ROUND((feePaid + ?) * 100) AS INTEGER),
             syncStatus = 0,
             lastModified = ?
         WHERE id = ?
-      ''', [payment.amount, payment.amount, payment.amount, now, payment.studentId]);
+      ''', [
+        roundedAmount, roundedAmount,
+        roundedAmount,
+        roundedAmount, roundedAmount,
+        roundedAmount,
+        now,
+        payment.studentId,
+      ]);
     });
   }
 
@@ -92,12 +120,12 @@ class FeeRepository {
           : DateTime.now(),
       paymentMethod: e['paymentMethod'] as String? ?? 'Cash',
       receiptNo: e['receiptNo'] as String? ?? '',
-      notes: e['notes'] as String? ?? '',
+      notes: DataCipher.decrypt(e['notes'] as String?) ?? '',
       receiptUrl: e['receiptUrl'] as String? ?? '',
       status: statusEnum,
-      gatewayTxnId: e['gatewayTxnId'] as String?,
+      gatewayTxnId: DataCipher.decrypt(e['gatewayTxnId'] as String?),
       razorpayOrderId: e['razorpayOrderId'] as String?,
-      razorpayPaymentId: e['razorpayPaymentId'] as String?,
+      razorpayPaymentId: DataCipher.decrypt(e['razorpayPaymentId'] as String?),
     );
   }
 

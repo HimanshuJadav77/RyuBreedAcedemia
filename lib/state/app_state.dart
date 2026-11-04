@@ -967,8 +967,9 @@ class AppState extends ChangeNotifier {
     String paymentMethod = 'Cash',
   }) {
     final idx = _students.indexWhere((s) => s.id == studentId);
+    final entropy = (Random.secure().nextInt(9000) + 1000).toString();
     final receiptNo =
-        'REC-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
+        'REC-${DateTime.now().millisecondsSinceEpoch}-$entropy';
 
     if (idx != -1) {
       final s = _students[idx];
@@ -1022,7 +1023,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final rand = Random();
+    final rand = Random.secure();
     final s = _students[rand.nextInt(_students.length)];
     _pickedStudent = '${s.name} (${s.batch})';
     _saveToolkitState();

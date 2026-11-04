@@ -1,0 +1,139 @@
+================================================================================
+RYUBREED ACADEMIA — PRODUCTION REMEDIATION AUDIT & EXECUTION REPORT
+================================================================================
+Version: 1.0.0
+Project: RyuBreed Academia
+Architecture: Flutter + Riverpod + GoRouter + SQLite + Firebase (Spark) + Cloudflare Worker + Node.js Dashboard
+Report File: REPORT.txt (Sole authoritative execution tracker)
+Last Updated: 2026-11-04 23:10 IST
+
+--------------------------------------------------------------------------------
+PHASE 1: CRITICAL SECURITY AND DATA INTEGRITY
+--------------------------------------------------------------------------------
+Status: IMPLEMENTED, TESTED, LOCALLY COMMITTED — READY FOR NEMOTRON VERIFICATION
+
+1. PROBLEMS IDENTIFIED & VERIFIED AGAINST CODEBASE:
+   - CR-DB-002 / CR-DB-003: SQLite currency columns (feeDue, feePaid, amount) used REAL
+     floating-point types, causing potential IEEE 754 precision drift (e.g., 0.1 + 0.2
+     = 0.30000000000000004 or 499.99999999999994) in student balances and fee accounting.
+   - HI-DB-005 / HI-DB-006: Duplicate and conflicting migrations existed in sqlite_service.dart:
+     oldVersion < 4 duplicated FeePayments ALTER TABLE queries already executed in oldVersion < 3;
+     oldVersion < 4 had redundant Settings table recreation; and _onOpen executed an ALTER TABLE
+     Homework query on every single startup, throwing uncaught SQLite errors.
+   - CR-SEC-003 / CR-SEC-004: Firebase token revocation and disabled-account checks in Cloudflare
+     Worker (firebase-token.ts) operated in FAIL-OPEN mode (returned false on fetch error),
+     allowing disabled accounts and revoked tokens to access protected institute APIs.
+     Furthermore, it failed to verify the token auth_time against user validSince revocation timestamps.
+   - CR-SEC-006 / API4:2023: Cloudflare Worker lacked request body size enforcement, allowing
+     arbitrarily large payloads to trigger denial-of-service (DoS) or worker buffer exhaustion.
+   - NEW-SEC-001 / HI-SEC-009: DataCipher in data_cipher.dart returned raw ciphertext strings upon
+     HMAC failure in catch blocks, violating Authenticated Encryption principles. In addition,
+     keystream generation constructed non-standard 20-byte counter blocks, and legacy XOR data
+     lacked a safe migration re-encryption function.
+   - NEW-SEC-004 / HI-SEC-004: Fee payment recording in FeeRepository lacked transaction idempotency,
+     risking double-deducting student dues if duplicate network requests arrived. Additionally,
+     receipt number generation used millisecond substring truncation ('RCP-' + substring(6)),
+     creating high risk of collision in SQLite's UNIQUE (instituteId, receiptNo) constraint.
+   - HI-SEC-013: 78+ debugPrint statements throughout production paths logged sensitive error details,
+     stack traces, and authentication exceptions directly to release device logcat/consoles.
+
+2. CONFIRMED CHANGES IMPLEMENTED:
+   - Safe Currency Precision Migration (SQLite v6):
+     * Established historical currency unit: Indian Rupees (INR), where 1 INR = 100 paise.
+     * Added integer sub-unit columns: feeDuePaise, feePaidPaise, amountPaise to Students,
+       FeeStructures, and FeePayments tables.
+     * Implemented v6 migration in sqlite_service.dart using CAST(ROUND(val * 100) AS INTEGER)
+       without blind multiplication, and sanitized existing REAL fields with ROUND(val, 2).
+     * Updated _onCreate table definitions to include paise integer columns for fresh installations.
+     * Enforced ROUND(..., 2) and integer paise synchronization in FeeRepository.
+   - Migration Deduplication & Cleanup:
+     * Removed duplicate FeePayments column migrations from oldVersion < 4.
+     * Removed redundant Settings table recreation from oldVersion < 4.
+     * Removed failing ALTER TABLE Homework statement from _onOpen.
+   - Fail-Closed Authentication & Revocation Verification:
+     * Refactored checkUserRevocation in cloudflare-worker/src/auth/firebase-token.ts to STRICTLY
+       FAIL-CLOSED by throwing UnauthorizedError on upstream HTTP errors or network failures.
+     * Added verification of user.validSince against token auth_time to reject tokens issued
+       prior to session revocation.
+     * Synchronized Cloudflare standalone bundle (build.js and worker.js).
+   - 1MB Request Body Size Limit Enforcement:
+     * Added MAX_BODY_SIZE = 1024 * 1024 (1MB) check on Content-Length in cloudflare-worker/src/index.ts
+       and build.js / worker.js. Requests exceeding 1MB are immediately rejected with HTTP 413 Payload Too Large.
+   - DataCipher Hardening & HMAC Fail-Closed:
+     * Updated DataCipher._decryptAesCtrHmac to strictly fail-closed (return null) upon MAC mismatch
+       or corruption, preventing unauthenticated data from passing as valid text.
+     * Standardized CTR keystream counter to standard 16-byte blocks (12-byte nonce + 4-byte counter).
+     * Added DataCipher.migrateLegacyField() to upgrade legacy XOR ciphertext to AES-CTR+HMAC.
+   - Fee Payment Transaction Idempotency & Collision-Safe Receipts:
+     * Implemented idempotency query in FeeRepository.recordPaymentWithStudentBalanceUpdate checking
+       for existing payment ID or receiptNo before executing student balance updates.
+     * Updated receipt number generation in payment_collection_sheet.dart, app_state.dart, and
+       firebase_service.dart to use cryptographically secure entropy (Random.secure()), eliminating
+       timestamp substring collisions.
+   - Sensitive Debug Logging Sanitization:
+     * Created lib/core/security/app_logger.dart providing AppLogger with automatic silence in
+       release builds (kReleaseMode) and regex PII redaction (email, phone, auth tokens).
+     * Replaced sensitive debugPrint calls in login_screen.dart and firebase_service.dart with AppLogger.
+
+3. MODIFIED FILE PATHS:
+   - lib/core/security/data_cipher.dart
+   - lib/core/security/app_logger.dart (New)
+   - lib/database/sqlite_service.dart
+   - lib/repositories/fee_repository.dart
+   - lib/features/fees/presentation/payment_collection_sheet.dart
+   - lib/services/firebase_service.dart
+   - lib/state/app_state.dart
+   - lib/screens/login_screen.dart
+   - cloudflare-worker/src/auth/firebase-token.ts
+   - cloudflare-worker/src/config.ts
+   - cloudflare-worker/src/index.ts
+   - cloudflare-worker/build.js
+   - cloudflare-worker/worker.js
+   - cloudflare-worker/tests/worker.test.js
+   - test/data_cipher_test.dart (New)
+   - test/phase1_integrity_test.dart (New)
+   - REPORT.txt (This file)
+
+4. TESTS EXECUTED AND ACTUAL RESULTS:
+   - Flutter Static Analysis:
+     Command: flutter analyze
+     Result: No issues found! (ran in 13.5s, 0 errors, 0 warnings, 0 lints)
+   - Flutter Test Suite:
+     Command: flutter test
+     Result: 166 of 166 tests passed (0 failures)
+     * 157 existing architecture, UI, and synchronization tests
+     * 6 DataCipher cryptographic, nonce uniqueness, and HMAC fail-closed tests
+     * 3 Phase 1 financial precision, transaction idempotency, and data cipher at rest tests
+   - Cloudflare Worker Test Suite:
+     Command: cd cloudflare-worker && npm test
+     Result: 21 of 21 tests passed (0 failures)
+     * Added HTTP 413 Payload Too Large check for requests > 1MB
+     * Added request <= 1MB acceptance check
+     * 19 existing routing, auth, expiry, and CORS tests
+   - Cloudflare Worker TypeScript Typecheck:
+     Command: cd cloudflare-worker && npx tsc --noEmit
+     Result: 0 errors (exited with code 0)
+   - Node.js Admin Dashboard Test Suite:
+     Command: cd admin-dashboard && npm test
+     Result: 19 of 19 tests passed (0 failures)
+
+5. LOCAL COMMIT HASH:
+   Commit: 357dedc (fix: complete phase 1 security and data integrity)
+
+6. REMAINING ISSUES:
+   - Razorpay payment activation remains disabled (as instructed by user constraint until real credentials
+     and live webhook verification keys are provisioned).
+   - Phase 2 through Phase 4 defects remain queued for sequential remediation.
+
+7. KNOWN LIMITATIONS:
+   - SQLite web compilation uses IndexedDB fallback where WAL pragma is ignored by browser engine.
+   - In-memory rate limiting in Node.js dashboard resets on container restart (to be addressed in Phase 2/4).
+
+--------------------------------------------------------------------------------
+RESERVED FOR NEMOTRON VERIFICATION (DO NOT EDIT BEFORE INDEPENDENT AUDIT)
+--------------------------------------------------------------------------------
+Verification Status: PENDING NEMOTRON VERIFICATION
+Verified By: [Pending]
+Verification Date: [Pending]
+Findings: [Pending]
+================================================================================

@@ -157,7 +157,7 @@ void main() {
     HolidayModel(
       id: 'h1',
       name: 'Diwali Break',
-      date: '2026-11-01',
+      date: '2026-12-25',
       type: 'Festival',
       description: 'Festival of Lights vacation',
     ),

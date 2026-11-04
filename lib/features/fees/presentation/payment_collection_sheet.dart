@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
@@ -106,11 +107,12 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
     try {
       final appState = ref.read(appStateProvider);
       final student = _selectedStudent!;
-      final receiptNo = 'RCP-${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}';
       final now = DateTime.now();
+      final entropy = (Random.secure().nextInt(9000) + 1000).toString();
+      final receiptNo = 'RCP-${now.millisecondsSinceEpoch}-$entropy';
 
       final payment = FeePaymentModel(
-        id: 'PAY-${now.millisecondsSinceEpoch}',
+        id: 'PAY-${now.millisecondsSinceEpoch}-$entropy',
         studentId: student.id,
         studentName: student.name,
         batch: student.batch,
