@@ -226,45 +226,81 @@ export class TrialService {
     const trialId = `admin_trial_${instituteId}_${Date.now()}`;
     const licenseKey = `LIC-ADMIN-${instituteId.substring(0, 8).toUpperCase()}-${Date.now().toString().slice(-4)}`;
 
-    await this.firestore.setDocument(`subscription_trials/${trialId}`, {
-      trialId,
-      instituteId,
-      durationDays,
-      startAt: startAt.toISOString(),
-      endAt: endAt.toISOString(),
-      grantedBy: adminUid,
-      reason: reason || 'Admin trial grant',
-      createdAt: nowIso(),
-    });
-
-    await this.firestore.setDocument(`institutes/${instituteId}`, {
-      trialStartedAt: startAt.toISOString(),
-      trialEndsAt: endAt.toISOString(),
-      subscriptionStatus: 'trial',
-      planTier: 'smart199',
-      licenseKey,
-      updatedAt: nowIso(),
-    });
-
-    await this.firestore.setDocument(`institutes/${instituteId}/license/current`, {
-      licenseKey,
-      planId: 'smart199',
-      status: 'active',
-      isTrial: true,
-      activatedAt: startAt.toISOString(),
-      validUntil: endAt.toISOString(),
-      updatedAt: nowIso(),
-    });
-
-    await this.firestore.setDocument(`subscription_audit_logs/log_${Date.now()}`, {
-      action: 'ADMIN_TRIAL_GRANTED',
-      instituteId,
-      performedBy: adminUid,
-      oldValue: institute.subscriptionStatus || 'unknown',
-      newValue: `trial_${durationDays}d`,
-      reason: reason || 'Administrative trial grant',
-      timestamp: nowIso(),
-    });
+    await this.firestore.commitBatchWrites([
+      {
+        update: {
+          name: `subscription_trials/${trialId}`,
+          fields: {
+            trialId,
+            instituteId,
+            durationDays,
+            startAt: startAt.toISOString(),
+            endAt: endAt.toISOString(),
+            grantedBy: adminUid,
+            reason: reason || 'Admin trial grant',
+            createdAt: nowIso(),
+          },
+        },
+      },
+      {
+        update: {
+          name: `institutes/${instituteId}`,
+          fields: {
+            trialStartedAt: startAt.toISOString(),
+            trialEndsAt: endAt.toISOString(),
+            subscriptionStatus: 'trial',
+            planTier: 'smart199',
+            licenseKey,
+            updatedAt: nowIso(),
+          },
+          updateMask: [
+            'trialStartedAt',
+            'trialEndsAt',
+            'subscriptionStatus',
+            'planTier',
+            'licenseKey',
+            'updatedAt',
+          ],
+        },
+      },
+      {
+        update: {
+          name: `institutes/${instituteId}/license/current`,
+          fields: {
+            licenseKey,
+            planId: 'smart199',
+            status: 'active',
+            isTrial: true,
+            activatedAt: startAt.toISOString(),
+            validUntil: endAt.toISOString(),
+            updatedAt: nowIso(),
+          },
+          updateMask: [
+            'licenseKey',
+            'planId',
+            'status',
+            'isTrial',
+            'activatedAt',
+            'validUntil',
+            'updatedAt',
+          ],
+        },
+      },
+      {
+        update: {
+          name: `subscription_audit_logs/log_${Date.now()}`,
+          fields: {
+            action: 'ADMIN_TRIAL_GRANTED',
+            instituteId,
+            performedBy: adminUid,
+            oldValue: institute.subscriptionStatus || 'unknown',
+            newValue: `trial_${durationDays}d`,
+            reason: reason || 'Administrative trial grant',
+            timestamp: nowIso(),
+          },
+        },
+      },
+    ]);
 
     return {
       success: true,
@@ -285,26 +321,43 @@ export class TrialService {
       throw new NotFoundError(`Institute ${instituteId} not found`);
     }
 
-    await this.firestore.setDocument(`institutes/${instituteId}`, {
-      subscriptionStatus: 'revoked',
-      updatedAt: nowIso(),
-    });
-
-    await this.firestore.setDocument(`institutes/${instituteId}/license/current`, {
-      status: 'revoked',
-      validUntil: nowIso(),
-      updatedAt: nowIso(),
-    });
-
-    await this.firestore.setDocument(`subscription_audit_logs/log_${Date.now()}`, {
-      action: 'ADMIN_SUBSCRIPTION_REVOKED',
-      instituteId,
-      performedBy: adminUid,
-      oldValue: institute.subscriptionStatus || 'unknown',
-      newValue: 'revoked',
-      reason: reason || 'Administrative revocation',
-      timestamp: nowIso(),
-    });
+    await this.firestore.commitBatchWrites([
+      {
+        update: {
+          name: `institutes/${instituteId}`,
+          fields: {
+            subscriptionStatus: 'revoked',
+            updatedAt: nowIso(),
+          },
+          updateMask: ['subscriptionStatus', 'updatedAt'],
+        },
+      },
+      {
+        update: {
+          name: `institutes/${instituteId}/license/current`,
+          fields: {
+            status: 'revoked',
+            validUntil: nowIso(),
+            updatedAt: nowIso(),
+          },
+          updateMask: ['status', 'validUntil', 'updatedAt'],
+        },
+      },
+      {
+        update: {
+          name: `subscription_audit_logs/log_${Date.now()}`,
+          fields: {
+            action: 'ADMIN_SUBSCRIPTION_REVOKED',
+            instituteId,
+            performedBy: adminUid,
+            oldValue: institute.subscriptionStatus || 'unknown',
+            newValue: 'revoked',
+            reason: reason || 'Administrative revocation',
+            timestamp: nowIso(),
+          },
+        },
+      },
+    ]);
 
     return {
       success: true,

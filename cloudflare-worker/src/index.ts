@@ -9,6 +9,7 @@ import {
   handleRefreshSubscription,
   handleCreateOrder,
   handleVerifyPayment,
+  handleRazorpayWebhook,
 } from './routes/subscription-routes';
 import {
   handleAdminAnalytics,
@@ -82,6 +83,8 @@ export default {
     
     if (path.startsWith('/admin/')) {
       rateLimitResult = await rateLimiter(request, rateLimitKeys.byUserId);
+    } else if (path === '/subscription/webhook') {
+      rateLimitResult = await rateLimiter(request, rateLimitKeys.byIp);
     } else if (path.startsWith('/subscription/')) {
       // For subscription routes, try to get instituteId from auth
       rateLimitResult = await rateLimiter(request, rateLimitKeys.byUserId);
@@ -138,6 +141,9 @@ export default {
       }
       if (path === '/subscription/verify-payment' && method === 'POST') {
         return await handleVerifyPayment(request, env, firestore, allowOrigin || '*');
+      }
+      if (path === '/subscription/webhook' && method === 'POST') {
+        return await handleRazorpayWebhook(request, env, firestore, allowOrigin || '*');
       }
 
       // Admin routes (Primary human UI is dedicated Node.js Dashboard)

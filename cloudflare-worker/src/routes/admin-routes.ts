@@ -101,6 +101,32 @@ export async function handleAdminGrantTrial(
   const instituteId = assertRequiredString(body.instituteId, 'instituteId');
   const durationDays = assertRequiredNumber(body.durationDays, 'durationDays', 1);
   const reason = assertRequiredString(body.reason, 'reason');
+  const idempotencyKey =
+    (body.idempotencyKey as string | undefined) ||
+    request.headers.get('idempotency-key') ||
+    undefined;
+
+  if (idempotencyKey && idempotencyKey.trim().length > 0) {
+    const cacheKey = `admin_idempotency/${admin.uid}_${idempotencyKey.trim()}`;
+    const cached = await firestore.getDocument<{ result?: any }>(cacheKey);
+    if (cached?.result) {
+      return jsonResponse(
+        { success: true, data: cached.result, idempotentReplay: true },
+        200,
+        origin
+      );
+    }
+    const trialService = new TrialService(firestore);
+    const result = await trialService.grantAdminTrial(instituteId, durationDays, reason, admin.uid);
+    await firestore.setDocument(cacheKey, {
+      adminUid: admin.uid,
+      idempotencyKey: idempotencyKey.trim(),
+      instituteId,
+      result,
+      createdAt: new Date().toISOString(),
+    });
+    return jsonResponse({ success: true, data: result }, 200, origin);
+  }
 
   const trialService = new TrialService(firestore);
   const result = await trialService.grantAdminTrial(instituteId, durationDays, reason, admin.uid);
@@ -120,6 +146,32 @@ export async function handleAdminExtendSubscription(
   const subscriptionId = assertRequiredString(body.subscriptionId, 'subscriptionId');
   const days = assertRequiredNumber(body.days, 'days', 1);
   const reason = assertRequiredString(body.reason, 'reason');
+  const idempotencyKey =
+    (body.idempotencyKey as string | undefined) ||
+    request.headers.get('idempotency-key') ||
+    undefined;
+
+  if (idempotencyKey && idempotencyKey.trim().length > 0) {
+    const cacheKey = `admin_idempotency/${admin.uid}_${idempotencyKey.trim()}`;
+    const cached = await firestore.getDocument<{ result?: any }>(cacheKey);
+    if (cached?.result) {
+      return jsonResponse(
+        { success: true, data: cached.result, idempotentReplay: true },
+        200,
+        origin
+      );
+    }
+    const adminService = new AdminService(firestore);
+    const result = await adminService.extendSubscription(subscriptionId, days, reason, admin.uid);
+    await firestore.setDocument(cacheKey, {
+      adminUid: admin.uid,
+      idempotencyKey: idempotencyKey.trim(),
+      subscriptionId,
+      result,
+      createdAt: new Date().toISOString(),
+    });
+    return jsonResponse({ success: true, data: result }, 200, origin);
+  }
 
   const adminService = new AdminService(firestore);
   const result = await adminService.extendSubscription(subscriptionId, days, reason, admin.uid);
@@ -138,6 +190,32 @@ export async function handleAdminRevokeSubscription(
 
   const instituteId = assertRequiredString(body.instituteId, 'instituteId');
   const reason = assertRequiredString(body.reason, 'reason');
+  const idempotencyKey =
+    (body.idempotencyKey as string | undefined) ||
+    request.headers.get('idempotency-key') ||
+    undefined;
+
+  if (idempotencyKey && idempotencyKey.trim().length > 0) {
+    const cacheKey = `admin_idempotency/${admin.uid}_${idempotencyKey.trim()}`;
+    const cached = await firestore.getDocument<{ result?: any }>(cacheKey);
+    if (cached?.result) {
+      return jsonResponse(
+        { success: true, data: cached.result, idempotentReplay: true },
+        200,
+        origin
+      );
+    }
+    const trialService = new TrialService(firestore);
+    const result = await trialService.revokeSubscription(instituteId, reason, admin.uid);
+    await firestore.setDocument(cacheKey, {
+      adminUid: admin.uid,
+      idempotencyKey: idempotencyKey.trim(),
+      instituteId,
+      result,
+      createdAt: new Date().toISOString(),
+    });
+    return jsonResponse({ success: true, data: result }, 200, origin);
+  }
 
   const trialService = new TrialService(firestore);
   const result = await trialService.revokeSubscription(instituteId, reason, admin.uid);

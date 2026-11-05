@@ -1003,26 +1003,47 @@ class TrialService {
     const trialId = 'admin_trial_' + instituteId + '_' + Date.now();
     const licenseKey = 'LIC-ADMIN-' + instituteId.substring(0, 8).toUpperCase() + '-' + Date.now().toString().slice(-4);
 
-    await this.firestore.setDocument('subscription_trials/' + trialId, {
-      trialId, instituteId, durationDays, startAt: startAt.toISOString(), endAt: endAt.toISOString(),
-      grantedBy: adminUid, reason: reason || 'Admin trial grant', createdAt: nowIso()
-    });
-
-    await this.firestore.setDocument('institutes/' + instituteId, {
-      trialStartedAt: startAt.toISOString(), trialEndsAt: endAt.toISOString(),
-      subscriptionStatus: 'trial', planTier: 'smart199', licenseKey, updatedAt: nowIso()
-    });
-
-    await this.firestore.setDocument('institutes/' + instituteId + '/license/current', {
-      licenseKey, planId: 'smart199', status: 'active', isTrial: true,
-      activatedAt: startAt.toISOString(), validUntil: endAt.toISOString(), updatedAt: nowIso()
-    });
-
-    await this.firestore.setDocument('subscription_audit_logs/log_' + Date.now(), {
-      action: 'ADMIN_TRIAL_GRANTED', instituteId, performedBy: adminUid,
-      oldValue: institute.subscriptionStatus || 'unknown', newValue: 'trial_' + durationDays + 'd',
-      reason: reason || 'Administrative trial grant', timestamp: nowIso()
-    });
+    await this.firestore.commitBatchWrites([
+      {
+        update: {
+          name: 'subscription_trials/' + trialId,
+          fields: {
+            trialId, instituteId, durationDays, startAt: startAt.toISOString(), endAt: endAt.toISOString(),
+            grantedBy: adminUid, reason: reason || 'Admin trial grant', createdAt: nowIso()
+          }
+        }
+      },
+      {
+        update: {
+          name: 'institutes/' + instituteId,
+          fields: {
+            trialStartedAt: startAt.toISOString(), trialEndsAt: endAt.toISOString(),
+            subscriptionStatus: 'trial', planTier: 'smart199', licenseKey, updatedAt: nowIso()
+          },
+          updateMask: ['trialStartedAt', 'trialEndsAt', 'subscriptionStatus', 'planTier', 'licenseKey', 'updatedAt']
+        }
+      },
+      {
+        update: {
+          name: 'institutes/' + instituteId + '/license/current',
+          fields: {
+            licenseKey, planId: 'smart199', status: 'active', isTrial: true,
+            activatedAt: startAt.toISOString(), validUntil: endAt.toISOString(), updatedAt: nowIso()
+          },
+          updateMask: ['licenseKey', 'planId', 'status', 'isTrial', 'activatedAt', 'validUntil', 'updatedAt']
+        }
+      },
+      {
+        update: {
+          name: 'subscription_audit_logs/log_' + Date.now(),
+          fields: {
+            action: 'ADMIN_TRIAL_GRANTED', instituteId, performedBy: adminUid,
+            oldValue: institute.subscriptionStatus || 'unknown', newValue: 'trial_' + durationDays + 'd',
+            reason: reason || 'Administrative trial grant', timestamp: nowIso()
+          }
+        }
+      }
+    ]);
 
     return { success: true, instituteId, trialEndsAt: endAt.toISOString(), durationDays, licenseKey, status: 'trial' };
   }
@@ -1031,14 +1052,32 @@ class TrialService {
     const institute = await this.firestore.getDocument('institutes/' + instituteId);
     if (!institute) throw new NotFoundError('Institute ' + instituteId + ' not found');
 
-    await this.firestore.setDocument('institutes/' + instituteId, { subscriptionStatus: 'revoked', updatedAt: nowIso() });
-    await this.firestore.setDocument('institutes/' + instituteId + '/license/current', { status: 'revoked', validUntil: nowIso(), updatedAt: nowIso() });
-
-    await this.firestore.setDocument('subscription_audit_logs/log_' + Date.now(), {
-      action: 'ADMIN_SUBSCRIPTION_REVOKED', instituteId, performedBy: adminUid,
-      oldValue: institute.subscriptionStatus || 'unknown', newValue: 'revoked',
-      reason: reason || 'Administrative revocation', timestamp: nowIso()
-    });
+    await this.firestore.commitBatchWrites([
+      {
+        update: {
+          name: 'institutes/' + instituteId,
+          fields: { subscriptionStatus: 'revoked', updatedAt: nowIso() },
+          updateMask: ['subscriptionStatus', 'updatedAt']
+        }
+      },
+      {
+        update: {
+          name: 'institutes/' + instituteId + '/license/current',
+          fields: { status: 'revoked', validUntil: nowIso(), updatedAt: nowIso() },
+          updateMask: ['status', 'validUntil', 'updatedAt']
+        }
+      },
+      {
+        update: {
+          name: 'subscription_audit_logs/log_' + Date.now(),
+          fields: {
+            action: 'ADMIN_SUBSCRIPTION_REVOKED', instituteId, performedBy: adminUid,
+            oldValue: institute.subscriptionStatus || 'unknown', newValue: 'revoked',
+            reason: reason || 'Administrative revocation', timestamp: nowIso()
+          }
+        }
+      }
+    ]);
 
     return { success: true, instituteId, status: 'revoked', message: 'Subscription or trial successfully revoked' };
   }
@@ -1051,7 +1090,12 @@ class PaymentService {
   }
 
   isConfigured() {
-    return Boolean(this.env.RAZORPAY_KEY_ID && this.env.RAZORPAY_KEY_SECRET && this.env.RAZORPAY_KEY_ID.trim().length > 0 && this.env.RAZORPAY_KEY_SECRET.trim().length > 0);
+    return Boolean(
+      this.env.RAZORPAY_KEY_ID &&
+      this.env.RAZORPAY_KEY_SECRET &&
+      this.env.RAZORPAY_KEY_ID.trim().length > 0 &&
+      this.env.RAZORPAY_KEY_SECRET.trim().length > 0
+    );
   }
 
   async createOrder(instituteId, planId, userUid) {
@@ -1112,10 +1156,7 @@ class PaymentService {
       throw new AppError('Missing paymentId, orderId, or signature for verification', 400);
     }
 
-    const idempotencyKey = params.idempotencyKey || 'pay_' + paymentId;
-    const cached = await this.firestore.getDocument('subscription_idempotency/' + idempotencyKey);
-    if (cached?.result) return cached.result;
-
+    // 1. Fail safe if credentials are not configured
     if (!this.isConfigured()) {
       return {
         success: false,
@@ -1125,12 +1166,22 @@ class PaymentService {
       };
     }
 
-    const existingPayment = await this.firestore.getDocument('subscription_payments/' + paymentId);
-    if (existingPayment) throw new ConflictError('Payment ' + paymentId + ' has already been processed and activated');
+    // 2. Validate plan ID against valid subscription plans
+    const plan = SUBSCRIPTION_PLANS.find((p) => p.id === planId);
+    if (!plan) {
+      throw new AppError('Invalid subscription plan specified: ' + planId, 400, 'INVALID_PLAN');
+    }
 
+    // 3. Web Crypto HMAC-SHA256 verification (MUST happen BEFORE cache lookup to prevent bypass)
     const secret = this.env.RAZORPAY_KEY_SECRET;
     const encoder = new TextEncoder();
-    const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const key = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
     const signatureBuffer = await crypto.subtle.sign('HMAC', key, encoder.encode(orderId + '|' + paymentId));
     const expectedSignature = Array.from(new Uint8Array(signatureBuffer)).map((b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -1138,40 +1189,273 @@ class PaymentService {
       throw new AppError('Invalid payment signature verification failed', 400, 'INVALID_SIGNATURE');
     }
 
-    const plan = SUBSCRIPTION_PLANS.find((p) => p.id === planId) || SUBSCRIPTION_PLANS[0];
+    // 4. Scoped Idempotency Check
+    const rawKey = params.idempotencyKey || 'pay_' + paymentId;
+    const idempotencyKey = instituteId + '_' + rawKey;
+    const cachePath = 'subscription_idempotency/' + idempotencyKey;
+    const cached = await this.firestore.getDocument(cachePath);
+
+    if (cached) {
+      if (
+        cached.paymentId !== paymentId ||
+        cached.orderId !== orderId ||
+        cached.instituteId !== instituteId ||
+        (cached.planId && cached.planId !== planId)
+      ) {
+        throw new ConflictError('Idempotency key reuse detected with mismatched payment parameters');
+      }
+      if (cached.result) {
+        return cached.result;
+      }
+    }
+
+    // 5. Look up stored order to verify plan and amount binding
+    const orderDoc = await this.firestore.getDocument('institutes/' + instituteId + '/subscription_orders/' + orderId);
+    if (orderDoc) {
+      if (orderDoc.planId && orderDoc.planId !== planId) {
+        throw new AppError('Plan mismatch: Requested plan (' + planId + ') does not match order plan (' + orderDoc.planId + ')', 400, 'PLAN_MISMATCH');
+      }
+      if (orderDoc.amount && Number(orderDoc.amount) !== plan.priceINR) {
+        throw new AppError('Price mismatch: Plan price does not match recorded order amount', 400, 'PRICE_MISMATCH');
+      }
+    }
+
+    // 6. Concurrency-Safe Atomic Activation via Firestore Batch Write
     const startAt = nowUtc();
     const endAt = addDays(startAt, plan.durationDays);
     const subscriptionId = 'sub_' + instituteId + '_' + Date.now();
     const licenseKey = 'LIC-PAID-' + plan.id.toUpperCase() + '-' + Date.now().toString().slice(-6);
 
-    await this.firestore.setDocument('subscription_payments/' + paymentId, {
-      paymentId, instituteId, orderId, razorpayPaymentId: paymentId, amount: plan.priceINR, currency: 'INR', status: 'captured', verifiedAt: nowIso(), createdAt: nowIso()
-    });
+    const result = {
+      success: true,
+      configured: true,
+      subscriptionId,
+      licenseKey,
+      planId: plan.id,
+      status: 'active',
+      validUntil: endAt.toISOString(),
+    };
 
-    await this.firestore.setDocument('subscriptions/' + subscriptionId, {
-      subscriptionId, instituteId, planId: plan.id, planName: plan.name, amount: plan.priceINR, currency: 'INR', status: 'active',
-      startAt: startAt.toISOString(), endAt: endAt.toISOString(), source: 'razorpay', paymentId, licenseKey, createdBy: userUid, createdAt: nowIso(), updatedAt: nowIso()
-    });
+    try {
+      await this.firestore.commitBatchWrites([
+        {
+          currentDocument: { exists: false },
+          update: {
+            name: 'subscription_payments/' + paymentId,
+            fields: {
+              paymentId,
+              instituteId,
+              orderId,
+              razorpayPaymentId: paymentId,
+              planId: plan.id,
+              amount: plan.priceINR,
+              currency: 'INR',
+              status: 'captured',
+              verifiedAt: nowIso(),
+              createdAt: nowIso(),
+            },
+          },
+        },
+        {
+          update: {
+            name: 'subscriptions/' + subscriptionId,
+            fields: {
+              subscriptionId,
+              instituteId,
+              planId: plan.id,
+              planName: plan.name,
+              amount: plan.priceINR,
+              currency: 'INR',
+              status: 'active',
+              startAt: startAt.toISOString(),
+              endAt: endAt.toISOString(),
+              source: 'razorpay',
+              paymentId,
+              licenseKey,
+              createdBy: userUid,
+              createdAt: nowIso(),
+              updatedAt: nowIso(),
+            },
+          },
+        },
+        {
+          update: {
+            name: 'institutes/' + instituteId,
+            fields: {
+              subscriptionStatus: 'active',
+              activeSubscriptionId: subscriptionId,
+              planTier: plan.id,
+              licenseKey,
+              updatedAt: nowIso(),
+            },
+            updateMask: ['subscriptionStatus', 'activeSubscriptionId', 'planTier', 'licenseKey', 'updatedAt'],
+          },
+        },
+        {
+          update: {
+            name: 'institutes/' + instituteId + '/license/current',
+            fields: {
+              licenseKey,
+              planId: plan.id,
+              status: 'active',
+              isTrial: false,
+              paymentId,
+              activatedAt: startAt.toISOString(),
+              validUntil: endAt.toISOString(),
+              updatedAt: nowIso(),
+            },
+            updateMask: ['licenseKey', 'planId', 'status', 'isTrial', 'paymentId', 'activatedAt', 'validUntil', 'updatedAt'],
+          },
+        },
+        {
+          update: {
+            name: 'subscription_audit_logs/log_' + Date.now(),
+            fields: {
+              action: 'PAYMENT_VERIFIED_SUBSCRIPTION_ACTIVATED',
+              instituteId,
+              performedBy: userUid,
+              oldValue: 'pending_or_trial',
+              newValue: 'active_' + plan.id,
+              reason: 'Razorpay payment verified: ' + paymentId,
+              timestamp: nowIso(),
+            },
+          },
+        },
+        {
+          update: {
+            name: cachePath,
+            fields: {
+              result,
+              paymentId,
+              orderId,
+              instituteId,
+              planId: plan.id,
+              createdAt: nowIso(),
+            },
+          },
+        },
+      ]);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (
+        errMsg.includes('already exists') ||
+        errMsg.includes('ALREADY_EXISTS') ||
+        errMsg.includes('FAILED_PRECONDITION')
+      ) {
+        throw new ConflictError('Payment ' + paymentId + ' has already been processed and activated');
+      }
+      throw err;
+    }
 
-    await this.firestore.setDocument('institutes/' + instituteId, {
-      subscriptionStatus: 'active', activeSubscriptionId: subscriptionId, planTier: plan.id, licenseKey, updatedAt: nowIso()
-    });
-
-    await this.firestore.setDocument('institutes/' + instituteId + '/license/current', {
-      licenseKey, planId: plan.id, status: 'active', isTrial: false, paymentId,
-      activatedAt: startAt.toISOString(), validUntil: endAt.toISOString(), updatedAt: nowIso()
-    });
-
-    await this.firestore.setDocument('subscription_audit_logs/log_' + Date.now(), {
-      action: 'PAYMENT_VERIFIED_SUBSCRIPTION_ACTIVATED', instituteId, performedBy: userUid, oldValue: 'pending_or_trial',
-      newValue: 'active_' + plan.id, reason: 'Razorpay payment verified: ' + paymentId, timestamp: nowIso()
-    });
-
-    const result = { success: true, configured: true, subscriptionId, licenseKey, planId: plan.id, status: 'active', validUntil: endAt.toISOString() };
-    await this.firestore.setDocument('subscription_idempotency/' + idempotencyKey, {
-      result, paymentId, orderId, instituteId, createdAt: nowIso(),
-    });
     return result;
+  }
+
+  async processWebhook(rawBody, signatureHeader) {
+    const webhookSecret = this.env.RAZORPAY_WEBHOOK_SECRET || this.env.RAZORPAY_KEY_SECRET;
+    if (!webhookSecret) {
+      throw new AppError('Razorpay webhook secret is not configured on the server', 503);
+    }
+    if (!signatureHeader) {
+      throw new AppError('Missing X-Razorpay-Signature header', 400);
+    }
+
+    const encoder = new TextEncoder();
+    const keyData = encoder.encode(webhookSecret);
+    const key = await crypto.subtle.importKey(
+      'raw',
+      keyData,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+
+    const signatureBuffer = await crypto.subtle.sign('HMAC', key, encoder.encode(rawBody));
+    const expectedSignature = Array.from(new Uint8Array(signatureBuffer)).map((b) => b.toString(16).padStart(2, '0')).join('');
+
+    if (expectedSignature.toLowerCase() !== signatureHeader.trim().toLowerCase()) {
+      throw new AppError('Invalid webhook signature verification failed', 400, 'INVALID_WEBHOOK_SIGNATURE');
+    }
+
+    const event = JSON.parse(rawBody);
+
+    await this.firestore.setDocument('subscription_audit_logs/webhook_' + Date.now(), {
+      action: 'WEBHOOK_EVENT_' + event.event.toUpperCase().replace(/\./g, '_'),
+      event: event.event,
+      timestamp: nowIso(),
+    });
+
+    if (event.event === 'payment.captured' || event.event === 'order.paid') {
+      const paymentEntity = event.payload?.payment?.entity;
+      const orderEntity = event.payload?.order?.entity;
+
+      const paymentId = paymentEntity?.id;
+      const orderId = paymentEntity?.order_id || orderEntity?.id;
+      const instituteId = paymentEntity?.notes?.instituteId || orderEntity?.notes?.instituteId;
+      const planId = paymentEntity?.notes?.planId || orderEntity?.notes?.planId || 'core99';
+
+      if (paymentId && orderId && instituteId) {
+        const existingPayment = await this.firestore.getDocument('subscription_payments/' + paymentId);
+        if (!existingPayment) {
+          const plan = SUBSCRIPTION_PLANS.find((p) => p.id === planId) || SUBSCRIPTION_PLANS[0];
+          const startAt = nowUtc();
+          const endAt = addDays(startAt, plan.durationDays);
+          const subscriptionId = 'sub_' + instituteId + '_' + Date.now();
+          const licenseKey = 'LIC-PAID-' + plan.id.toUpperCase() + '-' + Date.now().toString().slice(-6);
+
+          await this.firestore.commitBatchWrites([
+            {
+              currentDocument: { exists: false },
+              update: {
+                name: 'subscription_payments/' + paymentId,
+                fields: {
+                  paymentId,
+                  instituteId,
+                  orderId,
+                  planId: plan.id,
+                  amount: plan.priceINR,
+                  currency: 'INR',
+                  status: 'captured',
+                  source: 'webhook',
+                  verifiedAt: nowIso(),
+                  createdAt: nowIso(),
+                },
+              },
+            },
+            {
+              update: {
+                name: 'institutes/' + instituteId,
+                fields: {
+                  subscriptionStatus: 'active',
+                  activeSubscriptionId: subscriptionId,
+                  planTier: plan.id,
+                  licenseKey,
+                  updatedAt: nowIso(),
+                },
+                updateMask: ['subscriptionStatus', 'activeSubscriptionId', 'planTier', 'licenseKey', 'updatedAt'],
+              },
+            },
+            {
+              update: {
+                name: 'institutes/' + instituteId + '/license/current',
+                fields: {
+                  licenseKey,
+                  planId: plan.id,
+                  status: 'active',
+                  isTrial: false,
+                  paymentId,
+                  activatedAt: startAt.toISOString(),
+                  validUntil: endAt.toISOString(),
+                  updatedAt: nowIso(),
+                },
+                updateMask: ['licenseKey', 'planId', 'status', 'isTrial', 'paymentId', 'activatedAt', 'validUntil', 'updatedAt'],
+              },
+            },
+          ]);
+        }
+      }
+    }
+
+    return { success: true, event: event.event, received: true };
   }
 }
 
@@ -1437,6 +1721,12 @@ export default {
         });
         return jsonResponse({ success: data.success, data }, 200, origin);
       }
+      if (path === '/subscription/webhook' && method === 'POST') {
+        const signatureHeader = request.headers.get('X-Razorpay-Signature') || request.headers.get('x-razorpay-signature');
+        const rawBody = await request.text();
+        const data = await new PaymentService(env, firestore).processWebhook(rawBody, signatureHeader);
+        return jsonResponse({ success: true, data }, 200, origin);
+      }
 
       // Admin Endpoints
       if (path === '/admin' && method === 'GET') {
@@ -1504,12 +1794,23 @@ export default {
       if (path === '/admin/trials/grant' && method === 'POST') {
         const body = await parseJsonBody(request);
         const admin = await getAuthAdmin();
-        const data = await new TrialService(firestore).grantAdminTrial(
-          assertRequiredString(body.instituteId, 'instituteId'),
-          assertRequiredNumber(body.durationDays, 'durationDays', 1),
-          assertRequiredString(body.reason, 'reason'),
-          admin.uid
-        );
+        const instituteId = assertRequiredString(body.instituteId, 'instituteId');
+        const durationDays = assertRequiredNumber(body.durationDays, 'durationDays', 1);
+        const reason = assertRequiredString(body.reason, 'reason');
+        const idempotencyKey = body.idempotencyKey || request.headers.get('idempotency-key') || undefined;
+
+        if (idempotencyKey && idempotencyKey.trim().length > 0) {
+          const cacheKey = 'admin_idempotency/' + admin.uid + '_' + idempotencyKey.trim();
+          const cached = await firestore.getDocument(cacheKey);
+          if (cached?.result) {
+            return jsonResponse({ success: true, data: cached.result, idempotentReplay: true }, 200, origin);
+          }
+          const data = await new TrialService(firestore).grantAdminTrial(instituteId, durationDays, reason, admin.uid);
+          await firestore.setDocument(cacheKey, { adminUid: admin.uid, idempotencyKey: idempotencyKey.trim(), instituteId, result: data, createdAt: nowIso() });
+          return jsonResponse({ success: true, data }, 200, origin);
+        }
+
+        const data = await new TrialService(firestore).grantAdminTrial(instituteId, durationDays, reason, admin.uid);
         return jsonResponse({ success: true, data }, 200, origin);
       }
       if (path === '/admin/subscriptions/extend' && method === 'POST') {
@@ -1518,28 +1819,79 @@ export default {
         const subId = assertRequiredString(body.subscriptionId, 'subscriptionId');
         const days = assertRequiredNumber(body.days, 'days', 1);
         const reason = assertRequiredString(body.reason, 'reason');
+        const idempotencyKey = body.idempotencyKey || request.headers.get('idempotency-key') || undefined;
+
+        if (idempotencyKey && idempotencyKey.trim().length > 0) {
+          const cacheKey = 'admin_idempotency/' + admin.uid + '_' + idempotencyKey.trim();
+          const cached = await firestore.getDocument(cacheKey);
+          if (cached?.result) {
+            return jsonResponse({ success: true, data: cached.result, idempotentReplay: true }, 200, origin);
+          }
+        }
+
         const sub = await firestore.getDocument('subscriptions/' + subId);
         if (!sub || !sub.instituteId) throw new NotFoundError('Subscription ' + subId + ' not found');
 
         const currentEnd = sub.endAt ? new Date(sub.endAt) : new Date();
         const newEnd = addDays(currentEnd, days);
-        await firestore.setDocument('subscriptions/' + subId, { endAt: newEnd.toISOString(), status: 'active', updatedAt: nowIso() });
-        await firestore.setDocument('institutes/' + sub.instituteId, { subscriptionStatus: 'active', updatedAt: nowIso() });
-        await firestore.setDocument('institutes/' + sub.instituteId + '/license/current', { status: 'active', validUntil: newEnd.toISOString(), updatedAt: nowIso() });
-        await firestore.setDocument('subscription_audit_logs/log_' + Date.now(), {
-          action: 'ADMIN_SUBSCRIPTION_EXTENDED', instituteId: sub.instituteId, performedBy: admin.uid,
-          oldValue: sub.endAt || 'none', newValue: newEnd.toISOString(), reason, timestamp: nowIso()
-        });
-        return jsonResponse({ success: true, data: { subscriptionId: subId, instituteId: sub.instituteId, newEndAt: newEnd.toISOString() } }, 200, origin);
+        await firestore.commitBatchWrites([
+          {
+            update: {
+              name: 'subscriptions/' + subId,
+              fields: { endAt: newEnd.toISOString(), status: 'active', updatedAt: nowIso() },
+              updateMask: ['endAt', 'status', 'updatedAt']
+            }
+          },
+          {
+            update: {
+              name: 'institutes/' + sub.instituteId,
+              fields: { subscriptionStatus: 'active', updatedAt: nowIso() },
+              updateMask: ['subscriptionStatus', 'updatedAt']
+            }
+          },
+          {
+            update: {
+              name: 'institutes/' + sub.instituteId + '/license/current',
+              fields: { status: 'active', validUntil: newEnd.toISOString(), updatedAt: nowIso() },
+              updateMask: ['status', 'validUntil', 'updatedAt']
+            }
+          },
+          {
+            update: {
+              name: 'subscription_audit_logs/log_' + Date.now(),
+              fields: {
+                action: 'ADMIN_SUBSCRIPTION_EXTENDED', instituteId: sub.instituteId, performedBy: admin.uid,
+                oldValue: sub.endAt || 'none', newValue: newEnd.toISOString(), reason, timestamp: nowIso()
+              }
+            }
+          }
+        ]);
+        const resultData = { subscriptionId: subId, instituteId: sub.instituteId, newEndAt: newEnd.toISOString() };
+        if (idempotencyKey && idempotencyKey.trim().length > 0) {
+          const cacheKey = 'admin_idempotency/' + admin.uid + '_' + idempotencyKey.trim();
+          await firestore.setDocument(cacheKey, { adminUid: admin.uid, idempotencyKey: idempotencyKey.trim(), subscriptionId: subId, result: resultData, createdAt: nowIso() });
+        }
+        return jsonResponse({ success: true, data: resultData }, 200, origin);
       }
       if (path === '/admin/subscriptions/revoke' && method === 'POST') {
         const body = await parseJsonBody(request);
         const admin = await getAuthAdmin();
-        const data = await new TrialService(firestore).revokeSubscription(
-          assertRequiredString(body.instituteId, 'instituteId'),
-          assertRequiredString(body.reason, 'reason'),
-          admin.uid
-        );
+        const instituteId = assertRequiredString(body.instituteId, 'instituteId');
+        const reason = assertRequiredString(body.reason, 'reason');
+        const idempotencyKey = body.idempotencyKey || request.headers.get('idempotency-key') || undefined;
+
+        if (idempotencyKey && idempotencyKey.trim().length > 0) {
+          const cacheKey = 'admin_idempotency/' + admin.uid + '_' + idempotencyKey.trim();
+          const cached = await firestore.getDocument(cacheKey);
+          if (cached?.result) {
+            return jsonResponse({ success: true, data: cached.result, idempotentReplay: true }, 200, origin);
+          }
+          const data = await new TrialService(firestore).revokeSubscription(instituteId, reason, admin.uid);
+          await firestore.setDocument(cacheKey, { adminUid: admin.uid, idempotencyKey: idempotencyKey.trim(), instituteId, result: data, createdAt: nowIso() });
+          return jsonResponse({ success: true, data }, 200, origin);
+        }
+
+        const data = await new TrialService(firestore).revokeSubscription(instituteId, reason, admin.uid);
         return jsonResponse({ success: true, data }, 200, origin);
       }
       if (path === '/admin/audit-logs' && method === 'GET') {

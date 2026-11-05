@@ -140,3 +140,18 @@ export async function handleVerifyPayment(
   return jsonResponse({ success: verifyResult.success, data: verifyResult }, 200, origin);
 }
 
+export async function handleRazorpayWebhook(
+  request: Request,
+  env: Env,
+  firestore: FirestoreClient,
+  origin = '*'
+): Promise<Response> {
+  const signatureHeader =
+    request.headers.get('X-Razorpay-Signature') ||
+    request.headers.get('x-razorpay-signature');
+  const rawBody = await request.text();
+  const paymentService = new PaymentService(env, firestore);
+  const result = await paymentService.processWebhook(rawBody, signatureHeader);
+
+  return jsonResponse({ success: true, data: result }, 200, origin);
+}

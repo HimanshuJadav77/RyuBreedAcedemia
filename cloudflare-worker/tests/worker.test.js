@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import worker, { SubscriptionService, TrialService, PaymentService } from '../worker.js';
 
 const mockEnv = {
@@ -327,7 +328,75 @@ test('Health Check: GET /health returns dependency health check with firestore s
   assert.equal(json.dependencies.firestore.status, 'up');
 });
 
-test('Payment Verification Idempotency: Duplicate payment verification returns cached response without reprocessing', async () => {
+const configuredEnv = {
+  ...mockEnv,
+  RAZORPAY_KEY_ID: 'rzp_test_key123',
+  RAZORPAY_KEY_SECRET: 'test_razorpay_secret_key_456',
+  RAZORPAY_WEBHOOK_SECRET: 'test_razorpay_webhook_secret_789',
+};
+
+test('Payment Verification: Returns PAYMENT_GATEWAY_NOT_CONFIGURED when gateway keys are missing', async () => {
+  const unconfiguredEnv = {
+    ...mockEnv,
+    RAZORPAY_KEY_ID: '',
+    RAZORPAY_KEY_SECRET: '',
+  };
+  const mockDb = {
+    async getDocument() { return null; },
+    async setDocument() {},
+  };
+  const paymentService = new PaymentService(unconfiguredEnv, mockDb);
+  const result = await paymentService.verifyPayment({
+    instituteId: 'inst_abc',
+    planId: 'smart199',
+    paymentId: 'pay_123',
+    orderId: 'order_123',
+    signature: 'any_sig',
+    userUid: 'uid_123',
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.configured, false);
+  assert.equal(result.code, 'PAYMENT_GATEWAY_NOT_CONFIGURED');
+});
+
+test('Payment Verification: Rejects invalid HMAC signature before checking cache (HMAC-first verification)', async () => {
+  const mockDb = {
+    async getDocument(path) {
+      // Even if cache exists, invalid HMAC must reject first
+      return {
+        result: { success: true },
+        paymentId: 'pay_123',
+      };
+    },
+    async setDocument() {},
+  };
+  const paymentService = new PaymentService(configuredEnv, mockDb);
+  
+  await assert.rejects(
+    async () => {
+      await paymentService.verifyPayment({
+        instituteId: 'inst_abc',
+        planId: 'smart199',
+        paymentId: 'pay_123',
+        orderId: 'order_123',
+        signature: 'invalid_forged_hmac_signature',
+        userUid: 'uid_123',
+      });
+    },
+    (err) => {
+      assert.equal(err.code, 'INVALID_SIGNATURE');
+      return true;
+    }
+  );
+});
+
+test('Payment Verification Idempotency: Duplicate payment verification with valid HMAC and scoped key returns cached response', async () => {
+  const validSignature = crypto
+    .createHmac('sha256', configuredEnv.RAZORPAY_KEY_SECRET)
+    .update('order_123|pay_123')
+    .digest('hex');
+
   const cachedResult = {
     success: true,
     configured: true,
@@ -340,10 +409,13 @@ test('Payment Verification Idempotency: Duplicate payment verification returns c
 
   const mockDb = {
     async getDocument(path) {
-      if (path === 'subscription_idempotency/idemp_unique_key_999') {
+      if (path === 'subscription_idempotency/inst_abc_idemp_unique_key_999') {
         return {
           result: cachedResult,
           paymentId: 'pay_123',
+          orderId: 'order_123',
+          instituteId: 'inst_abc',
+          planId: 'smart199',
           createdAt: new Date().toISOString(),
         };
       }
@@ -352,13 +424,13 @@ test('Payment Verification Idempotency: Duplicate payment verification returns c
     async setDocument() {},
   };
 
-  const paymentService = new PaymentService(mockEnv, mockDb);
+  const paymentService = new PaymentService(configuredEnv, mockDb);
   const result = await paymentService.verifyPayment({
     instituteId: 'inst_abc',
     planId: 'smart199',
     paymentId: 'pay_123',
     orderId: 'order_123',
-    signature: 'sig_123',
+    signature: validSignature,
     userUid: 'uid_123',
     idempotencyKey: 'idemp_unique_key_999',
   });
@@ -367,3 +439,272 @@ test('Payment Verification Idempotency: Duplicate payment verification returns c
   assert.equal(result.status, 'active');
   assert.equal(result.licenseKey, 'LIC-PAID-SMART199-CACHED');
 });
+
+test('Payment Verification Idempotency: Rejects replay attempt with same idempotency key but mismatched payment parameters', async () => {
+  const validSignature = crypto
+    .createHmac('sha256', configuredEnv.RAZORPAY_KEY_SECRET)
+    .update('order_tampered|pay_tampered')
+    .digest('hex');
+
+  const mockDb = {
+    async getDocument(path) {
+      if (path === 'subscription_idempotency/inst_abc_idemp_replay_key') {
+        return {
+          result: { success: true },
+          paymentId: 'pay_original',
+          orderId: 'order_original',
+          instituteId: 'inst_abc',
+          planId: 'smart199',
+        };
+      }
+      return null;
+    },
+    async setDocument() {},
+  };
+
+  const paymentService = new PaymentService(configuredEnv, mockDb);
+  await assert.rejects(
+    async () => {
+      await paymentService.verifyPayment({
+        instituteId: 'inst_abc',
+        planId: 'smart199',
+        paymentId: 'pay_tampered',
+        orderId: 'order_tampered',
+        signature: validSignature,
+        userUid: 'uid_123',
+        idempotencyKey: 'idemp_replay_key',
+      });
+    },
+    (err) => {
+      assert.match(err.message, /Idempotency key reuse detected with mismatched payment parameters/);
+      return true;
+    }
+  );
+});
+
+test('Payment Verification: Rejects payment when requested plan or price does not match stored order (price binding)', async () => {
+  const validSignature = crypto
+    .createHmac('sha256', configuredEnv.RAZORPAY_KEY_SECRET)
+    .update('order_mismatch|pay_mismatch')
+    .digest('hex');
+
+  const mockDb = {
+    async getDocument(path) {
+      if (path === 'institutes/inst_abc/subscription_orders/order_mismatch') {
+        return {
+          orderId: 'order_mismatch',
+          planId: 'core99', // Order was for core99 (₹99)
+          amount: 99,
+        };
+      }
+      return null;
+    },
+    async setDocument() {},
+  };
+
+  const paymentService = new PaymentService(configuredEnv, mockDb);
+  // User claims smart199 (₹199) with order that was only created for core99 (₹99)
+  await assert.rejects(
+    async () => {
+      await paymentService.verifyPayment({
+        instituteId: 'inst_abc',
+        planId: 'smart199',
+        paymentId: 'pay_mismatch',
+        orderId: 'order_mismatch',
+        signature: validSignature,
+        userUid: 'uid_123',
+      });
+    },
+    (err) => {
+      assert.equal(err.code, 'PLAN_MISMATCH');
+      return true;
+    }
+  );
+});
+
+test('Payment Verification: Atomic commitBatchWrites fails if payment document already exists (concurrency conflict)', async () => {
+  const validSignature = crypto
+    .createHmac('sha256', configuredEnv.RAZORPAY_KEY_SECRET)
+    .update('order_conflict|pay_conflict')
+    .digest('hex');
+
+  const mockDb = {
+    async getDocument() { return null; },
+    async commitBatchWrites() {
+      throw new Error('Document already exists at subscription_payments/pay_conflict');
+    },
+  };
+
+  const paymentService = new PaymentService(configuredEnv, mockDb);
+  await assert.rejects(
+    async () => {
+      await paymentService.verifyPayment({
+        instituteId: 'inst_abc',
+        planId: 'core99',
+        paymentId: 'pay_conflict',
+        orderId: 'order_conflict',
+        signature: validSignature,
+        userUid: 'uid_123',
+      });
+    },
+    (err) => {
+      assert.match(err.message, /has already been processed and activated/);
+      return true;
+    }
+  );
+});
+
+test('Razorpay Webhook: Rejects webhook missing X-Razorpay-Signature header or with invalid signature', async () => {
+  const paymentService = new PaymentService(configuredEnv, {
+    async getDocument() { return null; },
+    async setDocument() {},
+  });
+
+  await assert.rejects(
+    async () => {
+      await paymentService.processWebhook(JSON.stringify({ event: 'payment.captured' }), null);
+    },
+    (err) => {
+      assert.match(err.message, /Missing X-Razorpay-Signature/);
+      return true;
+    }
+  );
+
+  await assert.rejects(
+    async () => {
+      await paymentService.processWebhook(
+        JSON.stringify({ event: 'payment.captured' }),
+        'invalid_signature_hex'
+      );
+    },
+    (err) => {
+      assert.equal(err.code, 'INVALID_WEBHOOK_SIGNATURE');
+      return true;
+    }
+  );
+});
+
+test('Razorpay Webhook: Processes valid payment.captured webhook and activates subscription', async () => {
+  const payload = JSON.stringify({
+    event: 'payment.captured',
+    payload: {
+      payment: {
+        entity: {
+          id: 'pay_webhook_999',
+          order_id: 'order_webhook_999',
+          notes: {
+            instituteId: 'inst_webhook_1',
+            planId: 'smart199',
+          },
+        },
+      },
+    },
+  });
+
+  const validWebhookSig = crypto
+    .createHmac('sha256', configuredEnv.RAZORPAY_WEBHOOK_SECRET)
+    .update(payload)
+    .digest('hex');
+
+  const committedWrites = [];
+  const mockDb = {
+    async getDocument() { return null; },
+    async setDocument() {},
+    async commitBatchWrites(writes) {
+      committedWrites.push(...writes);
+      return {};
+    },
+  };
+
+  const paymentService = new PaymentService(configuredEnv, mockDb);
+  const result = await paymentService.processWebhook(payload, validWebhookSig);
+
+  assert.equal(result.success, true);
+  assert.equal(result.event, 'payment.captured');
+  assert.ok(committedWrites.length >= 3, 'Must execute atomic writes for payment, institute, and license');
+});
+
+test('Admin Mutation Idempotency: Duplicate admin mutation with same idempotency key returns cached result', async () => {
+  const keyPair = await crypto.subtle.generateKey(
+    {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256',
+    },
+    true,
+    ['sign', 'verify']
+  );
+  const exported = await crypto.subtle.exportKey('pkcs8', keyPair.privateKey);
+  const b64 = Buffer.from(exported).toString('base64');
+  const validPem = `-----BEGIN PRIVATE KEY-----\n${b64}\n-----END PRIVATE KEY-----`;
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    if (typeof url === 'string' && url.includes('oauth2.googleapis.com')) {
+      return new Response(JSON.stringify({ access_token: 'mock_token', expires_in: 3600 }), { status: 200 });
+    }
+    if (typeof url === 'string' && url.includes('firestore.googleapis.com')) {
+      if (url.includes('admin_idempotency')) {
+        return new Response(
+          JSON.stringify({
+            name: 'projects/test-project/databases/(default)/documents/admin_idempotency/test-admin-uid-123_admin_grant_idemp_key_1',
+            fields: {
+              adminUid: { stringValue: 'test-admin-uid-123' },
+              idempotencyKey: { stringValue: 'admin_grant_idemp_key_1' },
+              instituteId: { stringValue: 'inst_admin_test' },
+              result: {
+                mapValue: {
+                  fields: {
+                    success: { booleanValue: true },
+                    instituteId: { stringValue: 'inst_admin_test' },
+                    durationDays: { integerValue: '14' },
+                    status: { stringValue: 'trial' },
+                    licenseKey: { stringValue: 'LIC-ADMIN-CACHED-123' },
+                  },
+                },
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('{}', { status: 200 });
+    }
+    return originalFetch(url, options);
+  };
+
+  try {
+    const req = new Request('https://api.ryubreed.com/admin/trials/grant', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Api-Key': 'admin_secret_key_123',
+        'idempotency-key': 'admin_grant_idemp_key_1',
+      },
+      body: JSON.stringify({
+        instituteId: 'inst_admin_test',
+        durationDays: 14,
+        reason: 'Special promotion grant',
+      }),
+    });
+
+    const envWithAdmin = {
+      ...mockEnv,
+      FIREBASE_PRIVATE_KEY: validPem,
+      ADMIN_API_KEY: 'admin_secret_key_123',
+      SKIP_REVOCATION_CHECK: true,
+    };
+
+    const res = await worker.fetch(req, envWithAdmin, {});
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.success, true);
+    assert.equal(json.idempotentReplay, true);
+    assert.equal(json.data.licenseKey, 'LIC-ADMIN-CACHED-123');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+

@@ -21,9 +21,9 @@ class SubscriptionApiClient {
   String get baseUrl => _baseUrl;
 
   Future<String?> _getIdToken() async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return null;
     try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return null;
       return await user.getIdToken();
     } catch (e) {
       AppLogger.warning('Error getting Firebase ID token: $e');

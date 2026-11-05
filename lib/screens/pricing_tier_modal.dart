@@ -421,12 +421,17 @@ class _PricingTierModalState extends State<PricingTierModal> {
                     onPressed: () async {
                       final planId = (_selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299) ? 'smart199' : 'core99';
                       final orderRes = await SubscriptionService.instance.apiClient.createOrder(widget.state.instituteId, planId);
-                      if (orderRes['configured'] == false) {
+                      if (orderRes['configured'] == false ||
+                          orderRes['success'] == false ||
+                          orderRes['orderId'] == null) {
                         if (context.mounted) {
+                          final msg = orderRes['message'] as String? ??
+                              orderRes['error']?['message'] as String? ??
+                              'Payment gateway is not currently available. Please use the 7-day free trial or contact administration.';
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               backgroundColor: AppColors.warning,
-                              content: Text(orderRes['message'] as String? ?? 'Payment gateway credentials are not yet configured on the server.'),
+                              content: Text(msg),
                               behavior: SnackBarBehavior.floating,
                             ),
                           );
@@ -434,10 +439,25 @@ class _PricingTierModalState extends State<PricingTierModal> {
                         return;
                       }
 
-                      const String razorpayKey = String.fromEnvironment('RAZORPAY_KEY', defaultValue: 'rzp_test_ThvdGsqh67jrBT');
+                      final razorpayKey = (orderRes['keyId'] as String?)?.isNotEmpty == true
+                          ? (orderRes['keyId'] as String)
+                          : const String.fromEnvironment('RAZORPAY_KEY', defaultValue: '');
+                      if (razorpayKey.isEmpty) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              backgroundColor: AppColors.warning,
+                              content: Text('Payment gateway is not configured on the server.'),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                        return;
+                      }
+
                       final isSmart = _selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299;
                       var options = {
-                        'key': orderRes['keyId'] ?? razorpayKey,
+                        'key': razorpayKey,
                         'order_id': orderRes['orderId'],
                         'amount': _isAnnual
                             ? (isSmart ? 190800 : 94800)
