@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../core/security/app_logger.dart';
+import '../core/subscription/subscription_service.dart';
 
 class SplashScreen extends StatefulWidget {
   final AppState state;
@@ -68,11 +69,19 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
             ? user.displayName!
             : (user.email?.split('@').first ?? 'RyuBreed Institute');
 
+        PlanTier plan = PlanTier.free;
+        try {
+          final sub = await SubscriptionService.instance
+              .fetchAndVerifyLicense(user.uid)
+              .timeout(const Duration(seconds: 4));
+          plan = sub.plan;
+        } catch (_) {}
+
         widget.state.loginInstitute(
           id: user.uid,
           name: name,
           email: user.email ?? '',
-          plan: PlanTier.core99,
+          plan: plan,
         );
       }
     } catch (e) {

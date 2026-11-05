@@ -23,6 +23,18 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SQLiteService.ensureFactoryInitialized();
 
+  // Automated database integrity check on startup (HI-DB-002, HI-FLUT-003)
+  try {
+    final isDbHealthy = await SQLiteService().checkIntegrity();
+    if (!isDbHealthy) {
+      AppLogger.error('ALERT: SQLite database integrity check failed on startup. Corruption detected.');
+    } else {
+      AppLogger.info('SQLite database integrity check passed on startup.');
+    }
+  } catch (e) {
+    AppLogger.error('SQLite integrity check notice on startup: $e');
+  }
+
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   // On native platforms (Android, iOS, Desktop), enable native offline persistence.

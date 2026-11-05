@@ -8,6 +8,8 @@ import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../sync/sync_manager.dart';
 import '../../../theme/app_theme.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../../../services/backup_service.dart';
 import '../../../screens/pricing_tier_modal.dart';
 
 /// Clean Material 3 Settings & Backups Screen.
@@ -104,8 +106,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
 
     try {
-      final instituteId = state.instituteId.isNotEmpty ? state.instituteId : 'default_institute';
+      final instituteId = state.instituteId.isNotEmpty
+          ? state.instituteId
+          : (FirebaseAuth.instance.currentUser?.uid ?? '');
+      if (instituteId.isEmpty) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('No active institute found. Please log in before performing cloud sync.'),
+            backgroundColor: AppColors.error,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+
       final result = await SyncManager().performSync(instituteId, force: true);
+      await state.refreshPendingChangesCount();
 
       if (result.recordsPulled > 0) {
         ref.invalidate(studentsProvider);
@@ -156,8 +172,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
 
     try {
-      final instituteId = state.instituteId.isNotEmpty ? state.instituteId : 'default_institute';
+      final instituteId = state.instituteId.isNotEmpty
+          ? state.instituteId
+          : (FirebaseAuth.instance.currentUser?.uid ?? '');
+      if (instituteId.isEmpty) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('No active institute found. Please log in before restoring cloud data.'),
+            backgroundColor: AppColors.error,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+
       final result = await SyncManager().pullInitialDataFromCloud(instituteId);
+      await state.refreshPendingChangesCount();
 
       // Invalidate all providers so restored data appears immediately across the entire app
       ref.invalidate(studentsProvider);
@@ -196,59 +226,148 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _exportDatabaseBackup(AppState state) async {
     final messenger = ScaffoldMessenger.of(context);
-    final students = ref.read(studentsProvider).valueOrNull ?? [];
-    final batches = ref.read(batchesProvider).valueOrNull ?? [];
-    final timetable = ref.read(timetableProvider).valueOrNull ?? [];
-    final staff = ref.read(staffProvider).valueOrNull ?? [];
+    try {
+      final backup = await BackupService.instance.exportFullBackup(
+        instituteId: state.instituteId,
+        instituteName: state.instituteName,
+        instituteEmail: state.instituteEmail,
+        planTier: state.activePlan.title,
+      );
 
-    final backupPayload = {
-      'institute': {
-        'name': state.instituteName,
-        'email': state.instituteEmail,
-        'id': state.instituteId,
-        'exportedAt': DateTime.now().toIso8601String(),
-        'planTier': state.activePlan.title,
-      },
-      'stats': {
-        'studentsCount': students.length,
-        'batchesCount': batches.length,
-        'timetableSlotsCount': timetable.length,
-        'staffCount': staff.length,
-      },
-      'data': {
-        'students': students.map((s) => {
-          'id': s.id,
-          'name': s.name,
-          'batch': s.batch,
-          'rollNo': s.rollNo,
-          'phone': s.phone,
-          'feeDue': s.feeDue,
-          'feePaid': s.feePaid,
-          'attendancePct': s.attendancePct,
-        }).toList(),
-        'batches': batches.map((b) => {
-          'id': b.id,
-          'name': b.name,
-          'subject': b.subject,
-          'time': b.time,
-          'room': b.room,
-          'capacity': b.capacity,
-          'teacher': b.teacher,
-        }).toList(),
-        'timetable': timetable.map((t) => t.toJson()).toList(),
-      },
-    };
+      final total = backup['stats']?['totalRecords'] ?? 0;
+      final jsonString = const JsonEncoder.withIndent('  ').convert(backup);
+      await Clipboard.setData(ClipboardData(text: jsonString));
 
-    final jsonString = const JsonEncoder.withIndent('  ').convert(backupPayload);
-    await Clipboard.setData(ClipboardData(text: jsonString));
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Complete database snapshot ($total records) copied to clipboard!'),
+          backgroundColor: AppColors.success,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Export error: $e'),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
 
-    messenger.showSnackBar(
-      const SnackBar(
-        content: Text('Database backup JSON copied to clipboard! Save to a secure backup file.'),
-        backgroundColor: AppColors.success,
-        behavior: SnackBarBehavior.floating,
+  Future<void> _handleImportDatabaseBackup(AppState state) async {
+    final textController = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Import Database Backup'),
+        content: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Paste your exported backup JSON below to restore records. Existing records with identical IDs will be safely merged/updated.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: textController,
+                maxLines: 8,
+                decoration: const InputDecoration(
+                  hintText: 'Paste backup JSON here...',
+                  border: OutlineInputBorder(),
+                  contentPadding: EdgeInsets.all(12),
+                ),
+                style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+              ),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: () async {
+                  final data = await Clipboard.getData(Clipboard.kTextPlain);
+                  if (data?.text != null) {
+                    textController.text = data!.text!;
+                  }
+                },
+                icon: const Icon(Icons.paste, size: 16),
+                label: const Text('Paste from Clipboard'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Import & Restore'),
+          ),
+        ],
       ),
     );
+
+    if (confirmed != true) return;
+    final jsonStr = textController.text.trim();
+    if (jsonStr.isEmpty) return;
+
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final decoded = jsonDecode(jsonStr);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('Expected a valid JSON object.');
+      }
+
+      final result = await BackupService.instance.importFullBackup(
+        decoded,
+        instituteId: state.instituteId,
+      );
+
+      if (result.success) {
+        ref.invalidate(studentsProvider);
+        ref.invalidate(batchesProvider);
+        ref.invalidate(attendanceRecordsProvider);
+        ref.invalidate(feeStructuresProvider);
+        ref.invalidate(feePaymentsProvider);
+        ref.invalidate(homeworksProvider);
+        ref.invalidate(testsProvider);
+        ref.invalidate(noticesProvider);
+        ref.invalidate(staffProvider);
+        ref.invalidate(timetableProvider);
+        ref.invalidate(holidaysProvider);
+
+        await state.loadDataFromLocalSQLite();
+        await state.refreshPendingChangesCount();
+
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(result.message),
+            backgroundColor: AppColors.success,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      } else {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(result.message),
+            backgroundColor: AppColors.error,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Invalid backup JSON format: $e'),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Future<void> _confirmSignOut(BuildContext context, AppState state) async {
@@ -633,6 +752,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       side: BorderSide(color: borderColor),
                     ),
                     child: const Text('Export JSON'),
+                  ),
+                ),
+                Divider(height: 1, thickness: 1, color: borderColor),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  leading: const Icon(Icons.file_upload_outlined, color: AppColors.accent),
+                  title: const Text('Import Database Backup'),
+                  subtitle: const Text('Restore SQLite snapshot from JSON'),
+                  trailing: OutlinedButton(
+                    onPressed: () => _handleImportDatabaseBackup(state),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      side: BorderSide(color: borderColor),
+                    ),
+                    child: const Text('Import JSON'),
                   ),
                 ),
               ],

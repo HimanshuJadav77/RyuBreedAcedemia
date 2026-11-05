@@ -489,4 +489,48 @@ class StudentExcelService {
     final encoded = excel.encode();
     return Uint8List.fromList(encoded ?? []);
   }
+
+  /// Exports the provided students list to an Excel workbook (.xlsx).
+  static Uint8List exportStudentsToExcel(List<StudentModel> students) {
+    final excel = Excel.createExcel();
+    final defaultSheet = excel.getDefaultSheet() ?? 'Sheet1';
+    final sheet = excel[defaultSheet];
+
+    // Header row
+    sheet.appendRow([
+      TextCellValue('Student ID'),
+      TextCellValue('Student Name'),
+      TextCellValue('Roll Number'),
+      TextCellValue('Batch'),
+      TextCellValue('Phone'),
+      TextCellValue('Parent Name'),
+      TextCellValue('Parent Phone'),
+      TextCellValue('Attendance %'),
+      TextCellValue('Fee Due (INR)'),
+      TextCellValue('Fee Paid (INR)'),
+      TextCellValue('Enrollment Status'),
+      TextCellValue('Admission Date'),
+    ]);
+
+    for (final s in students) {
+      sheet.appendRow([
+        TextCellValue(s.studentId),
+        TextCellValue(s.name),
+        TextCellValue(s.rollNo),
+        TextCellValue(s.batch),
+        TextCellValue(s.phone),
+        TextCellValue(s.parentName),
+        TextCellValue(s.parentPhone),
+        DoubleCellValue(s.attendancePct),
+        DoubleCellValue(s.feeDue),
+        DoubleCellValue(s.feePaid),
+        TextCellValue(s.status),
+        TextCellValue(s.admissionDate.toIso8601String().split('T').first),
+      ]);
+    }
+
+    final encoded = excel.encode();
+    return Uint8List.fromList(encoded ?? []);
+  }
 }
+

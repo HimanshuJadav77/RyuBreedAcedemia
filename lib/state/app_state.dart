@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../services/firebase_service.dart';
 import '../database/sqlite_service.dart';
 import '../core/security/app_logger.dart';
+import '../sync/sync_manager.dart';
 // Modular Domain Models & Subscription Exports
 export '../core/subscription/subscription_model.dart' show PlanTier, PlanTierConfig, FeatureKey, SubscriptionModel;
 export '../models/portal_user_model.dart';
@@ -573,6 +573,9 @@ class AppState extends ChangeNotifier {
               : DateTime.now(),
         ));
       }
+
+      // 7. Load persistent pending changes count directly from SQLite (HI-FLUT-006)
+      _pendingChangesCount = await db.getUnsyncedCountAllTables(SyncManager.allSyncableTables);
     } catch (e) {
       AppLogger.warning('Error loading from SQLite: $e');
     } finally {
@@ -580,6 +583,17 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  /// Persistently recalculates and updates the count of unsynced changes from SQLite (HI-FLUT-006)
+  Future<void> refreshPendingChangesCount() async {
+    try {
+      _pendingChangesCount = await SQLiteService().getUnsyncedCountAllTables(SyncManager.allSyncableTables);
+      notifyListeners();
+    } catch (e) {
+      AppLogger.warning('Notice updating pending changes count: $e');
+    }
+  }
+
 
   /// Add batch locally
   void addBatchLocally(BatchModel batch) {
@@ -910,50 +924,24 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Quota-optimized Cloud Sync with comparison query
+  /// Quota-optimized bidirectional Cloud Sync delegating directly to authoritative SyncManager (HI-ARCH-002)
   Future<Map<String, dynamic>> syncToFirebaseWithComparison() async {
     _isSyncing = true;
     notifyListeners();
 
     try {
-      final nowFormatted =
-          '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().day.toString().padLeft(2, '0')}';
-
-      // 1. Group attendance by batch and push ONE single document entry per batch
-      final batchMap = <String, Map<String, String>>{};
-      for (final s in _students) {
-        final bId = s.batch.replaceAll(' ', '_');
-        batchMap.putIfAbsent(bId, () => {})[s.id] = s.attendanceToday;
-      }
-
-      int attendanceBatchesSynced = 0;
-      for (final entry in batchMap.entries) {
-        await FirebaseService.instance.saveBatchAttendanceSingleEntry(
-          instituteId: _instituteId,
-          batchId: entry.key,
-          date: nowFormatted,
-          records: entry.value,
-        );
-        attendanceBatchesSynced++;
-      }
-
-      // 2. Compare local students and write only new/un-synced students
-      final studentsUploaded = await FirebaseService.instance
-          .syncStudentsWithComparison(
-            instituteId: _instituteId,
-            localStudents: _students,
-          );
-
-      _pendingChangesCount = 0;
+      final syncResult = await SyncManager().performSync(_instituteId, force: true);
+      await refreshPendingChangesCount();
       _lastSyncedAt = DateTime.now();
       _isSyncing = false;
       notifyListeners();
 
       return {
-        'success': true,
-        'attendanceBatches': attendanceBatchesSynced,
-        'studentsUploaded': studentsUploaded,
-        'totalStudentsLocal': _students.length,
+        'success': syncResult.isSuccess,
+        'status': syncResult.status.name,
+        'recordsPushed': syncResult.recordsPushed,
+        'recordsPulled': syncResult.recordsPulled,
+        'message': syncResult.message,
       };
     } catch (e) {
       _isSyncing = false;

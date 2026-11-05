@@ -7,12 +7,15 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
+import 'package:file_selector/file_selector.dart';
 import 'student_form_sheet.dart';
 import 'student_details_screen.dart';
 import 'multi_student_form_sheet.dart';
 import 'student_excel_import_sheet.dart';
+import '../services/student_excel_service.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
+
 
 /// Clean Material 3 Students Management Screen.
 /// Provides searching, filtering by batch, detailed student profiles,
@@ -65,6 +68,55 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _handleExportExcel(List<StudentModel> students) async {
+    if (students.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No students available to export.')),
+      );
+      return;
+    }
+
+    try {
+      final bytes = StudentExcelService.exportStudentsToExcel(students);
+      const typeGroup = XTypeGroup(
+        label: 'Excel Files',
+        extensions: ['xlsx'],
+      );
+
+      final saveLocation = await getSaveLocation(
+        suggestedName: 'students_roster_${DateTime.now().toIso8601String().split('T').first}.xlsx',
+        acceptedTypeGroups: [typeGroup],
+      );
+
+      if (saveLocation == null) return;
+
+      final xFile = XFile.fromData(
+        bytes,
+        name: 'students_roster.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+      await xFile.saveTo(saveLocation.path);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Exported ${students.length} students to Excel successfully!'),
+            backgroundColor: const Color(0xFF16A34A),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to export students: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -238,6 +290,19 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.outlined(
+                  tooltip: 'Export Roster to Excel (.xlsx)',
+                  onPressed: () {
+                    final allStudents = studentsAsync.valueOrNull ?? [];
+                    _handleExportExcel(allStudents);
+                  },
+                  icon: const Icon(Icons.download_rounded, size: 18, color: AppColors.accent),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: AppColors.accent),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                 ),
               ],
