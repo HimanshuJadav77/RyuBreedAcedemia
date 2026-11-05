@@ -23,10 +23,13 @@ service cloud.firestore {
     match /institutes/{instituteId} {
       allow read: if request.auth != null && isInstituteOwner(instituteId);
       allow create: if request.auth != null && isInstituteOwner(instituteId);
-      // Clients cannot tamper with planTier, licenseKey, subscriptionStatus, or isLifetime
+      // Clients cannot tamper with planTier, licenseKey, subscriptionStatus, isLifetime, trial, or active subscription fields
       // These are managed exclusively by Cloudflare Worker / Admin SDK
       allow update: if request.auth != null && isInstituteOwner(instituteId) && 
-        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['planTier', 'licenseKey', 'subscriptionStatus', 'isLifetime']));
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'planTier', 'licenseKey', 'subscriptionStatus', 'isLifetime',
+          'trialUsed', 'trialStartedAt', 'trialEndsAt', 'activeSubscriptionId'
+        ]));
       allow delete: if false;
 
       // SECURITY: License collection is strictly READ-ONLY for clients.
@@ -124,6 +127,14 @@ service cloud.firestore {
 
     // Admin Users: Strictly server-only credentials & roles
     match /admin_users/{adminId} {
+      allow read, write: if false;
+    }
+
+    // Idempotency records: Server-only for Cloudflare Worker & Admin mutations
+    match /subscription_idempotency/{idempId} {
+      allow read, write: if false;
+    }
+    match /admin_idempotency/{idempId} {
       allow read, write: if false;
     }
 

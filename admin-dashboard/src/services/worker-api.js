@@ -72,31 +72,22 @@ export class WorkerApiClient {
     return this.callWorker('/admin/audit-logs', 'GET', null, token);
   }
 
-  async grantTrial(instituteId, durationDays, reason, token) {
-    return this.callWorker(
-      '/admin/trials/grant',
-      'POST',
-      { instituteId, durationDays, reason },
-      token
-    );
+  async grantTrial(instituteId, durationDays, reason, token, idempotencyKey) {
+    const body = { instituteId, durationDays, reason };
+    if (idempotencyKey) body.idempotencyKey = idempotencyKey;
+    return this.callWorker('/admin/trials/grant', 'POST', body, token);
   }
 
-  async extendSubscription(subscriptionId, days, reason, token) {
-    return this.callWorker(
-      '/admin/subscriptions/extend',
-      'POST',
-      { subscriptionId, days, reason },
-      token
-    );
+  async extendSubscription(subscriptionId, days, reason, token, idempotencyKey) {
+    const body = { subscriptionId, days, reason };
+    if (idempotencyKey) body.idempotencyKey = idempotencyKey;
+    return this.callWorker('/admin/subscriptions/extend', 'POST', body, token);
   }
 
-  async revokeSubscription(instituteId, reason, token) {
-    return this.callWorker(
-      '/admin/subscriptions/revoke',
-      'POST',
-      { instituteId, reason },
-      token
-    );
+  async revokeSubscription(instituteId, reason, token, idempotencyKey) {
+    const body = { instituteId, reason };
+    if (idempotencyKey) body.idempotencyKey = idempotencyKey;
+    return this.callWorker('/admin/subscriptions/revoke', 'POST', body, token);
   }
 }
 

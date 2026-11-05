@@ -6,15 +6,28 @@
 -keep class io.flutter.**  { *; }
 -keep class io.flutter.plugins.**  { *; }
 
-# Firebase
+# General Attributes for Reflection & Serialization
+-keepattributes Signature
+-keepattributes InnerClasses
+-keepattributes EnclosingMethod
 -keepattributes *Annotation*
+
+# Firebase
 -dontwarn com.google.firebase.**
 -keep class com.google.firebase.** { *; }
 
 # Razorpay
--keepattributes *Annotation*
+-keepattributes JavascriptInterface
 -dontwarn com.razorpay.**
 -keep class com.razorpay.** { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Networking & Dependencies
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
 
 # SQLite
 -dontwarn io.requery.**
