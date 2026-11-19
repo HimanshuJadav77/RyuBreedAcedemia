@@ -187,20 +187,20 @@ class _ParentStudentPortalState extends ConsumerState<ParentStudentPortal> {
           child: Row(
             children: [
               Container(
-                width: 60,
-                height: 60,
+                width: 52,
+                height: 52,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF2563EB), Color(0xFF38BDF8)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
+                  color: isDark ? AppColors.darkSurfaceHover : AppColors.lightSurfaceHover,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                    width: 1,
                   ),
-                  shape: BoxShape.circle,
                 ),
                 child: Center(
                   child: Text(
                     student.avatarUrl,
-                    style: const TextStyle(fontSize: 28),
+                    style: const TextStyle(fontSize: 24),
                   ),
                 ),
               ),
@@ -212,8 +212,8 @@ class _ParentStudentPortalState extends ConsumerState<ParentStudentPortal> {
                     Text(
                       student.name,
                       style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
                         color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
                       ),
                     ),
@@ -229,17 +229,17 @@ class _ParentStudentPortalState extends ConsumerState<ParentStudentPortal> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                       decoration: BoxDecoration(
-                        color: student.status == 'Active'
+                        color: student.isActive
                             ? AppColors.success.withValues(alpha: 0.15)
                             : AppColors.warning.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
-                        student.status,
+                        student.status.toUpperCase(),
                         style: TextStyle(
                           fontSize: 9,
                           fontWeight: FontWeight.w700,
-                          color: student.status == 'Active' ? AppColors.success : AppColors.warning,
+                          color: student.isActive ? AppColors.success : AppColors.warning,
                         ),
                       ),
                     ),

@@ -1,10 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
+import '../core/security/app_logger.dart';
 import '../theme/app_theme.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../core/subscription/subscription_service.dart';
-import '../core/security/app_logger.dart';
+import '../database/sqlite_service.dart';
 
 class PricingTierModal extends StatefulWidget {
   final AppState state;
@@ -20,6 +21,7 @@ class _PricingTierModalState extends State<PricingTierModal> {
   bool _isAnnual = true;
 
   Razorpay? _razorpay;
+  List<Map<String, dynamic>> _dynamicPlans = [];
 
   @override
   void initState() {
@@ -34,6 +36,28 @@ class _PricingTierModalState extends State<PricingTierModal> {
       _razorpay!.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
       _razorpay!.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
     }
+    _loadDynamicPlans();
+  }
+
+  void _loadDynamicPlans() async {
+    final plans = await SubscriptionService.instance.apiClient.fetchPlans();
+    if (mounted && plans.isNotEmpty) {
+      setState(() {
+        _dynamicPlans = plans;
+      });
+    }
+  }
+
+  int _getMonthlyPrice(PlanTier tier) {
+    final planId = (tier == PlanTier.smart199 || tier == PlanTier.smart299) ? 'smart199' : 'core99';
+    final p = _dynamicPlans.firstWhere((element) => element['id'] == planId, orElse: () => {});
+    return (p['priceINR'] as num?)?.toInt() ?? (tier == PlanTier.core99 ? 99 : 199);
+  }
+
+  int _getAnnualPrice(PlanTier tier) {
+    final planId = (tier == PlanTier.smart199 || tier == PlanTier.smart299) ? 'smart199' : 'core99';
+    final p = _dynamicPlans.firstWhere((element) => element['id'] == planId, orElse: () => {});
+    return (p['annualPriceINR'] as num?)?.toInt() ?? (tier == PlanTier.core99 ? 948 : 1908);
   }
 
   bool _isTrialLoading = false;
@@ -58,13 +82,24 @@ class _PricingTierModalState extends State<PricingTierModal> {
           ),
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: AppColors.error,
-            content: Text('Trial activation rejected or already consumed for this institute.'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        final lastErr = await SQLiteService().getSetting('trial_last_error_${widget.state.instituteId}') ?? '';
+        final isOffline = lastErr.contains('offline') ||
+            lastErr.contains('unreachable') ||
+            lastErr.contains('SocketException') ||
+            lastErr.contains('Failed host lookup');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: isOffline ? AppColors.warning : AppColors.error,
+              content: Text(
+                isOffline
+                    ? 'Subscription server is currently offline or unreachable. Trial request has been queued and will sync automatically when connected.'
+                    : 'Trial activation rejected or already consumed for this institute.',
+              ),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
       }
     }
   }
@@ -86,7 +121,7 @@ class _PricingTierModalState extends State<PricingTierModal> {
 
     final planId = (_selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299) ? 'smart199' : 'core99';
 
-    // Verify cryptographic payment signature and order status with trusted backend / Cloud Functions
+    // Verify cryptographic payment signature and order status with authoritative Cloudflare Worker backend
     final result = await SubscriptionService.instance.verifyAndActivateSubscription(
       instituteId: widget.state.instituteId,
       planId: planId,
@@ -193,6 +228,10 @@ class _PricingTierModalState extends State<PricingTierModal> {
   @override
   Widget build(BuildContext context) {
     final isDark = widget.state.isDarkMode;
+    final isCurrentActivePlan = SubscriptionService.instance.current.isValid &&
+        (((_selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299) &&
+          (widget.state.activePlan == PlanTier.smart199 || widget.state.activePlan == PlanTier.smart299)) ||
+         (_selectedPlan == PlanTier.core99 && widget.state.activePlan == PlanTier.core99));
 
     return Center(
       child: ConstrainedBox(
@@ -329,40 +368,54 @@ class _PricingTierModalState extends State<PricingTierModal> {
 
                   const SizedBox(height: 18),
 
-                  // 2 Plans: ₹99 Starter & ₹199 Smart
-                  _buildTierCard(
-                    tier: PlanTier.core99,
-                    price: _isAnnual ? '₹79 /mo' : '₹99 /mo',
-                    billingNote: _isAnnual ? 'Billed annually (₹948/yr)' : 'Monthly flex',
-                    badgeText: 'STARTER',
-                    highlightColor: AppColors.core99,
-                    features: [
-                      'Student profiles & records',
-                      'Batch scheduling & rooms',
-                      'Daily attendance tracking',
-                      'Fee ledger & receipts',
-                      'Notice board & broadcasts',
-                    ],
-                    isDark: isDark,
-                  ),
+                  // 2 Plans: Dynamic Core & Smart
+                  Builder(
+                    builder: (context) {
+                      final coreMonthly = _getMonthlyPrice(PlanTier.core99);
+                      final coreAnnual = _getAnnualPrice(PlanTier.core99);
+                      final corePerMonthIfAnnual = (coreAnnual / 12).round();
 
-                  const SizedBox(height: 14),
+                      final smartMonthly = _getMonthlyPrice(PlanTier.smart199);
+                      final smartAnnual = _getAnnualPrice(PlanTier.smart199);
+                      final smartPerMonthIfAnnual = (smartAnnual / 12).round();
 
-                  _buildTierCard(
-                    tier: PlanTier.smart199,
-                    price: _isAnnual ? '₹159 /mo' : '₹199 /mo',
-                    billingNote: _isAnnual ? 'Billed annually (₹1,908/yr)' : 'Monthly flex',
-                    badgeText: 'MOST POPULAR 🌟',
-                    highlightColor: AppColors.smart199,
-                    features: [
-                      'All Starter features included',
-                      'Homework & study materials',
-                      'Tests & ranking lists',
-                      'Progress report cards',
-                      'Parent & student portal',
-                      'Timetables & data reports',
-                    ],
-                    isDark: isDark,
+                      return Column(
+                        children: [
+                          _buildTierCard(
+                            tier: PlanTier.core99,
+                            price: _isAnnual ? '₹$corePerMonthIfAnnual /mo' : '₹$coreMonthly /mo',
+                            billingNote: _isAnnual ? 'Billed annually (₹$coreAnnual/yr)' : 'Monthly flex',
+                            badgeText: 'STARTER',
+                            highlightColor: AppColors.core99,
+                            features: [
+                              'Student profiles & records',
+                              'Batch scheduling & rooms',
+                              'Daily attendance tracking',
+                              'Fee ledger & receipts',
+                              'Notice board & broadcasts',
+                            ],
+                            isDark: isDark,
+                          ),
+                          const SizedBox(height: 14),
+                          _buildTierCard(
+                            tier: PlanTier.smart199,
+                            price: _isAnnual ? '₹$smartPerMonthIfAnnual /mo' : '₹$smartMonthly /mo',
+                            billingNote: _isAnnual ? 'Billed annually (₹$smartAnnual/yr)' : 'Monthly flex',
+                            badgeText: 'Most popular',
+                            highlightColor: AppColors.smart199,
+                            features: [
+                              'All Starter features included',
+                              'Homework & study materials',
+                              'Tests & ranking lists',
+                              'Progress report cards',
+                              'Parent & student portal',
+                              'Timetables & data reports',
+                            ],
+                            isDark: isDark,
+                          ),
+                        ],
+                      );
+                    },
                   ),
 
                   const SizedBox(height: 16),
@@ -411,23 +464,35 @@ class _PricingTierModalState extends State<PricingTierModal> {
                   height: 50,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.accent,
+                      backgroundColor: isCurrentActivePlan ? const Color(0xFF16A34A) : AppColors.accent,
                       foregroundColor: Colors.white,
                       elevation: 0,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
                       ),
                     ),
-                    onPressed: () async {
+                    onPressed: isCurrentActivePlan ? null : () async {
                       final planId = (_selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299) ? 'smart199' : 'core99';
-                      final orderRes = await SubscriptionService.instance.apiClient.createOrder(widget.state.instituteId, planId);
+                      final orderRes = await SubscriptionService.instance.apiClient.createOrder(
+                        widget.state.instituteId,
+                        planId,
+                        isAnnual: _isAnnual,
+                      );
+                      final orderId = (orderRes['orderId'] as String?) ??
+                          (orderRes['data']?['orderId'] as String?);
                       if (orderRes['configured'] == false ||
                           orderRes['success'] == false ||
-                          orderRes['orderId'] == null) {
+                          orderId == null) {
                         if (context.mounted) {
-                          final msg = orderRes['message'] as String? ??
+                          String msg = orderRes['message'] as String? ??
                               orderRes['error']?['message'] as String? ??
                               'Payment gateway is not currently available. Please use the 7-day free trial or contact administration.';
+                          if (msg.contains('SocketException') ||
+                              msg.contains('Failed host lookup') ||
+                              msg.contains('ClientException') ||
+                              msg.contains('Network is unreachable')) {
+                            msg = 'Subscription server is offline or unreachable. Please try again later or activate your 7-day free trial.';
+                          }
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               backgroundColor: AppColors.warning,
@@ -441,7 +506,9 @@ class _PricingTierModalState extends State<PricingTierModal> {
 
                       final razorpayKey = (orderRes['keyId'] as String?)?.isNotEmpty == true
                           ? (orderRes['keyId'] as String)
-                          : const String.fromEnvironment('RAZORPAY_KEY', defaultValue: '');
+                          : ((orderRes['data']?['keyId'] as String?)?.isNotEmpty == true
+                              ? (orderRes['data']['keyId'] as String)
+                              : const String.fromEnvironment('RAZORPAY_KEY', defaultValue: ''));
                       if (razorpayKey.isEmpty) {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -456,12 +523,16 @@ class _PricingTierModalState extends State<PricingTierModal> {
                       }
 
                       final isSmart = _selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299;
+                      final effectiveAmountInPaise = (orderRes['amount'] as num?)?.toInt() ??
+                          ((orderRes['data']?['amount'] as num?)?.toInt() ??
+                              (_isAnnual
+                                  ? (isSmart ? _getAnnualPrice(PlanTier.smart199) : _getAnnualPrice(PlanTier.core99)) * 100
+                                  : (isSmart ? _getMonthlyPrice(PlanTier.smart199) : _getMonthlyPrice(PlanTier.core99)) * 100));
+
                       var options = {
                         'key': razorpayKey,
-                        'order_id': orderRes['orderId'],
-                        'amount': _isAnnual
-                            ? (isSmart ? 190800 : 94800)
-                            : (isSmart ? 19900 : 9900),
+                        'order_id': orderId,
+                        'amount': effectiveAmountInPaise,
                         'name': 'RyuBreed',
                         'description': 'Academia Subscription - ${_selectedPlan.title}',
                         'prefill': {
@@ -495,11 +566,11 @@ class _PricingTierModalState extends State<PricingTierModal> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(Icons.payment_rounded, size: 18),
+                        Icon(isCurrentActivePlan ? Icons.check_circle_rounded : Icons.payment_rounded, size: 18),
                         const SizedBox(width: 8),
                         Flexible(
                           child: Text(
-                            'Subscribe (${_selectedPlan.title})',
+                            isCurrentActivePlan ? 'Current Active Plan' : 'Subscribe (${_selectedPlan.title})',
                             style: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,

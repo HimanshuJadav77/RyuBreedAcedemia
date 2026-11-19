@@ -84,7 +84,7 @@ void main() {
       expect(find.text('Smart, Offline-First Institute Management'), findsNothing);
 
       // Auth card is displayed
-      expect(find.text('Sign In'), findsWidgets);
+      expect(find.text('Login'), findsWidgets);
       final textFieldFinders = find.byType(TextField);
       expect(textFieldFinders, findsWidgets);
 

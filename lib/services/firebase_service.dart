@@ -6,6 +6,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import '../core/security/app_logger.dart';
+import '../core/subscription/subscription_service.dart';
 
 class FirebaseService {
   FirebaseService._();
@@ -60,6 +61,21 @@ class FirebaseService {
       await initFcmToken(uid);
     } catch (_) {}
 
+    // Automatically provision backend trial license mirror doc with persistent retry tracking (REG-IMPL-03)
+    try {
+      unawaited(
+        SubscriptionService.instance.startTrial(uid).then((success) {
+          if (!success) {
+            AppLogger.warning('Initial trial provisioning notice: backend trial start returned false for institute $uid; flagged in SQLite for auto-retry');
+          }
+        }).catchError((e) {
+          AppLogger.warning('Initial trial provisioning error for institute $uid; flagged in SQLite for auto-retry', e);
+        }),
+      );
+    } catch (e) {
+      AppLogger.warning('Failed to schedule trial provisioning', e);
+    }
+
     return cred;
   }
 
@@ -107,6 +123,22 @@ class FirebaseService {
             AppLogger.warning('FCM onRegistered error', err);
           },
         );
+
+        // Listen to foreground FCM messages
+        FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+          AppLogger.info('Foreground FCM notification received: ${message.notification?.title}');
+          if (message.data['type'] == 'subscription_alert') {
+            SubscriptionService.instance.fetchAndVerifyLicense(instituteId);
+          }
+        });
+
+        // Listen to message opened from background/tray
+        FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+          AppLogger.info('Notification tapped in system tray: ${message.notification?.title}');
+          if (message.data['type'] == 'subscription_alert') {
+            SubscriptionService.instance.fetchAndVerifyLicense(instituteId);
+          }
+        });
 
         // Register app instance to generate/retrieve token
         await messaging.register();
@@ -697,7 +729,7 @@ class FirebaseService {
     // Trigger FCM Push Notification
     try {
       AppLogger.info('Triggering FCM Push Notification for Notice');
-      // In a production environment, this should be triggered via a Cloud Function or Cloudflare Worker.
+      // In a production environment, this should be triggered via the Cloudflare Worker.
       final String topic = notice.target == 'All Students' ? 'all_students_$instituteId' : 'batch_${notice.target.replaceAll(' ', '_')}_$instituteId';
       
       // Mock FCM HTTP request

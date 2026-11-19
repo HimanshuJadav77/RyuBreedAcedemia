@@ -1,6 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/app_state.dart';
+import 'students_provider.dart';
+import 'batches_provider.dart';
+import 'fee_structures_provider.dart';
+import 'academics_provider.dart';
+import 'staff_provider.dart';
+import 'scheduling_provider.dart';
+import 'attendance_provider.dart';
 
 // Re-export all providers so existing imports work
 export 'students_provider.dart' show 
@@ -38,6 +45,24 @@ export 'fee_structures_provider.dart' show
 
 // A simple provider for the current active tab
 final currentTabIndexProvider = StateProvider<int>((ref) => 0);
+
+/// Invalidates all academic Riverpod providers so restored data appears immediately
+void invalidateAllAcademicProviders(WidgetRef ref) {
+  ref.invalidate(studentsProvider);
+  ref.invalidate(batchesProvider);
+  ref.invalidate(attendanceRecordsProvider);
+  ref.invalidate(feeStructuresProvider);
+  ref.invalidate(feePaymentsProvider);
+  ref.invalidate(homeworksProvider);
+  ref.invalidate(testsProvider);
+  ref.invalidate(noticesProvider);
+  ref.invalidate(staffProvider);
+  ref.invalidate(timetableProvider);
+  ref.invalidate(holidaysProvider);
+  ref.invalidate(studyMaterialsProvider);
+  ref.invalidate(chaptersProvider);
+  ref.invalidate(lessonPlansProvider);
+}
 
 // A simple provider for theme mode
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);

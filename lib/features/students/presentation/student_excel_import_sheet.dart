@@ -1,4 +1,5 @@
 import 'package:file_selector/file_selector.dart';
+import '../../../services/file_export_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
@@ -42,25 +43,16 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
     try {
       final batches = (ref.read(batchesProvider).valueOrNull ?? []).map((b) => b.name).toList();
       final bytes = StudentExcelService.generateSampleTemplate(sampleBatches: batches);
+      const filename = 'students_enrollment_template.xlsx';
 
-      const typeGroup = XTypeGroup(
-        label: 'Excel Files',
-        extensions: ['xlsx'],
-      );
-
-      final saveLocation = await getSaveLocation(
-        suggestedName: 'students_enrollment_template.xlsx',
-        acceptedTypeGroups: [typeGroup],
-      );
-
-      if (saveLocation == null) return; // User cancelled
-
-      final xFile = XFile.fromData(
-        bytes,
-        name: 'students_enrollment_template.xlsx',
+      final saved = await FileExportService.saveOrShareFile(
+        bytes: bytes,
+        filename: filename,
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        shareSubject: 'Students Enrollment Template',
       );
-      await xFile.saveTo(saveLocation.path);
+
+      if (!saved) return; // User cancelled
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

@@ -1,0 +1,17 @@
+User-agent: *
+Allow: /login
+Allow: /$
+Disallow: /students
+Disallow: /batches
+Disallow: /attendance
+Disallow: /fees
+Disallow: /academics
+Disallow: /notices
+Disallow: /reports
+Disallow: /staff
+Disallow: /scheduling
+Disallow: /settings
+Disallow: /splash
+
+Sitemap: https://academia.ryubreed.com/sitemap.xml
+

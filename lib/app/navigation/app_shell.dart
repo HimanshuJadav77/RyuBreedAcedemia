@@ -4,17 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:responsive_framework/responsive_framework.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
-import '../../features/dashboard/presentation/dashboard_screen.dart';
-import '../../features/students/presentation/students_screen.dart';
-import '../../features/batches/presentation/batches_screen.dart';
-import '../../features/attendance/presentation/attendance_screen.dart';
-import '../../features/fees/presentation/fees_screen.dart';
-import '../../features/academics/presentation/academics_screen.dart';
-import '../../features/notices/presentation/notices_screen.dart';
-import '../../features/reports/presentation/reports_screen.dart';
-import '../../features/staff/presentation/staff_screen.dart';
-import '../../features/scheduling/presentation/scheduling_screen.dart';
-import '../../features/settings/presentation/settings_screen.dart';
+import 'screen_factory.dart';
 import '../../providers/app_providers.dart';
 import '../../sync/sync_manager.dart';
 import '../../routes/app_routes.dart';
@@ -307,8 +297,12 @@ class _AppShellState extends ConsumerState<AppShell> {
   ) {
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final selectedIconColor = isDark ? Colors.white : AppColors.accent;
+    final unselectedIconColor = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
 
     return NavigationDrawer(
+      backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
+      indicatorColor: isDark ? const Color(0xFF1E3A8A) : AppColors.accentLight,
       selectedIndex: _selectedNavIndex >= 5 ? (_selectedNavIndex - 5) : null,
       onDestinationSelected: (index) {
         Navigator.pop(context); // Close drawer
@@ -362,85 +356,55 @@ class _AppShellState extends ConsumerState<AppShell> {
         const Divider(indent: 16, endIndent: 16),
 
         // Academic modules drawer section
-        const Padding(
-          padding: EdgeInsets.fromLTRB(28, 16, 16, 8),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(28, 16, 16, 8),
           child: Text(
             'ACADEMIC MODULES',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
               letterSpacing: 0.8,
-              color: AppColors.accent,
+              color: isDark ? const Color(0xFF60A5FA) : AppColors.accent,
             ),
           ),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.school_outlined),
-          selectedIcon: Icon(Icons.school, color: AppColors.accent),
-          label: Text('Academics'),
+        NavigationDrawerDestination(
+          icon: Icon(Icons.school_outlined, color: unselectedIconColor),
+          selectedIcon: Icon(Icons.school, color: selectedIconColor),
+          label: const Text('Academics'),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.campaign_outlined),
-          selectedIcon: Icon(Icons.campaign, color: AppColors.accent),
-          label: Text('Notices'),
+        NavigationDrawerDestination(
+          icon: Icon(Icons.campaign_outlined, color: unselectedIconColor),
+          selectedIcon: Icon(Icons.campaign, color: selectedIconColor),
+          label: const Text('Notices'),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.bar_chart_outlined),
-          selectedIcon: Icon(Icons.bar_chart, color: AppColors.accent),
-          label: Text('Reports'),
+        NavigationDrawerDestination(
+          icon: Icon(Icons.bar_chart_outlined, color: unselectedIconColor),
+          selectedIcon: Icon(Icons.bar_chart, color: selectedIconColor),
+          label: const Text('Reports'),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.badge_outlined),
-          selectedIcon: Icon(Icons.badge, color: AppColors.accent),
-          label: Text('Staff'),
+        NavigationDrawerDestination(
+          icon: Icon(Icons.badge_outlined, color: unselectedIconColor),
+          selectedIcon: Icon(Icons.badge, color: selectedIconColor),
+          label: const Text('Staff'),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.calendar_month_outlined),
-          selectedIcon: Icon(Icons.calendar_month, color: AppColors.accent),
-          label: Text('Scheduling'),
+        NavigationDrawerDestination(
+          icon: Icon(Icons.calendar_month_outlined, color: unselectedIconColor),
+          selectedIcon: Icon(Icons.calendar_month, color: selectedIconColor),
+          label: const Text('Scheduling'),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.settings_outlined),
-          selectedIcon: Icon(Icons.settings, color: AppColors.accent),
-          label: Text('Settings'),
+        NavigationDrawerDestination(
+          icon: Icon(Icons.settings_outlined, color: unselectedIconColor),
+          selectedIcon: Icon(Icons.settings, color: selectedIconColor),
+          label: const Text('Settings'),
         ),
       ],
     );
   }
 
   Widget _buildBodyContent() {
-    switch (_selectedNavIndex) {
-      case 0:
-        return DashboardScreen(
-          onNavigateTab: _navigateToIndex,
-        );
-      case 1:
-        return const StudentsScreen();
-      case 2:
-        return const BatchesScreen();
-      case 3:
-        return const AttendanceScreen();
-      case 4:
-        return const FeesScreen();
-      case 5:
-        return const AcademicsScreen();
-      case 6:
-        return const NoticesScreen();
-      case 7:
-        return const ReportsScreen();
-      case 8:
-        return const StaffScreen();
-      case 9:
-        return const SchedulingScreen();
-      case 10:
-        return const SettingsScreen();
-      default:
-        return DashboardScreen(
-          onNavigateTab: _navigateToIndex,
-        );
-    }
+    return buildScreenContent(_selectedNavIndex, _navigateToIndex);
   }
-
 
   String _getScreenTitle(int index) {
     switch (index) {

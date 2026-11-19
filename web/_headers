@@ -1,0 +1,8 @@
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: SAMEORIGIN
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com https://www.gstatic.com blob:; connect-src 'self' https://api.ryubreed.com https://*.workers.dev https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://unpkg.com https://www.gstatic.com https://fonts.gstatic.com https://fonts.googleapis.com wss://*.firebaseio.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com;
+

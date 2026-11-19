@@ -17,7 +17,7 @@ class HomeworksNotifier extends AsyncNotifier<List<HomeworkModel>> {
       deadline: e['deadline'] ?? '',
       submitted: e['submitted'] ?? 0,
       total: e['total'] ?? 0,
-      attachments: (e['attachments'] ?? '').split(',').where((a) => a.isNotEmpty).toList(),
+      attachments: ((e['attachments'] as String?) ?? '').split(',').where((String a) => a.isNotEmpty).toList(),
       isCompleted: (e['isCompleted'] ?? 0) == 1,
     )).toList();
   }

@@ -14,6 +14,9 @@ import 'firebase_options.dart';
 import 'providers/app_state_provider.dart';
 import 'screens/splash_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/email_verification_screen.dart';
+import 'core/subscription/subscription_service.dart';
+import 'core/subscription/subscription_provider.dart';
 import 'app/navigation/app_shell.dart';
 import 'database/sqlite_service.dart';
 import 'routes/app_routes.dart';
@@ -35,12 +38,16 @@ Future<void> main() async {
     AppLogger.error('SQLite integrity check notice on startup: $e');
   }
 
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  try {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  } catch (e) {
+    AppLogger.error('Firebase initialization error on startup: $e');
+  }
 
   // On native platforms (Android, iOS, Desktop), enable native offline persistence.
   // On Web, SQLite WASM is our offline database; avoiding Firestore IndexedDB persistence
   // prevents multi-tab lock freezes and hot-restart stalls.
-  if (!kIsWeb) {
+  if (!kIsWeb && Firebase.apps.isNotEmpty) {
     try {
       FirebaseFirestore.instance.settings = const Settings(
         persistenceEnabled: true,
@@ -138,8 +145,6 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
   void initState() {
     super.initState();
     appState = ref.read(appStateProvider);
-    appState.loadToolkitState();
-    _restoreActiveSession();
 
     _router = GoRouter(
       refreshListenable: appState,
@@ -161,6 +166,10 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
         GoRoute(
           path: AppRoutes.login,
           builder: (context, state) => LoginScreen(state: appState),
+        ),
+        GoRoute(
+          path: AppRoutes.verifyEmail,
+          builder: (context, state) => EmailVerificationScreen(state: appState),
         ),
         // All authenticated routes go through AppShell with NoTransitionPage for seamless URL switching
         GoRoute(
@@ -242,6 +251,12 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
         ),
       ],
     );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      appState.loadToolkitState();
+      _restoreActiveSession();
+    });
   }
 
   Future<void> _restoreActiveSession() async {
@@ -259,11 +274,26 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
               (user.displayName != null && user.displayName!.isNotEmpty)
               ? user.displayName!
               : (user.email?.split('@').first ?? 'RyuBreed Institute');
+
+          PlanTier userPlan = PlanTier.free;
+          String? licenseKey;
+          try {
+            final sub = await SubscriptionService.instance
+                .fetchAndVerifyLicense(user.uid)
+                .timeout(const Duration(seconds: 4));
+            userPlan = sub.plan;
+            licenseKey = sub.licenseKey;
+            ref.read(subscriptionProvider.notifier).refresh();
+          } catch (e) {
+            AppLogger.info('Startup subscription check notice: $e');
+          }
+
           appState.loginInstitute(
             id: user.uid,
             name: name,
             email: user.email ?? '',
-            plan: PlanTier.core99,
+            plan: userPlan,
+            licenseKey: licenseKey,
           );
         }
       }
@@ -297,13 +327,29 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
       return AppRoutes.login;
     }
 
-    // 3. User is logged in on Web hitting splash → dashboard.
-    if (isLoggedIn && location == AppRoutes.splash && (kIsWeb || _splashDone)) {
-      return AppRoutes.dashboard;
+    // 3. User is logged in: Check email verification status and route transitions
+    if (isLoggedIn) {
+      User? user;
+      try {
+        if (Firebase.apps.isNotEmpty) {
+          user = FirebaseAuth.instance.currentUser;
+        }
+      } catch (_) {}
+      final isMockUser = appState.instituteId.startsWith('mock-');
+      final isVerified = user == null || user.emailVerified || isMockUser;
+
+      // If verified and currently on verifyEmail, advance to dashboard
+      if (isVerified && location == AppRoutes.verifyEmail) {
+        return AppRoutes.dashboard;
+      }
+
+      // User is logged in → redirect away from login or splash directly to dashboard.
+      if (location == AppRoutes.login ||
+          (location == AppRoutes.splash && (kIsWeb || _splashDone))) {
+        return AppRoutes.dashboard;
+      }
     }
 
-    // Note: When already logged in and navigating to /login, LoginScreen renders the
-    // account card with active credentials, "Continue to Dashboard", and "Log in with Another Account".
     return null;
   }
 

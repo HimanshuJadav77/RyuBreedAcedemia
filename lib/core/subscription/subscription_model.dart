@@ -280,11 +280,15 @@ class SubscriptionModel {
     DateTime? activated;
     if (json['startAt'] != null) {
       activated = DateTime.tryParse(json['startAt'].toString());
+    } else if (json['activatedAt'] != null) {
+      activated = DateTime.tryParse(json['activatedAt'].toString());
     }
 
     DateTime? validUntil;
     if (json['endAt'] != null) {
       validUntil = DateTime.tryParse(json['endAt'].toString());
+    } else if (json['validUntil'] != null) {
+      validUntil = DateTime.tryParse(json['validUntil'].toString());
     }
 
     final bool? serverValid = json['isValid'] is bool ? json['isValid'] as bool : null;

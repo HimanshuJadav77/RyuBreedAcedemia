@@ -5,6 +5,7 @@
 -keep class io.flutter.view.**  { *; }
 -keep class io.flutter.**  { *; }
 -keep class io.flutter.plugins.**  { *; }
+-dontwarn com.google.android.play.core.**
 
 # General Attributes for Reflection & Serialization
 -keepattributes Signature

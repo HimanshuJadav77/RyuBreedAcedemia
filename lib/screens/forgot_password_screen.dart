@@ -50,6 +50,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           _errorMessage = 'No institute account found with this email.';
         } else if (e.code == 'invalid-email') {
           _errorMessage = 'Please enter a valid email address.';
+        } else if (e.code == 'network-request-failed') {
+          _errorMessage = 'Network connection failed. Please check your internet connection.';
+        } else if (e.code == 'service-unavailable' || e.code == 'unavailable') {
+          _errorMessage = 'Authentication service is temporarily unavailable. Please check your internet connection.';
         } else {
           _errorMessage = e.message ?? 'Failed to send reset link. Please try again.';
         }

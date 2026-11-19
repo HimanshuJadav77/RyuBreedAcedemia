@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import '../routes/app_routes.dart';
 import 'forgot_password_screen.dart';
 import '../core/security/app_logger.dart';
+import '../core/subscription/subscription_service.dart';
 
 class LoginScreen extends StatefulWidget {
   final AppState state;
@@ -46,6 +47,11 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     _loadSavedCredentials();
+    if (widget.state.isLoggedIn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.go(AppRoutes.dashboard);
+      });
+    }
   }
 
   Future<void> _loadSavedCredentials() async {
@@ -112,6 +118,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       String uid = '';
       String instituteName = '';
       String planTierStr = '';
+      User? authUser;
 
       if (email == 'free@ryubreed.com') {
         uid = 'mock-free-id';
@@ -136,6 +143,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
             message: 'Unable to authenticate institute user.',
           );
         }
+        authUser = user;
         uid = user.uid;
         if (user.displayName != null && user.displayName!.isNotEmpty) {
           instituteName = user.displayName!;
@@ -149,49 +157,79 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       }
       await _persistCredentials(email);
 
-      final plan = (planTierStr == 'smart199' || planTierStr == 'smart299')
-          ? PlanTier.smart199
-          : (planTierStr == 'free' ? PlanTier.free : PlanTier.core99);
-
-      if (mounted) {
-        final displayName = instituteName.isNotEmpty ? instituteName : 'Institute';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Row(
-              children: [
-                const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-                const SizedBox(width: 10),
-                Expanded(child: Text('Signed in successfully as $displayName')),
-              ],
-            ),
-            backgroundColor: const Color(0xFF16A34A),
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+      PlanTier plan = PlanTier.free;
+      String? licenseKey;
+      if (planTierStr == 'smart199') {
+        plan = PlanTier.smart199;
+      } else if (planTierStr == 'free') {
+        plan = PlanTier.free;
+      } else if (uid.isNotEmpty && !uid.startsWith('mock-')) {
+        try {
+          final sub = await SubscriptionService.instance
+              .fetchAndVerifyLicense(uid)
+              .timeout(const Duration(seconds: 4));
+          plan = sub.plan;
+          licenseKey = sub.licenseKey;
+        } catch (e) {
+          AppLogger.info('Login license check notice: $e');
+        }
       }
 
-      // Log in immediately so the UI transitions smoothly to the dashboard
+      // Log in immediately with real institute identity and license
       widget.state.loginInstitute(
         id: uid,
         name: instituteName,
         email: email,
         plan: plan,
+        licenseKey: licenseKey,
       );
 
-      // Restore existing cloud records in the background without delaying login
+      // If requested, restore existing cloud records directly into local SQLite before navigating
       if (_restoreCloudDataOnLogin && uid.isNotEmpty && !uid.startsWith('mock-')) {
-        unawaited(() async {
-          try {
-            final syncResult = await SyncManager().pullInitialDataFromCloud(uid);
-            if (syncResult.recordsPulled > 0) {
-              AppLogger.info('Login cloud restore fetched ${syncResult.recordsPulled} records for $uid.');
-            }
-          } catch (e) {
-            AppLogger.info('Initial cloud restore error or skipped: $e');
-          }
-        }());
+        try {
+          final syncResult = await SyncManager().pullInitialDataFromCloud(uid);
+          AppLogger.info('Login cloud restore fetched ${syncResult.recordsPulled} records for $uid.');
+          await widget.state.loadDataFromLocalSQLite();
+        } catch (e) {
+          AppLogger.info('Initial cloud restore notice: $e');
+        }
+      }
+
+      final isMock = uid.startsWith('mock-');
+      final needsVerification = authUser != null && !authUser.emailVerified && !isMock;
+
+      if (mounted) {
+        final displayName = instituteName.isNotEmpty ? instituteName : 'Institute';
+        if (needsVerification) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Signed in as $displayName. Please verify your email to access your institute dashboard.',
+              ),
+              backgroundColor: AppColors.warning,
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+          context.go(AppRoutes.verifyEmail);
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Row(
+                children: [
+                  const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text('Signed in successfully as $displayName')),
+                ],
+              ),
+              backgroundColor: const Color(0xFF16A34A),
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+          context.go(AppRoutes.dashboard);
+        }
       }
     } on FirebaseAuthException catch (e) {
       AppLogger.warning('FirebaseAuthException during sign in: [${e.code}]');
@@ -212,6 +250,14 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           _errorMessage = 'Email/Password sign-in is disabled in Firebase console. Please enable Email/Password provider under Authentication.';
         } else if (e.code == 'too-many-requests') {
           _errorMessage = 'Too many failed login attempts. Please reset your password or try again later.';
+        } else if (e.code == 'service-unavailable' || e.code == 'unavailable') {
+          _errorMessage = 'Firebase Authentication is temporarily unavailable. Please check your internet connection or Google Play Services, or test with free@ryubreed.com.';
+        } else if (e.code == 'channel-error') {
+          _errorMessage = 'Authentication channel error. Please verify your input and try again.';
+        } else if (e.code == 'app-not-authorized') {
+          _errorMessage = 'App is not authorized in Firebase Console. Please verify SHA-1 fingerprint and package configuration.';
+        } else if (e.code == 'api-key-not-valid') {
+          _errorMessage = 'Firebase API key is invalid or restricted. Please verify firebase_options.dart.';
         } else {
           _errorMessage = e.message ?? 'Authentication failed (${e.code}). Please try again.';
         }
@@ -270,31 +316,44 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       final uid = user.uid;
       await _persistCredentials(email);
 
+      // Automatically send Firebase email verification link upon registration
+      try {
+        await user.sendEmailVerification();
+      } catch (evErr) {
+        AppLogger.info('Email verification notice: $evErr');
+      }
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Row(
               children: [
-                const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
+                const Icon(Icons.mark_email_read_rounded, color: Colors.white, size: 20),
                 const SizedBox(width: 10),
-                Expanded(child: Text('Welcome to RyuBreed Academia, $name!')),
+                Expanded(
+                  child: Text('Welcome, $name! Verification email sent to $email.'),
+                ),
               ],
             ),
             backgroundColor: const Color(0xFF16A34A),
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            duration: const Duration(seconds: 3),
+            duration: const Duration(seconds: 4),
           ),
         );
       }
 
-      // Immediately log the institute in so the app transitions smoothly to dashboard
+      // Log the institute identity in, but redirect to compulsory email verification
       widget.state.loginInstitute(
         id: uid,
         name: name,
         email: email,
-        plan: PlanTier.core99,
+        plan: PlanTier.free,
       );
+
+      if (mounted) {
+        context.go(AppRoutes.verifyEmail);
+      }
     } on FirebaseAuthException catch (e) {
       AppLogger.warning('FirebaseAuthException during registration: [${e.code}]');
       setState(() {
@@ -310,6 +369,12 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           _errorMessage = 'Network connection failed. Please check your internet connection.';
         } else if (e.code == 'operation-not-allowed') {
           _errorMessage = 'Email/Password registration is disabled in Firebase console. Please enable Email/Password provider under Authentication.';
+        } else if (e.code == 'service-unavailable' || e.code == 'unavailable') {
+          _errorMessage = 'Firebase Authentication is temporarily unavailable. Please check your internet connection or Google Play Services.';
+        } else if (e.code == 'channel-error') {
+          _errorMessage = 'Authentication channel error. Please verify your input and try again.';
+        } else if (e.code == 'app-not-authorized') {
+          _errorMessage = 'App is not authorized in Firebase Console. Please verify SHA-1 fingerprint and package configuration.';
         } else {
           _errorMessage = e.message ?? 'Registration failed (${e.code}). Please try again.';
         }
@@ -370,157 +435,6 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     );
   }
 
-  Widget _buildAlreadyLoggedInCard(bool isDark, Color borderColor, Color surfaceColor) {
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final instituteName = widget.state.instituteName.isNotEmpty
-        ? widget.state.instituteName
-        : 'RyuBreed Institute';
-    final email = widget.state.instituteEmail.isNotEmpty
-        ? widget.state.instituteEmail
-        : (FirebaseAuth.instance.currentUser?.email ?? 'academia@ryubreed.com');
-
-    return Container(
-      decoration: BoxDecoration(
-        color: surfaceColor,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: borderColor),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.05),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 58,
-            height: 58,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: AppColors.accent.withValues(alpha: 0.12),
-              border: Border.all(color: AppColors.accent.withValues(alpha: 0.35), width: 2),
-            ),
-            child: const Icon(Icons.verified_user_rounded, color: AppColors.accent, size: 32),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'Already Signed In',
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              color: textPrimary,
-              letterSpacing: -0.3,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'You are currently logged into this device with the following active institute credential:',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13,
-              color: textSecondary,
-              height: 1.3,
-            ),
-          ),
-          const SizedBox(height: 20),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: isDark ? AppColors.darkBg : AppColors.lightBg,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: borderColor),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.school_rounded, size: 18, color: AppColors.accent),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        instituteName,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: textPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Icon(Icons.email_outlined, size: 16, color: textSecondary),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        email,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: ElevatedButton.icon(
-              onPressed: () => context.go(AppRoutes.dashboard),
-              icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-              label: const Text(
-                'Continue to Dashboard',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            height: 46,
-            child: OutlinedButton.icon(
-              onPressed: () async {
-                await FirebaseAuth.instance.signOut();
-                widget.state.logout();
-                setState(() {});
-              },
-              icon: const Icon(Icons.switch_account_rounded, size: 17),
-              label: const Text(
-                'Log in with Another Account',
-                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-              ),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.error,
-                side: BorderSide(color: AppColors.error.withValues(alpha: 0.4)),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildDesktopHero(bool isDark) {
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
@@ -534,29 +448,22 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           Row(
             children: [
               Container(
-                width: 48,
-                height: 48,
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF2563EB), Color(0xFF38BDF8)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
+                  color: AppColors.accent,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.15),
+                    width: 1,
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.accent.withValues(alpha: 0.35),
-                      blurRadius: 14,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
                 ),
                 child: const Center(
                   child: Text(
                     'R',
                     style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
                       color: Colors.white,
                     ),
                   ),
@@ -707,9 +614,6 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   }
 
   Widget _buildAuthCard(bool isDark, Color borderColor, Color surfaceColor) {
-    if (widget.state.isLoggedIn) {
-      return _buildAlreadyLoggedInCard(isDark, borderColor, surfaceColor);
-    }
     return Container(
       decoration: BoxDecoration(
         color: surfaceColor,
@@ -717,9 +621,9 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         border: Border.all(color: borderColor),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.05),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
+            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
           ),
         ],
       ),
@@ -740,26 +644,15 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                       width: 32,
                       height: 32,
                       decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF2563EB), Color(0xFF38BDF8)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppColors.accent.withValues(alpha: 0.25),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
+                        color: AppColors.accent,
+                        borderRadius: BorderRadius.circular(8),
                       ),
                       child: const Center(
                         child: Text(
                           'R',
                           style: TextStyle(
                             fontSize: 16,
-                            fontWeight: FontWeight.w900,
+                            fontWeight: FontWeight.w700,
                             color: Colors.white,
                           ),
                         ),
@@ -828,32 +721,46 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           const SizedBox(height: 18),
 
           // Title and Subtitle
-          Text(
-            'Institute Portal',
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w900,
-              letterSpacing: -0.5,
-              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            'Sign in to manage students, batches, cloud attendance, and fees.',
-            style: TextStyle(
-              fontSize: 12.5,
-              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-              height: 1.3,
-            ),
+          AnimatedBuilder(
+            animation: _tabController,
+            builder: (context, _) {
+              final isLogin = _tabController.index == 0;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isLogin ? 'Institute Login' : 'Register Institute',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.5,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    isLogin
+                        ? 'Login to manage students, batches, cloud attendance, and fees.'
+                        : 'Create your institute account to manage classes, batches, and records.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
 
           const SizedBox(height: 18),
 
-          // Segmented Tab for Sign In / Register
+          // Segmented Tab for Login / Register
           Container(
-            height: 44,
+            height: 46,
+            padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
-              color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+              color: isDark ? AppColors.darkSurface : const Color(0xFFF1F5F9),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
             ),
@@ -861,16 +768,24 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
               controller: _tabController,
               indicator: BoxDecoration(
                 color: AppColors.accent,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(8),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.accent.withValues(alpha: 0.25),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
               ),
               indicatorSize: TabBarIndicatorSize.tab,
               dividerColor: Colors.transparent,
               labelColor: Colors.white,
               unselectedLabelColor: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-              labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+              labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
               tabs: const [
-                Tab(text: 'Sign In'),
-                Tab(text: 'Register Institute'),
+                Tab(text: 'Login'),
+                Tab(text: 'Register'),
               ],
             ),
           ),
@@ -906,15 +821,12 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           AnimatedBuilder(
             animation: _tabController,
             builder: (context, _) {
-              final tabHeight = _tabController.index == 0 ? 460.0 : 530.0;
-              return SizedBox(
-                height: tabHeight,
-                child: TabBarView(
-                  controller: _tabController,
-                  children: [
-                    _buildSignInTab(isDark),
-                    _buildRegisterTab(isDark),
-                  ],
+              final isLogin = _tabController.index == 0;
+              return AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                child: KeyedSubtree(
+                  key: ValueKey<int>(_tabController.index),
+                  child: isLogin ? _buildSignInTab(isDark) : _buildRegisterTab(isDark),
                 ),
               );
             },
@@ -928,10 +840,8 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   // Sign In Tab UI
   // -------------------------------------------------------------
   Widget _buildSignInTab(bool isDark) {
-    return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SizedBox(height: 8),
           _buildLabel('Institute Email', isDark),
@@ -1085,18 +995,15 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           ),
           const SizedBox(height: 12),
         ],
-      ),
-    );
+      );
   }
 
   // -------------------------------------------------------------
   // Register Tab UI
   // -------------------------------------------------------------
   Widget _buildRegisterTab(bool isDark) {
-    return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SizedBox(height: 8),
           _buildLabel('Institute / Academy Name *', isDark),
@@ -1197,8 +1104,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           ),
           const SizedBox(height: 16),
         ],
-      ),
-    );
+      );
   }
 
   Widget _buildLabel(String text, bool isDark) {

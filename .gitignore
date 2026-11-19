@@ -31,6 +31,8 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+**/android/build/
+**/android/app/build/
 /coverage/
 
 # Symbolication related
@@ -58,4 +60,14 @@ npm-debug.log
 
 # Scratch / temp
 scratch/
+
+# Credentials and Service Accounts
+**/credentials/
+*serviceAccountKey*.json
+*adminsdk*.json
+*.env
+*.env.*
+!.env.example
+*.dev.vars
+!*.dev.vars.example
 

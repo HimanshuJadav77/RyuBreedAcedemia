@@ -1,131 +1,344 @@
 rules_version = '2';
+
+// ===============================================================
+// Cloud Firestore Security Rules - RyuBreed Academia
+// ===============================================================
+// Assumed Data Model & Architecture:
+//
+// 1. Root Institute Profile:
+//    - Collection: /institutes/{instituteId}
+//    - Fields: id (string), name (string, <= 200), email (string, <= 150),
+//              phone (string, optional, <= 30), fcmToken (string, optional, <= 1024),
+//              fcmUpdatedAt (timestamp, optional), createdAt (timestamp),
+//              planTier, subscriptionStatus, licenseKey, isLifetime, trialUsed,
+//              trialStartedAt, trialEndsAt, activeSubscriptionId.
+//    - Ownership: Strictly scoped to authenticated user where request.auth.uid == instituteId
+//                 or request.auth.token.instituteId == instituteId.
+//    - Mutation Restrictions: Clients CANNOT mutate subscription or licensing fields
+//      ('planTier', 'licenseKey', 'subscriptionStatus', 'isLifetime', 'trialUsed',
+//       'trialStartedAt', 'trialEndsAt', 'activeSubscriptionId', 'id', 'createdAt').
+//
+// 2. Server-Authoritative License Document:
+//    - Document: /institutes/{instituteId}/license/current
+//    - Managed By: Cloudflare Worker (Firebase Admin SDK / Service Account) exclusively.
+//    - Fields: status ('active' | 'trial' | 'expired' | 'revoked'),
+//              planId ('core99' | 'smart199'), validUntil (string or timestamp),
+//              isTrial (bool), licenseKey (string), paymentId (string, optional),
+//              activatedAt, updatedAt.
+//    - Permissions: Read allowed for institute owner. Client writes strictly DENIED.
+//
+// 3. Institute Settings & Infrastructure:
+//    - Collection: /institutes/{instituteId}/settings/{settingDoc} (e.g. settings/fcm)
+//    - Permissions: Read/write for authenticated institute owner.
+//    - Collections: /institutes/{instituteId}/subscription_orders/{orderId}
+//                   /institutes/{instituteId}/processed_payments/{paymentId}
+//    - Permissions: Read for institute owner; write strictly DENIED.
+//
+// 4. Core Academic & Administrative Sync Subcollections:
+//    - Path: /institutes/{instituteId}/{collection}/{docId}
+//    - Subcollections:
+//      * students, batches, feeStructures, feePayments, attendanceRecords,
+//      * attendance, fees, homeworks, tests, notices, timetables,
+//      * notifications, homeworkSubmissions, studyMaterials, chapters,
+//      * lessonPlans, holidays.
+//    - Permissions: Read and write require BOTH institute ownership AND active
+//      subscription/trial validation (via /license/current OR 7-day registration grace period).
+//
+// 5. Global Server Collections:
+//    - /subscriptions/{subId}, /subscription_trials/{trialId}, /subscription_payments/{paymentId}:
+//      Owner read-only; writes strictly server-only.
+//    - /subscription_audit_logs/{id}, /admin_users/{id}, /subscription_idempotency/{id},
+//      /admin_idempotency/{id}:
+//      Strictly DENIED to all client requests (Cloudflare Worker backend only).
+//    - /system_config/plans:
+//      Public / authenticated read-only for subscription plans; client writes strictly DENIED.
+//
+// 6. Default Deny:
+//    - Any unmatched path is denied read and write access.
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper to get instituteId from request auth token or auth uid
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the caller is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the caller is the authenticated owner of the specified institute
     function isInstituteOwner(instituteId) {
-      return request.auth != null && (
-        request.auth.uid == instituteId || 
-        request.auth.token.instituteId == instituteId
+      return isAuthenticated() && (
+        request.auth.uid == instituteId ||
+        ('instituteId' in request.auth.token && request.auth.token.instituteId == instituteId)
       );
     }
 
-    function getPlanTier() {
-      return request.auth.token.planTier;
+    // Check if the caller is the owner of a top-level subscription or payment document
+    function isResourceInstituteOwner() {
+      return isAuthenticated() && (
+        resource == null ||
+        resource.data.instituteId == request.auth.uid ||
+        ('instituteId' in request.auth.token && resource.data.instituteId == request.auth.token.instituteId)
+      );
     }
 
-    function isCoreOrSmart() {
-      // Require explicit planTier claim; null means no subscription
-      // Only core99 and smart199 plans have cloud access
-      return getPlanTier() in ['core', 'smart', 'core99', 'smart199'];
+    // Inspect server-authoritative license mirror document written by Cloudflare Worker:
+    // Path: /institutes/{instituteId}/license/current
+    // Valid statuses that grant active cloud sync & storage access: 'active' or 'trial'
+    // Independently rejects a license whose validUntil timestamp has passed (validUntil > request.time)
+    // Fail-Closed Hardened (REG-IMPL-04): validUntil must explicitly exist and be a valid future timestamp,
+    // unless isLifetime == true. Missing or non-timestamp validUntil evaluates to false.
+    function hasActiveLicenseDoc(instituteId) {
+      let licenseDocPath = /databases/$(database)/documents/institutes/$(instituteId)/license/current;
+      return exists(licenseDocPath) &&
+        get(licenseDocPath).data.status in ['active', 'trial'] &&
+        (
+          (('isLifetime' in get(licenseDocPath).data) && get(licenseDocPath).data.isLifetime == true) ||
+          (
+            ('validUntil' in get(licenseDocPath).data) &&
+            (get(licenseDocPath).data.validUntil is timestamp) &&
+            (get(licenseDocPath).data.validUntil > request.time)
+          )
+        );
     }
 
-    // Institute-scoped collections
+    // 7-day initial registration grace period for newly registered institutes based on root createdAt
+    // Ensures immediate cloud sync & restore while the Cloudflare Worker license mirror doc is provisioned
+    function isInitialGracePeriod(instituteId) {
+      let instituteDocPath = /databases/$(database)/documents/institutes/$(instituteId);
+      return exists(instituteDocPath) &&
+        'createdAt' in get(instituteDocPath).data &&
+        get(instituteDocPath).data.createdAt is timestamp &&
+        get(instituteDocPath).data.createdAt <= request.time &&
+        request.time < get(instituteDocPath).data.createdAt + duration.value(7, 'd');
+    }
+
+    // Authoritative check for active cloud entitlement:
+    // a) Active server-authoritative license mirror document (/institutes/{id}/license/current), OR
+    // b) 7-day initial registration grace period from root institute profile (/institutes/{id}.createdAt)
+    function hasActiveSubscription(instituteId) {
+      return hasActiveLicenseDoc(instituteId) || isInitialGracePeriod(instituteId);
+    }
+
+    // Composite authorization check for core institute data sync
+    function canAccessInstituteSync(instituteId) {
+      return isInstituteOwner(instituteId) && hasActiveSubscription(instituteId);
+    }
+
+    // Guard against spoofed foreign instituteId keys inside subcollection documents
+    function isDocInstituteScoped(instituteId) {
+      return request.resource == null ||
+        !('instituteId' in request.resource.data) ||
+        request.resource.data.instituteId == instituteId;
+    }
+
+    // Enforce immutability of system-managed and subscription fields on root institute updates
+    function areInstituteRestrictedFieldsUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'id',
+        'createdAt',
+        'planTier',
+        'licenseKey',
+        'subscriptionStatus',
+        'isLifetime',
+        'trialUsed',
+        'trialStartedAt',
+        'trialEndsAt',
+        'activeSubscriptionId'
+      ]);
+    }
+
+    // Sanitize and bound payload sizes for institute root documents (DoS & resource exhaustion prevention)
+    function isValidInstitutePayload() {
+      return (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() <= 128)) &&
+        (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 200)) &&
+        (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 150)) &&
+        (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30)) &&
+        (!('fcmToken' in request.resource.data) || (request.resource.data.fcmToken is string && request.resource.data.fcmToken.size() <= 1024)) &&
+        (!('createdAt' in request.resource.data) || (
+          request.resource.data.createdAt is timestamp &&
+          request.resource.data.createdAt <= request.time &&
+          request.resource.data.createdAt > request.time - duration.value(1, 'd')
+        ));
+    }
+
+    // ===============================================================
+    // Root Institute Collection & Subcollections
+    // ===============================================================
+
     match /institutes/{instituteId} {
-      allow read: if request.auth != null && isInstituteOwner(instituteId);
-      allow create: if request.auth != null && isInstituteOwner(instituteId);
-      // Clients cannot tamper with planTier, licenseKey, subscriptionStatus, isLifetime, trial, or active subscription fields
-      // These are managed exclusively by Cloudflare Worker / Admin SDK
-      allow update: if request.auth != null && isInstituteOwner(instituteId) && 
-        (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'planTier', 'licenseKey', 'subscriptionStatus', 'isLifetime',
-          'trialUsed', 'trialStartedAt', 'trialEndsAt', 'activeSubscriptionId'
-        ]));
+      // Institute Profile: Authenticated institute owner only
+      allow read: if isInstituteOwner(instituteId);
+      allow create: if isInstituteOwner(instituteId) && isValidInstitutePayload();
+      allow update: if isInstituteOwner(instituteId) &&
+        areInstituteRestrictedFieldsUnchanged() &&
+        isValidInstitutePayload();
       allow delete: if false;
 
-      // SECURITY: License collection is strictly READ-ONLY for clients.
-      // Clients CANNOT activate their own subscriptions or forge license records.
-      // Writes are strictly restricted to trusted server backend / Cloud Functions / Admin SDK.
+      // Server-Authoritative License Document:
+      // Strictly READ-ONLY for clients. Clients CANNOT forge, activate, or mutate licenses.
+      // Written exclusively by Cloudflare Worker using Firebase Admin SDK.
       match /license/{licenseDoc} {
-        allow read: if request.auth != null && isInstituteOwner(instituteId);
+        allow read: if isInstituteOwner(instituteId);
         allow write: if false;
       }
 
-      // Orders and processed payments are strictly server-managed by Cloud Functions
+      // Orders and Processed Payments: Server-managed payment records
       match /subscription_orders/{orderId} {
-        allow read: if request.auth != null && isInstituteOwner(instituteId);
+        allow read: if isInstituteOwner(instituteId);
         allow write: if false;
       }
       match /processed_payments/{paymentId} {
-        allow read: if request.auth != null && isInstituteOwner(instituteId);
+        allow read: if isInstituteOwner(instituteId);
         allow write: if false;
       }
-      
-      // Subcollections under institute
+
+      // App Settings (e.g. FCM push token synchronization)
+      match /settings/{settingDoc} {
+        allow read, write: if isInstituteOwner(instituteId);
+      }
+
+      // -------------------------------------------------------------
+      // Core Academic & Administrative Sync Subcollections
+      // Require BOTH institute ownership AND active cloud subscription/trial
+      // -------------------------------------------------------------
+
+      // Students
       match /students/{studentId} {
-        allow read, write: if isInstituteOwner(instituteId) && isCoreOrSmart();
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Batches
       match /batches/{batchId} {
-        allow read, write: if isInstituteOwner(instituteId) && isCoreOrSmart();
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Fee Structures
       match /feeStructures/{feeStructureId} {
-        allow read, write: if isInstituteOwner(instituteId) && isCoreOrSmart();
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Fee Payments
       match /feePayments/{paymentId} {
-        allow read, write: if isInstituteOwner(instituteId) && isCoreOrSmart();
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Attendance Records (Student-level attendance logs)
       match /attendanceRecords/{recordId} {
-        allow read, write: if isInstituteOwner(instituteId) && isCoreOrSmart();
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Attendance Single-Entry Batches (Quota-optimized batch attendance documents)
+      match /attendance/{attendanceId} {
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
+      }
+
+      // Fee Receipts
+      match /fees/{feeId} {
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
+      }
+
+      // Homework Assignments
       match /homeworks/{homeworkId} {
-        allow read, write: if isInstituteOwner(instituteId);
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Tests & Examinations
       match /tests/{testId} {
-        allow read, write: if isInstituteOwner(instituteId);
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Notices & Announcements
       match /notices/{noticeId} {
-        allow read, write: if isInstituteOwner(instituteId);
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Timetables & Schedules
       match /timetables/{timetableId} {
-        allow read, write: if isInstituteOwner(instituteId);
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Notifications
       match /notifications/{notificationId} {
-        allow read, write: if isInstituteOwner(instituteId);
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Homework Submissions
       match /homeworkSubmissions/{submissionId} {
-        allow read, write: if isInstituteOwner(instituteId);
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Study Materials
       match /studyMaterials/{materialId} {
-        allow read, write: if isInstituteOwner(instituteId);
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Chapters & Syllabus Tracker
       match /chapters/{chapterId} {
-        allow read, write: if isInstituteOwner(instituteId);
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
+
+      // Lesson Plans
       match /lessonPlans/{planId} {
-        allow read, write: if isInstituteOwner(instituteId);
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
+      }
+
+      // Academic Holidays
+      match /holidays/{holidayId} {
+        allow read: if canAccessInstituteSync(instituteId);
+        allow write: if canAccessInstituteSync(instituteId) && isDocInstituteScoped(instituteId);
       }
     }
 
-    // --- Subscription & Licensing Collections (Managed exclusively by Cloudflare Worker Service Account) ---
-    // Subscriptions: Institute owner can read their active subscription doc; all writes strictly blocked for clients.
+    // ===============================================================
+    // Global Subscription & Licensing Collections
+    // Managed exclusively by Cloudflare Worker using Firebase Admin SDK
+    // ===============================================================
+
+    // Subscriptions: Institute owner can read their active subscription document; client writes denied
     match /subscriptions/{subId} {
-      allow read: if request.auth != null && (
-        resource == null || resource.data.instituteId == request.auth.uid
-      );
-      allow write: if false; // Only Cloudflare Worker with Service Account can mutate subscriptions
-    }
-
-    // Trial Records: Institute owner can view their trial status; writes are strictly server-only to prevent replay
-    match /subscription_trials/{trialId} {
-      allow read: if request.auth != null && (
-        resource == null || resource.data.instituteId == request.auth.uid
-      );
-      allow write: if false; // One trial per institute enforced by backend
-    }
-
-    // Payments: Institutes can read their payment records; writes are strictly server-only upon signature verification
-    match /subscription_payments/{paymentId} {
-      allow read: if request.auth != null && (
-        resource == null || resource.data.instituteId == request.auth.uid
-      );
+      allow read: if isResourceInstituteOwner();
       allow write: if false;
     }
 
-    // Audit logs: Internal to backend, strictly no client access
+    // Trial Records: Institute owner can view their trial status; client writes denied
+    match /subscription_trials/{trialId} {
+      allow read: if isResourceInstituteOwner();
+      allow write: if false;
+    }
+
+    // Payments: Institutes can read their verified payment records; client writes denied
+    match /subscription_payments/{paymentId} {
+      allow read: if isResourceInstituteOwner();
+      allow write: if false;
+    }
+
+    // Audit logs: Internal backend records; strictly no client access
     match /subscription_audit_logs/{logId} {
       allow read, write: if false;
     }
 
-    // Admin Users: Strictly server-only credentials & roles
+    // Admin Users: Backend credentials & roles; strictly no client access
     match /admin_users/{adminId} {
       allow read, write: if false;
     }
@@ -138,7 +351,15 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Default deny
+    // System Config: Allow read access for subscription plans (public/authenticated); client writes denied
+    match /system_config/plans {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
     match /{document=**} {
       allow read, write: if false;
     }

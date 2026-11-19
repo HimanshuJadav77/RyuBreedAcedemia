@@ -4,6 +4,21 @@ import '../security/app_logger.dart';
 import 'subscription_model.dart';
 import 'subscription_api_client.dart';
 
+/// Structured status of trial provisioning for an institute.
+class TrialProvisioningStatus {
+  final bool isPending;
+  final int retryCount;
+  final String? lastError;
+  final int? lastAttemptTimestamp;
+
+  const TrialProvisioningStatus({
+    required this.isPending,
+    this.retryCount = 0,
+    this.lastError,
+    this.lastAttemptTimestamp,
+  });
+}
+
 /// Centralized and secure subscription management service for RyuBreed Academia.
 /// Communicates with Cloudflare Worker Authoritative API and validates licenses.
 class SubscriptionService {
@@ -17,14 +32,27 @@ class SubscriptionService {
 
   static final SubscriptionService instance = SubscriptionService._();
 
-  final FirebaseFirestore? _customFirestore;
-  final SQLiteService? _customDb;
-  final SubscriptionApiClient _apiClient;
+  static const int maxTrialRetries = 10;
+  static const int trialRetryCooldownMs = 30000; // 30 seconds cooldown between retries
+
+  FirebaseFirestore? _customFirestore;
+  SQLiteService? _customDb;
+  SubscriptionApiClient _apiClient;
 
   FirebaseFirestore get firestore =>
       _customFirestore ?? FirebaseFirestore.instance;
   SQLiteService get _db => _customDb ?? SQLiteService();
   SubscriptionApiClient get apiClient => _apiClient;
+
+  void setDependenciesForTesting({
+    SubscriptionApiClient? apiClient,
+    FirebaseFirestore? firestore,
+    SQLiteService? dbService,
+  }) {
+    if (apiClient != null) _apiClient = apiClient;
+    if (firestore != null) _customFirestore = firestore;
+    if (dbService != null) _customDb = dbService;
+  }
 
   SubscriptionModel _current = const SubscriptionModel(
     instituteId: '',
@@ -34,10 +62,15 @@ class SubscriptionService {
 
   SubscriptionModel get current => _current;
 
+  void setCurrentForTesting(SubscriptionModel sub) {
+    _current = sub;
+  }
+
   /// Fetches and cryptographically/temporally verifies the active license.
-  /// 1. Tries authoritative Cloudflare Worker API.
-  /// 2. Falls back to Firestore `/institutes/{id}/license/current`.
-  /// 3. Falls back to local SQLite cache for offline display.
+  /// 1. Retries pending trial provisioning if previous attempt was disrupted.
+  /// 2. Tries authoritative Cloudflare Worker API.
+  /// 3. Falls back to Firestore `/institutes/{id}/license/current`.
+  /// 4. Falls back to local SQLite cache for offline display.
   Future<SubscriptionModel> fetchAndVerifyLicense(String instituteId) async {
     if (instituteId.isEmpty) {
       _current = const SubscriptionModel(
@@ -47,6 +80,9 @@ class SubscriptionService {
       );
       return _current;
     }
+
+    // Auto-retry pending trial provisioning on license verification / app startup
+    await checkAndRetryPendingTrial(instituteId);
 
     // 1. Authoritative Cloudflare Worker check
     try {
@@ -139,6 +175,54 @@ class SubscriptionService {
         await _cacheSubscriptionLocally(_current);
         return _current;
       }
+
+      // Check root institutes doc if subcollection /license/current is not yet created
+      final instDoc = await firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .get()
+          .timeout(const Duration(seconds: 10));
+
+      if (instDoc.exists && instDoc.data() != null) {
+        final data = instDoc.data()!;
+        final status = (data['subscriptionStatus'] as String? ?? 'inactive').toLowerCase();
+        final planId = (data['planTier'] as String? ?? data['plan'] as String? ?? 'free').toLowerCase();
+        final licenseKey = data['licenseKey'] as String?;
+        final isLifetime = data['isLifetime'] == true;
+
+        DateTime? validUntil;
+        if (data['expiryDate'] is Timestamp) {
+          validUntil = (data['expiryDate'] as Timestamp).toDate();
+        } else if (data['expiryDate'] is String) {
+          validUntil = DateTime.tryParse(data['expiryDate'] as String);
+        } else if (data['expiryDate'] is int) {
+          validUntil = DateTime.fromMillisecondsSinceEpoch(data['expiryDate'] as int);
+        }
+
+        PlanTier resolvedPlan = PlanTier.free;
+        if (planId.contains('smart') || planId == 'smart199' || planId == 'smart299' || isLifetime) {
+          resolvedPlan = PlanTier.smart199;
+        } else if (planId.contains('core') || planId == 'core99') {
+          resolvedPlan = PlanTier.core99;
+        }
+
+        final now = DateTime.now();
+        final isTemporallyValid = validUntil == null || now.isBefore(validUntil);
+        final isActive = status == 'active' || isLifetime;
+
+        if (isActive && isTemporallyValid) {
+          _current = SubscriptionModel(
+            instituteId: instituteId,
+            licenseKey: licenseKey,
+            plan: resolvedPlan,
+            status: 'active',
+            isTrial: false,
+            validUntil: validUntil,
+          );
+          await _cacheSubscriptionLocally(_current);
+          return _current;
+        }
+      }
     } catch (e) {
       AppLogger.info('Firestore license verification notice: $e');
     }
@@ -147,12 +231,83 @@ class SubscriptionService {
     return await _loadSubscriptionFromLocalCache(instituteId);
   }
 
-  /// Start 7-Day Automatic Trial via Worker Backend
+  /// Fetches current trial provisioning state from SQLite settings.
+  Future<TrialProvisioningStatus> getTrialProvisioningStatus(String instituteId) async {
+    if (instituteId.isEmpty) {
+      return const TrialProvisioningStatus(isPending: false);
+    }
+    final isPendingStr = await SQLiteService().getSetting('pending_trial_provisioning_$instituteId');
+    final countStr = await SQLiteService().getSetting('trial_retry_count_$instituteId');
+    final errStr = await SQLiteService().getSetting('trial_last_error_$instituteId');
+    final lastAttemptStr = await SQLiteService().getSetting('trial_last_retry_ts_$instituteId');
+
+    return TrialProvisioningStatus(
+      isPending: isPendingStr == 'true',
+      retryCount: int.tryParse(countStr ?? '0') ?? 0,
+      lastError: errStr,
+      lastAttemptTimestamp: int.tryParse(lastAttemptStr ?? '0'),
+    );
+  }
+
+  /// Start 7-Day Automatic Trial via Worker Backend with SQLite Retry Tracking (REG-IMPL-03)
   Future<bool> startTrial(String instituteId) async {
-    final result = await _apiClient.startTrial(instituteId);
-    if (result['success'] == true) {
-      await fetchAndVerifyLicense(instituteId);
-      return true;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    try {
+      final result = await _apiClient.startTrial(instituteId);
+      if (result['success'] == true) {
+        await SQLiteService().setSetting('pending_trial_provisioning_$instituteId', 'false');
+        await SQLiteService().setSetting('trial_retry_count_$instituteId', '0');
+        await SQLiteService().setSetting('trial_last_error_$instituteId', '');
+        await SQLiteService().setSetting('trial_last_retry_ts_$instituteId', nowMs.toString());
+        await fetchAndVerifyLicense(instituteId);
+        return true;
+      } else {
+        final msg = result['message']?.toString() ?? 'Trial provisioning failed on Worker';
+        await SQLiteService().setSetting('trial_last_error_$instituteId', msg);
+      }
+    } catch (e) {
+      AppLogger.warning('SubscriptionService.startTrial failed for $instituteId', e);
+      await SQLiteService().setSetting('trial_last_error_$instituteId', e.toString());
+    }
+
+    // Record failure state and increment bounded retry count
+    await SQLiteService().setSetting('pending_trial_provisioning_$instituteId', 'true');
+    await SQLiteService().setSetting('trial_last_retry_ts_$instituteId', nowMs.toString());
+    final currentCountStr = await SQLiteService().getSetting('trial_retry_count_$instituteId');
+    final count = (int.tryParse(currentCountStr ?? '0') ?? 0) + 1;
+    await SQLiteService().setSetting('trial_retry_count_$instituteId', count.toString());
+    return false;
+  }
+
+  /// Backward-compatible alias for [checkAndRetryPendingTrial]
+  Future<bool> retryPendingTrialIfNeeded(String instituteId, {bool force = false}) async {
+    return await checkAndRetryPendingTrial(instituteId, force: force);
+  }
+
+  /// Retries pending trial provisioning with retry bounds, cooldown, and visible state tracking.
+  Future<bool> checkAndRetryPendingTrial(String instituteId, {bool force = false}) async {
+    if (instituteId.isEmpty) return false;
+    try {
+      final status = await getTrialProvisioningStatus(instituteId);
+      if (!status.isPending) return false;
+
+      // Check retry bounds
+      if (!force && status.retryCount >= maxTrialRetries) {
+        AppLogger.warning('Trial provisioning reached max retry bounds ($maxTrialRetries) for $instituteId.');
+        return false;
+      }
+
+      // Check cooldown (30 seconds)
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (!force && status.lastAttemptTimestamp != null && (nowMs - status.lastAttemptTimestamp!) < trialRetryCooldownMs) {
+        AppLogger.info('Trial provisioning retry throttled by cooldown (${(nowMs - status.lastAttemptTimestamp!) ~/ 1000}s / 30s).');
+        return false;
+      }
+
+      AppLogger.info('Retrying pending trial provisioning for institute $instituteId (attempt ${status.retryCount + 1})...');
+      return await startTrial(instituteId);
+    } catch (e) {
+      AppLogger.warning('Error while retrying pending trial provisioning', e);
     }
     return false;
   }
@@ -314,9 +469,9 @@ class SubscriptionService {
 
         // 1. Anti-Tamper Check: verify SQLite signature
         PlanTier plan = PlanTier.free;
-        if (tierName == 'smart199') {
+        if (tierName == 'smart199' || tierName == 'smart299' || tierName == 'smart') {
           plan = PlanTier.smart199;
-        } else if (tierName == 'core99') {
+        } else if (tierName == 'core99' || tierName == 'core') {
           plan = PlanTier.core99;
         }
 

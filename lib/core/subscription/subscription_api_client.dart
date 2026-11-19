@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:firebase_auth/firebase_auth.dart';
@@ -10,7 +11,7 @@ class SubscriptionApiClient {
       : _baseUrl = (baseUrl ??
                 const String.fromEnvironment(
                   'SUBSCRIPTION_API_URL',
-                  defaultValue: 'https://ryubreed-subscription-api.workers.dev',
+                  defaultValue: 'https://ryubreed-cloudflare-worker.bigbhai1wr.workers.dev',
                 ))
             .replaceAll(RegExp(r'/+$'), ''),
         _client = client ?? http.Client();
@@ -43,8 +44,29 @@ class SubscriptionApiClient {
     return headers;
   }
 
+  Map<String, dynamic> _formatError(dynamic e) {
+    final errStr = e.toString();
+    final isNetworkOrDns = errStr.contains('SocketException') ||
+        errStr.contains('Failed host lookup') ||
+        errStr.contains('Connection refused') ||
+        errStr.contains('Network is unreachable') ||
+        errStr.contains('ClientException') ||
+        errStr.contains('TimeoutException');
+
+    final message = isNetworkOrDns
+        ? 'Subscription server is offline or unreachable. Please check your internet connection or use the 7-day free trial.'
+        : 'Subscription service error: $errStr';
+
+    return {
+      'success': false,
+      'configured': false,
+      'isNetworkError': isNetworkOrDns,
+      'error': {'message': message},
+    };
+  }
+
   Future<SubscriptionModel?> fetchStatus(String instituteId) async {
-    if (_baseUrl.isEmpty || _baseUrl.contains('workers.dev') && !kReleaseMode && false) {
+    if (_baseUrl.isEmpty || (_baseUrl.contains('workers.dev') && !kReleaseMode && false)) {
       return null;
     }
 
@@ -72,46 +94,99 @@ class SubscriptionApiClient {
     try {
       final headers = await _getAuthHeaders();
       final uri = Uri.parse('$_baseUrl/subscription/start-trial');
-      final res = await _client.post(uri, headers: headers).timeout(const Duration(seconds: 12));
+      final res = await _client.post(
+        uri,
+        headers: headers,
+        body: jsonEncode({'instituteId': instituteId}),
+      ).timeout(const Duration(seconds: 12));
 
-      final body = jsonDecode(res.body) as Map<String, dynamic>;
-      return body;
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        return body;
+      } else {
+        try {
+          return jsonDecode(res.body) as Map<String, dynamic>;
+        } catch (_) {
+          return {
+            'success': false,
+            'configured': false,
+            'error': {'message': 'Subscription server returned error status (${res.statusCode})'},
+          };
+        }
+      }
     } catch (e) {
-      AppLogger.error('SubscriptionApiClient.startTrial error', e);
-      return {'success': false, 'error': {'message': e.toString()}};
+      AppLogger.warning('SubscriptionApiClient.startTrial failed: $e');
+      return _formatError(e);
     }
   }
 
   Future<List<Map<String, dynamic>>> fetchPlans() async {
+    // 1. Attempt retrieval from Worker API
     try {
       final uri = Uri.parse('$_baseUrl/subscription/plans');
-      final res = await _client.get(uri).timeout(const Duration(seconds: 8));
+      final res = await _client.get(uri).timeout(const Duration(seconds: 5));
 
       if (res.statusCode == 200) {
         final body = jsonDecode(res.body) as Map<String, dynamic>;
         if (body['success'] == true && body['plans'] is List) {
-          return (body['plans'] as List).cast<Map<String, dynamic>>();
+          final plansList = (body['plans'] as List).cast<Map<String, dynamic>>();
+          if (plansList.isNotEmpty) {
+            return plansList;
+          }
         }
       }
     } catch (e) {
-      AppLogger.info('SubscriptionApiClient.fetchPlans notice: $e');
+      AppLogger.info('SubscriptionApiClient.fetchPlans worker notice: $e');
     }
+
+    // 2. Direct Firestore fallback (handles local dev, offline mode, or worker domain DNS propagation)
+    try {
+      final snapshot = await FirebaseFirestore.instance.doc('system_config/plans').get();
+      if (snapshot.exists) {
+        final data = snapshot.data();
+        if (data != null && data['plans'] is List) {
+          final rawPlans = data['plans'] as List;
+          return rawPlans.map((item) {
+            if (item is Map) {
+              return Map<String, dynamic>.from(item);
+            }
+            return <String, dynamic>{};
+          }).where((p) => p.isNotEmpty).toList();
+        }
+      }
+    } catch (e) {
+      AppLogger.warning('SubscriptionApiClient.fetchPlans Firestore fallback notice: $e');
+    }
+
     return [];
   }
 
-  Future<Map<String, dynamic>> createOrder(String instituteId, String planId) async {
+  Future<Map<String, dynamic>> createOrder(String instituteId, String planId, {bool isAnnual = false}) async {
     try {
       final headers = await _getAuthHeaders();
       final uri = Uri.parse('$_baseUrl/subscription/create-order');
       final res = await _client.post(
         uri,
         headers: headers,
-        body: jsonEncode({'planId': planId}),
+        body: jsonEncode({'planId': planId, 'isAnnual': isAnnual}),
       ).timeout(const Duration(seconds: 12));
 
-      return jsonDecode(res.body) as Map<String, dynamic>;
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return jsonDecode(res.body) as Map<String, dynamic>;
+      } else {
+        try {
+          return jsonDecode(res.body) as Map<String, dynamic>;
+        } catch (_) {
+          return {
+            'success': false,
+            'configured': false,
+            'error': {'message': 'Subscription server returned error status (${res.statusCode})'},
+          };
+        }
+      }
     } catch (e) {
-      return {'success': false, 'error': {'message': e.toString()}};
+      AppLogger.warning('SubscriptionApiClient.createOrder failed: $e');
+      return _formatError(e);
     }
   }
 
@@ -136,9 +211,22 @@ class SubscriptionApiClient {
         }),
       ).timeout(const Duration(seconds: 15));
 
-      return jsonDecode(res.body) as Map<String, dynamic>;
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return jsonDecode(res.body) as Map<String, dynamic>;
+      } else {
+        try {
+          return jsonDecode(res.body) as Map<String, dynamic>;
+        } catch (_) {
+          return {
+            'success': false,
+            'configured': false,
+            'error': {'message': 'Payment verification failed with status code ${res.statusCode}'},
+          };
+        }
+      }
     } catch (e) {
-      return {'success': false, 'error': {'message': e.toString()}};
+      AppLogger.warning('SubscriptionApiClient.verifyPayment failed: $e');
+      return _formatError(e);
     }
   }
 }

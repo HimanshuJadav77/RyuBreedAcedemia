@@ -114,6 +114,7 @@ class AppState extends ChangeNotifier {
     }
     _isLoggedIn = true;
     notifyListeners();
+    SQLiteService().ensureInstituteExists(id, name: _instituteName, email: _instituteEmail);
     loadDataFromLocalSQLite();
   }
 

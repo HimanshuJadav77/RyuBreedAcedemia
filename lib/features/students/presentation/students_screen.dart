@@ -7,7 +7,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
-import 'package:file_selector/file_selector.dart';
+import '../../../services/file_export_service.dart';
 import 'student_form_sheet.dart';
 import 'student_details_screen.dart';
 import 'multi_student_form_sheet.dart';
@@ -80,24 +80,16 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
 
     try {
       final bytes = StudentExcelService.exportStudentsToExcel(students);
-      const typeGroup = XTypeGroup(
-        label: 'Excel Files',
-        extensions: ['xlsx'],
-      );
+      final filename = 'students_roster_${DateTime.now().toIso8601String().split('T').first}.xlsx';
 
-      final saveLocation = await getSaveLocation(
-        suggestedName: 'students_roster_${DateTime.now().toIso8601String().split('T').first}.xlsx',
-        acceptedTypeGroups: [typeGroup],
-      );
-
-      if (saveLocation == null) return;
-
-      final xFile = XFile.fromData(
-        bytes,
-        name: 'students_roster.xlsx',
+      final saved = await FileExportService.saveOrShareFile(
+        bytes: bytes,
+        filename: filename,
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        shareSubject: 'Students Roster',
       );
-      await xFile.saveTo(saveLocation.path);
+
+      if (!saved) return;
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

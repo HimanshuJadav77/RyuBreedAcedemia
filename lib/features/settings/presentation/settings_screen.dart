@@ -1,16 +1,21 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
+import '../../../routes/app_routes.dart';
 import '../../../state/app_state.dart';
 import '../../../sync/sync_manager.dart';
 import '../../../theme/app_theme.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../services/backup_service.dart';
 import '../../../screens/pricing_tier_modal.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_service.dart';
 
 /// Clean Material 3 Settings & Backups Screen.
 /// Google Classroom simplicity:
@@ -29,6 +34,178 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _isSyncing = false;
   bool _isRestoringCloud = false;
+  bool _isCheckingEmail = false;
+  bool _isResendingEmail = false;
+  int _emailCooldownSeconds = 0;
+  Timer? _emailCooldownTimer;
+
+  User? get _currentUser {
+    try {
+      return FirebaseAuth.instance.currentUser;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshSubscription();
+      _checkEmailSilently();
+    });
+  }
+
+  @override
+  void dispose() {
+    _emailCooldownTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _checkEmailSilently() async {
+    final user = _currentUser;
+    if (user != null && !user.emailVerified) {
+      try {
+        await user.reload();
+        if (mounted) setState(() {});
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _checkEmailVerificationStatus() async {
+    final user = _currentUser;
+    if (user == null) return;
+
+    setState(() => _isCheckingEmail = true);
+    try {
+      await user.reload();
+      final refreshed = _currentUser;
+      if (!mounted) return;
+      setState(() => _isCheckingEmail = false);
+
+      if (refreshed != null && refreshed.emailVerified) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.success,
+            content: Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Email verified successfully! All cloud services are active.'),
+                ),
+              ],
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.warning,
+            content: Row(
+              children: [
+                const Icon(Icons.info_outline_rounded, color: Colors.white, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Email not verified yet. Please click the link sent to ${user.email ?? "your inbox"}.',
+                  ),
+                ),
+              ],
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isCheckingEmail = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.error,
+            content: Text('Could not refresh verification status: $e'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _resendVerificationEmail() async {
+    if (_emailCooldownSeconds > 0 || _isResendingEmail) return;
+    final user = _currentUser;
+    if (user == null) return;
+
+    setState(() => _isResendingEmail = true);
+    try {
+      await user.sendEmailVerification();
+      if (!mounted) return;
+      setState(() {
+        _isResendingEmail = false;
+        _emailCooldownSeconds = 60;
+      });
+
+      _emailCooldownTimer?.cancel();
+      _emailCooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!mounted) {
+          timer.cancel();
+          return;
+        }
+        setState(() {
+          if (_emailCooldownSeconds > 0) {
+            _emailCooldownSeconds--;
+          } else {
+            timer.cancel();
+          }
+        });
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.accent,
+          content: Row(
+            children: [
+              const Icon(Icons.mark_email_read_outlined, color: Colors.white, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text('Verification link sent to ${user.email}. Check inbox & spam folder.'),
+              ),
+            ],
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isResendingEmail = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.error,
+            content: Text('Failed to send verification email: $e'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _refreshSubscription() async {
+    final state = ref.read(appStateProvider);
+    final instituteId = state.instituteId.isNotEmpty
+        ? state.instituteId
+        : (_currentUser?.uid ?? '');
+    if (instituteId.isNotEmpty) {
+      try {
+        final sub = await SubscriptionService.instance.fetchAndVerifyLicense(instituteId);
+        state.setPlan(sub.plan);
+        if (sub.licenseKey != null && sub.licenseKey!.isNotEmpty) {
+          state.activateSmartLicense(sub.plan.name, sub.licenseKey!);
+        }
+        ref.read(subscriptionProvider.notifier).refresh();
+      } catch (_) {}
+    }
+  }
 
   void _showEditProfileDialog(BuildContext context, AppState state) {
     final nameCtrl = TextEditingController(text: state.instituteName);
@@ -108,7 +285,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final instituteId = state.instituteId.isNotEmpty
           ? state.instituteId
-          : (FirebaseAuth.instance.currentUser?.uid ?? '');
+          : (_currentUser?.uid ?? '');
       if (instituteId.isEmpty) {
         messenger.showSnackBar(
           const SnackBar(
@@ -122,17 +299,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
       final result = await SyncManager().performSync(instituteId, force: true);
       await state.refreshPendingChangesCount();
-
-      if (result.recordsPulled > 0) {
-        ref.invalidate(studentsProvider);
-        ref.invalidate(batchesProvider);
-        ref.invalidate(attendanceRecordsProvider);
-        ref.invalidate(feeStructuresProvider);
-        ref.invalidate(feePaymentsProvider);
-        ref.invalidate(homeworksProvider);
-        ref.invalidate(testsProvider);
-        ref.invalidate(noticesProvider);
-      }
+      await state.loadDataFromLocalSQLite();
+      invalidateAllAcademicProviders(ref);
+      await _refreshSubscription();
 
       final color = result.status == SyncStatus.error
           ? AppColors.error
@@ -174,7 +343,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final instituteId = state.instituteId.isNotEmpty
           ? state.instituteId
-          : (FirebaseAuth.instance.currentUser?.uid ?? '');
+          : (_currentUser?.uid ?? '');
       if (instituteId.isEmpty) {
         messenger.showSnackBar(
           const SnackBar(
@@ -188,16 +357,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
       final result = await SyncManager().pullInitialDataFromCloud(instituteId);
       await state.refreshPendingChangesCount();
+      await state.loadDataFromLocalSQLite();
 
       // Invalidate all providers so restored data appears immediately across the entire app
-      ref.invalidate(studentsProvider);
-      ref.invalidate(batchesProvider);
-      ref.invalidate(attendanceRecordsProvider);
-      ref.invalidate(feeStructuresProvider);
-      ref.invalidate(feePaymentsProvider);
-      ref.invalidate(homeworksProvider);
-      ref.invalidate(testsProvider);
-      ref.invalidate(noticesProvider);
+      invalidateAllAcademicProviders(ref);
+      await _refreshSubscription();
 
       final color = result.status == SyncStatus.error
           ? AppColors.error
@@ -410,9 +574,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     final state = ref.watch(appStateProvider);
     final activePlan = state.activePlan;
+    final sub = ref.watch(subscriptionProvider);
 
     final batches = ref.watch(batchesProvider).valueOrNull ?? [];
     final students = (ref.watch(studentsProvider).valueOrNull ?? []).where((s) => s.isActive).toList();
+
+    final user = _currentUser;
+    final isMockUser = state.instituteId.startsWith('mock-');
+    final isEmailVerified = user == null || user.emailVerified || isMockUser;
+    final displayEmail = state.instituteEmail.isNotEmpty ? state.instituteEmail : (user?.email ?? 'academia@ryubreed.com');
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -465,12 +635,51 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               ),
                             ),
                             const SizedBox(height: 2),
-                            Text(
-                              state.instituteEmail.isNotEmpty ? state.instituteEmail : 'academia@ryubreed.com',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: textSecondary,
-                              ),
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    displayEmail,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: textSecondary,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                if (user != null && !isMockUser) ...[
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: (isEmailVerified ? AppColors.success : AppColors.warning).withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: (isEmailVerified ? AppColors.success : AppColors.warning).withValues(alpha: 0.3),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          isEmailVerified ? Icons.verified_rounded : Icons.warning_amber_rounded,
+                                          size: 11,
+                                          color: isEmailVerified ? AppColors.success : AppColors.warning,
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          isEmailVerified ? 'Verified' : 'Unverified',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: isEmailVerified ? AppColors.success : AppColors.warning,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                             const SizedBox(height: 6),
                             Wrap(
@@ -506,6 +715,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
           ),
+          if (!isEmailVerified && !isMockUser) ...[
+            const SizedBox(height: 12),
+            _buildEmailVerificationCard(context, user, state, isDark, surfaceColor, borderColor, textPrimary, textSecondary),
+          ],
           const SizedBox(height: 20),
 
           // Section B: Subscription Status
@@ -640,7 +853,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         runSpacing: 4,
                         children: [
                           Text(
-                            'Students: ${students.length}/${state.maxStudents}',
+                            state.isSmartTier
+                                ? 'Students: ${students.length} (Unlimited)'
+                                : 'Students: ${students.length}/${state.maxStudents}',
                             style: TextStyle(fontSize: 13, color: textSecondary),
                           ),
                           Text(
@@ -648,15 +863,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             style: TextStyle(fontSize: 13, color: textSecondary),
                           ),
                           Text(
-                            'Batches: ${batches.length}/${state.maxBatches}',
+                            state.isSmartTier
+                                ? 'Batches: ${batches.length} (Unlimited)'
+                                : 'Batches: ${batches.length}/${state.maxBatches}',
                             style: TextStyle(fontSize: 13, color: textSecondary),
                           ),
                         ],
                       ),
-                      if (state.licenseKey != null && state.licenseKey!.isNotEmpty) ...[
+                      if (sub.validUntil != null) ...[
                         const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            const Icon(Icons.event_available_rounded, size: 15, color: Color(0xFF16A34A)),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Valid until: ${DateFormat('dd MMM yyyy').format(sub.validUntil!)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF16A34A),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      if ((state.licenseKey != null && state.licenseKey!.isNotEmpty) || (sub.licenseKey != null && sub.licenseKey!.isNotEmpty)) ...[
+                        const SizedBox(height: 6),
                         Text(
-                          'License: ${state.licenseKey}',
+                          'License: ${state.licenseKey ?? sub.licenseKey}',
                           style: TextStyle(
                             fontSize: 11,
                             fontFamily: 'monospace',
@@ -794,12 +1028,49 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               side: BorderSide(color: borderColor),
             ),
             color: surfaceColor,
-            child: ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              leading: const Icon(Icons.logout, color: AppColors.error),
-              title: const Text('Sign Out', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.w600)),
-              subtitle: const Text('Keep local data safe'),
-              onTap: () => _confirmSignOut(context, state),
+            child: Column(
+              children: [
+                if (user != null && !isMockUser) ...[
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                    leading: Icon(
+                      isEmailVerified ? Icons.mark_email_read_rounded : Icons.mark_email_unread_rounded,
+                      color: isEmailVerified ? AppColors.success : AppColors.warning,
+                    ),
+                    title: const Text('Email Verification', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                    subtitle: Text(
+                      isEmailVerified
+                          ? '${user.email ?? displayEmail} • Verified'
+                          : '${user.email ?? displayEmail} • Unverified (Action Required)',
+                      style: TextStyle(fontSize: 12, color: textSecondary),
+                    ),
+                    trailing: isEmailVerified
+                        ? const Icon(Icons.check_circle_rounded, color: AppColors.success, size: 20)
+                        : FilledButton.tonal(
+                            onPressed: (_isResendingEmail || _emailCooldownSeconds > 0)
+                                ? null
+                                : _resendVerificationEmail,
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                            ),
+                            child: Text(
+                              _emailCooldownSeconds > 0 ? '${_emailCooldownSeconds}s' : 'Verify',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                    onTap: isEmailVerified ? null : () => context.push(AppRoutes.verifyEmail),
+                  ),
+                  Divider(height: 1, indent: 16, endIndent: 16, color: borderColor),
+                ],
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  leading: const Icon(Icons.logout, color: AppColors.error),
+                  title: const Text('Sign Out', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.w600)),
+                  subtitle: const Text('Keep local data safe'),
+                  onTap: () => _confirmSignOut(context, state),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 32),
@@ -828,6 +1099,146 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildEmailVerificationCard(
+    BuildContext context,
+    User user,
+    AppState state,
+    bool isDark,
+    Color surfaceColor,
+    Color borderColor,
+    Color textPrimary,
+    Color textSecondary,
+  ) {
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: AppColors.warning.withValues(alpha: 0.4)),
+      ),
+      color: AppColors.warning.withValues(alpha: isDark ? 0.08 : 0.05),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.warning.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.mark_email_unread_rounded,
+                    color: AppColors.warning,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Email Not Verified',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        user.email ?? state.instituteEmail,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Your account email is unverified. Under Firebase security policies, cloud sync, automated backups, and multi-device access require verified email ownership.',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: textSecondary,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: (_isResendingEmail || _emailCooldownSeconds > 0)
+                      ? null
+                      : _resendVerificationEmail,
+                  icon: _isResendingEmail
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.send_rounded, size: 14),
+                  label: Text(
+                    _emailCooldownSeconds > 0
+                        ? 'Resend (${_emailCooldownSeconds}s)'
+                        : 'Send Verification Link',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.warning,
+                    foregroundColor: Colors.black87,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _isCheckingEmail ? null : _checkEmailVerificationStatus,
+                  icon: _isCheckingEmail
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 14),
+                  label: Text(
+                    _isCheckingEmail ? 'Checking...' : "I've Verified",
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: textPrimary,
+                    side: BorderSide(color: borderColor),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => context.push(AppRoutes.verifyEmail),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 13),
+                  label: const Text(
+                    'Full Verification Page',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

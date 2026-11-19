@@ -2,6 +2,27 @@ import 'package:sqflite/sqflite.dart';
 import '../database/sqlite_service.dart';
 import '../core/security/app_logger.dart';
 
+/// Modes for restoring backups into SQLite.
+enum BackupRestoreMode {
+  /// Upserts records from the backup into existing database state without wiping unmentioned rows.
+  merge,
+
+  /// Clears existing data for the institute across all 13 tables before importing the backup.
+  replace,
+}
+
+/// Explicit exception thrown when backup export fails to query a required table.
+class BackupExportException implements Exception {
+  final String message;
+  final String table;
+  final dynamic cause;
+
+  const BackupExportException(this.message, this.table, [this.cause]);
+
+  @override
+  String toString() => 'BackupExportException: $message';
+}
+
 /// Result object for backup import operations.
 class BackupImportResult {
   final bool success;
@@ -28,15 +49,15 @@ class BackupService {
   final SQLiteService _dbService = SQLiteService();
 
   static const List<String> exportTables = [
-    'Students',
     'Batches',
+    'Students',
     'FeeStructures',
     'FeePayments',
     'AttendanceRecords',
     'Homework',
+    'HomeworkSubmissions',
     'Tests',
     'Notices',
-    'HomeworkSubmissions',
     'StudyMaterials',
     'Chapters',
     'LessonPlans',
@@ -73,9 +94,8 @@ class BackupService {
         stats[table] = rows.length;
         totalCount += rows.length;
       } catch (e) {
-        AppLogger.warning('Backup export notice for $table: $e');
-        tableData[table] = [];
-        stats[table] = 0;
+        AppLogger.error('Critical: Backup export failed to query required table "$table": $e');
+        throw BackupExportException('Failed to export required table "$table": $e', table, e);
       }
     }
 
@@ -111,9 +131,11 @@ class BackupService {
 
   /// Restores database state from a backup JSON map.
   /// Executes inside an atomic SQLite transaction to guarantee data integrity.
+  /// Supports [BackupRestoreMode.merge] (upserting rows) and [BackupRestoreMode.replace] (wiping institute data first).
   Future<BackupImportResult> importFullBackup(
     Map<String, dynamic> backupData, {
     required String instituteId,
+    BackupRestoreMode mode = BackupRestoreMode.merge,
   }) async {
     final rawData = backupData['data'];
     if (rawData == null || rawData is! Map) {
@@ -129,6 +151,30 @@ class BackupService {
 
     try {
       await db.transaction((txn) async {
+        // Ensure instituteId key is present in Settings to maintain foreign key integrity
+        if (instituteId.isNotEmpty) {
+          final instName = (backupData['institute'] is Map && backupData['institute']['name'] != null)
+              ? backupData['institute']['name'].toString()
+              : 'Institute';
+          await txn.insert(
+            'Settings',
+            {
+              'key': instituteId,
+              'value': instName,
+              'lastUpdated': DateTime.now().millisecondsSinceEpoch,
+            },
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+        }
+
+        // In replace mode, delete existing institute records in reverse foreign-key order
+        if (mode == BackupRestoreMode.replace && instituteId.isNotEmpty) {
+          final reverseTables = exportTables.reversed.toList();
+          for (final table in reverseTables) {
+            await txn.delete(table, where: 'instituteId = ?', whereArgs: [instituteId]);
+          }
+        }
+
         // 1. Process standard tables
         for (final table in exportTables) {
           final rows = rawData[table];
@@ -144,7 +190,7 @@ class BackupService {
           int countForTable = 0;
           for (final rawRow in rows) {
             if (rawRow is! Map) continue;
-            final sanitized = <String, dynamic>{};
+            var sanitized = <String, dynamic>{};
             for (final entry in rawRow.entries) {
               final col = entry.key.toString();
               if (validCols.contains(col)) {
@@ -166,6 +212,8 @@ class BackupService {
             if (validCols.contains('lastModified')) {
               sanitized['lastModified'] = DateTime.now().millisecondsSinceEpoch;
             }
+
+            sanitized = SQLiteService.normalizeRowForTable(table, sanitized);
 
             await txn.insert(
               table,

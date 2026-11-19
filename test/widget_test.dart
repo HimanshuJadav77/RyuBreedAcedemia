@@ -19,6 +19,6 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify Login Screen is displayed
-    expect(find.text('Institute Portal'), findsOneWidget);
+    expect(find.text('Institute Login'), findsOneWidget);
   });
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import 'package:flutter/foundation.dart';
 import 'platform/database_factory_provider.dart';
@@ -10,6 +11,7 @@ class SQLiteService {
   SQLiteService._internal();
 
   Database? _database;
+  String? activeInstituteId;
   static bool _factoryInitialized = false;
 
   /// Ensures the platform database factory is assigned only once across the application lifecycle.
@@ -32,6 +34,12 @@ class SQLiteService {
   @visibleForTesting
   void setDatabaseForTesting(Database? db) {
     _database = db;
+  }
+
+  @visibleForTesting
+  Future<void> createAllTablesForTesting(Database db) async {
+    await _onCreate(db, 6);
+    await _createIndexes(db);
   }
 
   Future<Database> _initDatabase() async {
@@ -157,7 +165,7 @@ class SQLiteService {
         feePaid REAL DEFAULT 0 CHECK (feePaid >= 0),
         feeDuePaise INTEGER DEFAULT 0 CHECK (feeDuePaise >= 0),
         feePaidPaise INTEGER DEFAULT 0 CHECK (feePaidPaise >= 0),
-        status TEXT DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'graduated', 'transferred')),
+        status TEXT DEFAULT 'active' CHECK (lower(status) IN ('active', 'inactive', 'graduated', 'transferred')),
         admissionDate INTEGER NOT NULL,
         attendanceToday TEXT DEFAULT 'Present',
         avatarUrl TEXT,
@@ -219,7 +227,7 @@ class SQLiteService {
         totalMarks INTEGER DEFAULT 100 CHECK (totalMarks > 0),
         avgScore REAL DEFAULT 0 CHECK (avgScore >= 0 AND avgScore <= totalMarks),
         topPerformer TEXT,
-        status TEXT DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'completed', 'cancelled')),
+        status TEXT DEFAULT 'scheduled' CHECK (lower(status) IN ('scheduled', 'completed', 'cancelled')),
         syncStatus INTEGER DEFAULT 0 CHECK (syncStatus IN (0, 1)),
         lastModified INTEGER NOT NULL,
         FOREIGN KEY (instituteId) REFERENCES Settings(key) ON DELETE CASCADE
@@ -254,7 +262,7 @@ class SQLiteService {
         batchName TEXT NOT NULL,
         amount REAL NOT NULL CHECK (amount >= 0),
         amountPaise INTEGER DEFAULT 0 CHECK (amountPaise >= 0),
-        frequency TEXT NOT NULL CHECK (frequency IN ('monthly', 'quarterly', 'annually', 'one-time')),
+        frequency TEXT NOT NULL CHECK (lower(frequency) IN ('monthly', 'quarterly', 'annually', 'one-time')),
         dueDay INTEGER NOT NULL CHECK (dueDay >= 1 AND dueDay <= 31),
         description TEXT,
         isActive INTEGER DEFAULT 1 CHECK (isActive IN (0, 1)),
@@ -274,12 +282,12 @@ class SQLiteService {
         batch TEXT NOT NULL,
         amount REAL NOT NULL CHECK (amount > 0),
         amountPaise INTEGER DEFAULT 0 CHECK (amountPaise >= 0),
-        paymentMethod TEXT NOT NULL CHECK (paymentMethod IN ('cash', 'upi', 'card', 'bank_transfer', 'razorpay', 'other')),
+        paymentMethod TEXT NOT NULL CHECK (lower(paymentMethod) IN ('cash', 'upi', 'card', 'bank_transfer', 'razorpay', 'other')),
         receiptNo TEXT NOT NULL,
         paymentDate INTEGER NOT NULL,
         notes TEXT,
         receiptUrl TEXT,
-        status TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'failed', 'refunded')),
+        status TEXT DEFAULT 'pending' CHECK (lower(status) IN ('pending', 'completed', 'success', 'failed', 'refunded')),
         gatewayTxnId TEXT,
         razorpayOrderId TEXT,
         razorpayPaymentId TEXT,
@@ -321,7 +329,7 @@ class SQLiteService {
         batch TEXT NOT NULL,
         submittedAt INTEGER NOT NULL,
         attachmentPaths TEXT,
-        status TEXT DEFAULT 'submitted' CHECK (status IN ('submitted', 'graded', 'late', 'missing')),
+        status TEXT DEFAULT 'submitted' CHECK (lower(status) IN ('submitted', 'graded', 'late', 'missing')),
         marks REAL CHECK (marks >= 0),
         feedback TEXT,
         gradedBy TEXT,
@@ -391,7 +399,7 @@ class SQLiteService {
         assessment TEXT,
         plannedDate INTEGER NOT NULL,
         durationMinutes INTEGER DEFAULT 60 CHECK (durationMinutes > 0),
-        status TEXT DEFAULT 'planned' CHECK (status IN ('planned', 'completed', 'cancelled')),
+        status TEXT DEFAULT 'planned' CHECK (lower(status) IN ('planned', 'completed', 'cancelled')),
         createdBy TEXT NOT NULL,
         createdAt INTEGER NOT NULL,
         syncStatus INTEGER DEFAULT 0 CHECK (syncStatus IN (0, 1)),
@@ -648,15 +656,256 @@ class SQLiteService {
 
   // --- Utility Methods ---
   
+  /// Normalizes row data against SQLite CHECK constraints, case sensitivity,
+  /// numeric bounds, and boolean integer encodings before database writes.
+  static Map<String, dynamic> normalizeRowForTable(String table, Map<String, dynamic> input) {
+    final map = Map<String, dynamic>.from(input);
+
+    switch (table) {
+      case 'Students':
+        if (map.containsKey('status') && map['status'] != null) {
+          final s = map['status'].toString().trim().toLowerCase();
+          if (const {'active', 'inactive', 'graduated', 'transferred'}.contains(s)) {
+            map['status'] = s;
+          } else {
+            map['status'] = 'active';
+          }
+        }
+        if (map.containsKey('attendancePct') && map['attendancePct'] is num) {
+          final num val = map['attendancePct'] as num;
+          map['attendancePct'] = val.clamp(0.0, 100.0);
+        }
+        if (map.containsKey('feeDue') && map['feeDue'] is num) {
+          final num val = map['feeDue'] as num;
+          map['feeDue'] = val < 0 ? 0.0 : val;
+        }
+        if (map.containsKey('feePaid') && map['feePaid'] is num) {
+          final num val = map['feePaid'] as num;
+          map['feePaid'] = val < 0 ? 0.0 : val;
+        }
+        if (map.containsKey('feeDuePaise') && map['feeDuePaise'] is num) {
+          final num val = map['feeDuePaise'] as num;
+          map['feeDuePaise'] = val < 0 ? 0 : val.toInt();
+        }
+        if (map.containsKey('feePaidPaise') && map['feePaidPaise'] is num) {
+          final num val = map['feePaidPaise'] as num;
+          map['feePaidPaise'] = val < 0 ? 0 : val.toInt();
+        }
+        break;
+
+      case 'Batches':
+        if (map.containsKey('capacity') && map['capacity'] is num) {
+          final num val = map['capacity'] as num;
+          map['capacity'] = val <= 0 ? 30 : val.toInt();
+        }
+        if (map.containsKey('enrolled') && map['enrolled'] is num) {
+          final num val = map['enrolled'] as num;
+          map['enrolled'] = val < 0 ? 0 : val.toInt();
+        }
+        break;
+
+      case 'Tests':
+        if (map.containsKey('status') && map['status'] != null) {
+          final s = map['status'].toString().trim().toLowerCase();
+          if (const {'scheduled', 'completed', 'cancelled'}.contains(s)) {
+            map['status'] = s;
+          } else {
+            map['status'] = 'scheduled';
+          }
+        }
+        if (map.containsKey('totalMarks') && map['totalMarks'] is num) {
+          final num val = map['totalMarks'] as num;
+          map['totalMarks'] = val <= 0 ? 100 : val.toInt();
+        }
+        if (map.containsKey('avgScore') && map['avgScore'] is num) {
+          final num val = map['avgScore'] as num;
+          final total = (map['totalMarks'] as num?)?.toDouble() ?? 100.0;
+          map['avgScore'] = val < 0 ? 0.0 : (val > total ? total : val.toDouble());
+        }
+        break;
+
+      case 'FeeStructures':
+        if (map.containsKey('frequency') && map['frequency'] != null) {
+          final s = map['frequency'].toString().trim().toLowerCase();
+          if (const {'monthly', 'quarterly', 'annually', 'one-time'}.contains(s)) {
+            map['frequency'] = s;
+          } else {
+            map['frequency'] = 'monthly';
+          }
+        }
+        if (map.containsKey('amount') && map['amount'] is num) {
+          final num val = map['amount'] as num;
+          map['amount'] = val < 0 ? 0.0 : val.toDouble();
+        }
+        if (map.containsKey('amountPaise') && map['amountPaise'] is num) {
+          final num val = map['amountPaise'] as num;
+          map['amountPaise'] = val < 0 ? 0 : val.toInt();
+        }
+        if (map.containsKey('dueDay') && map['dueDay'] is num) {
+          final num val = map['dueDay'] as num;
+          map['dueDay'] = val < 1 ? 1 : (val > 31 ? 31 : val.toInt());
+        }
+        if (map.containsKey('isActive')) {
+          map['isActive'] = (map['isActive'] == 1 || map['isActive'] == true) ? 1 : 0;
+        }
+        break;
+
+      case 'FeePayments':
+        if (map.containsKey('paymentMethod') && map['paymentMethod'] != null) {
+          final s = map['paymentMethod'].toString().trim().toLowerCase();
+          if (const {'cash', 'upi', 'card', 'bank_transfer', 'razorpay', 'other'}.contains(s)) {
+            map['paymentMethod'] = s;
+          } else {
+            map['paymentMethod'] = 'cash';
+          }
+        }
+        if (map.containsKey('status') && map['status'] != null) {
+          final s = map['status'].toString().trim().toLowerCase();
+          if (const {'pending', 'completed', 'success', 'failed', 'refunded'}.contains(s)) {
+            map['status'] = s;
+          } else {
+            map['status'] = 'pending';
+          }
+        }
+        if (map.containsKey('amount') && map['amount'] is num) {
+          final num val = map['amount'] as num;
+          map['amount'] = val <= 0 ? 0.01 : val.toDouble();
+        }
+        if (map.containsKey('amountPaise') && map['amountPaise'] is num) {
+          final num val = map['amountPaise'] as num;
+          map['amountPaise'] = val < 0 ? 0 : val.toInt();
+        }
+        break;
+
+      case 'AttendanceRecords':
+        if (map.containsKey('status') && map['status'] != null) {
+          final s = map['status'].toString().trim().toLowerCase();
+          switch (s) {
+            case 'present':
+              map['status'] = 'Present';
+              break;
+            case 'absent':
+              map['status'] = 'Absent';
+              break;
+            case 'late':
+              map['status'] = 'Late';
+              break;
+            case 'excused':
+              map['status'] = 'Excused';
+              break;
+            default:
+              map['status'] = 'Present';
+          }
+        }
+        break;
+
+      case 'Homework':
+        if (map.containsKey('submitted') && map['submitted'] is num) {
+          final num val = map['submitted'] as num;
+          map['submitted'] = val < 0 ? 0 : val.toInt();
+        }
+        if (map.containsKey('total') && map['total'] is num) {
+          final num val = map['total'] as num;
+          map['total'] = val < 0 ? 0 : val.toInt();
+        }
+        if (map.containsKey('isCompleted')) {
+          map['isCompleted'] = (map['isCompleted'] == 1 || map['isCompleted'] == true) ? 1 : 0;
+        }
+        break;
+
+      case 'HomeworkSubmissions':
+        if (map.containsKey('status') && map['status'] != null) {
+          final s = map['status'].toString().trim().toLowerCase();
+          if (const {'submitted', 'graded', 'late', 'missing'}.contains(s)) {
+            map['status'] = s;
+          } else {
+            map['status'] = 'submitted';
+          }
+        }
+        if (map.containsKey('marks') && map['marks'] is num) {
+          final num val = map['marks'] as num;
+          map['marks'] = val < 0 ? 0.0 : val.toDouble();
+        }
+        break;
+
+      case 'Notices':
+        if (map.containsKey('isUrgent')) {
+          map['isUrgent'] = (map['isUrgent'] == 1 || map['isUrgent'] == true) ? 1 : 0;
+        }
+        if (map.containsKey('isPublished')) {
+          map['isPublished'] = (map['isPublished'] == 1 || map['isPublished'] == true) ? 1 : 0;
+        }
+        break;
+
+      case 'StudyMaterials':
+        if (map.containsKey('isPublished')) {
+          map['isPublished'] = (map['isPublished'] == 1 || map['isPublished'] == true) ? 1 : 0;
+        }
+        break;
+
+      case 'Chapters':
+        if (map.containsKey('orderIndex') && map['orderIndex'] is num) {
+          final num val = map['orderIndex'] as num;
+          map['orderIndex'] = val < 0 ? 0 : val.toInt();
+        }
+        if (map.containsKey('isCompleted')) {
+          map['isCompleted'] = (map['isCompleted'] == 1 || map['isCompleted'] == true) ? 1 : 0;
+        }
+        break;
+
+      case 'LessonPlans':
+        if (map.containsKey('durationMinutes') && map['durationMinutes'] is num) {
+          final num val = map['durationMinutes'] as num;
+          map['durationMinutes'] = val <= 0 ? 60 : val.toInt();
+        }
+        if (map.containsKey('status') && map['status'] != null) {
+          final s = map['status'].toString().trim().toLowerCase();
+          if (const {'planned', 'completed', 'cancelled'}.contains(s)) {
+            map['status'] = s;
+          } else {
+            map['status'] = 'planned';
+          }
+        }
+        break;
+
+      case 'Notifications':
+        if (map.containsKey('isRead')) {
+          map['isRead'] = (map['isRead'] == 1 || map['isRead'] == true) ? 1 : 0;
+        }
+        break;
+    }
+
+    if (map.containsKey('syncStatus')) {
+      map['syncStatus'] = (map['syncStatus'] == 1 || map['syncStatus'] == true) ? 1 : 0;
+    }
+
+    return map;
+  }
+
   Future<int> insert(String table, Map<String, dynamic> data) async {
     final db = await database;
-    final map = Map<String, dynamic>.from(data);
+    var map = Map<String, dynamic>.from(data);
     if (syncableTables.contains(table)) {
+      if (!map.containsKey('instituteId') || map['instituteId'] == null) {
+        if (activeInstituteId != null && activeInstituteId!.isNotEmpty) {
+          map['instituteId'] = activeInstituteId;
+        } else {
+          final settings = await db.query('Settings', limit: 1);
+          if (settings.isNotEmpty) {
+            map['instituteId'] = settings.first['key'] as String;
+          }
+        }
+      }
+      final instId = map['instituteId']?.toString();
+      if (instId != null && instId.isNotEmpty) {
+        await ensureInstituteExists(instId);
+      }
       map['lastModified'] = DateTime.now().millisecondsSinceEpoch;
       map['syncStatus'] = 0; // 0 = unsynced, 1 = synced
     } else if (table == 'Settings') {
       map.putIfAbsent('lastUpdated', () => DateTime.now().millisecondsSinceEpoch);
     }
+    map = normalizeRowForTable(table, map);
     return await db.insert(table, map, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
@@ -667,11 +916,12 @@ class SQLiteService {
 
   Future<int> update(String table, Map<String, dynamic> data, String idColumn, String idValue) async {
     final db = await database;
-    final map = Map<String, dynamic>.from(data);
+    var map = Map<String, dynamic>.from(data);
     if (syncableTables.contains(table)) {
       map['lastModified'] = DateTime.now().millisecondsSinceEpoch;
       map['syncStatus'] = 0;
     }
+    map = normalizeRowForTable(table, map);
     return await db.update(table, map, where: '$idColumn = ?', whereArgs: [idValue]);
   }
 
@@ -737,10 +987,35 @@ class SQLiteService {
     sanitizedData['syncStatus'] = 1;
     sanitizedData['lastModified'] = remoteModified > 0 ? remoteModified : DateTime.now().millisecondsSinceEpoch;
 
+    final normalized = normalizeRowForTable(table, sanitizedData);
+
+    final instId = normalized['instituteId']?.toString();
+    if (instId != null && instId.isNotEmpty) {
+      await ensureInstituteExists(instId);
+    }
+
+    if (table == 'FeePayments' || table == 'AttendanceRecords' || table == 'HomeworkSubmissions') {
+      final stuId = normalized['studentId']?.toString();
+      if (stuId != null && stuId.isNotEmpty && instId != null && instId.isNotEmpty) {
+        await ensureStudentExists(
+          stuId,
+          instId,
+          name: normalized['studentName']?.toString(),
+          batch: normalized['batch']?.toString(),
+        );
+      }
+    }
+    if (table == 'HomeworkSubmissions') {
+      final hwId = normalized['homeworkId']?.toString();
+      if (hwId != null && hwId.isNotEmpty && instId != null && instId.isNotEmpty) {
+        await ensureHomeworkExists(hwId, instId, batch: normalized['batch']?.toString());
+      }
+    }
+
     if (existing.isNotEmpty) {
-      await db.update(table, sanitizedData, where: '$idColumn = ?', whereArgs: [idVal]);
+      await db.update(table, normalized, where: '$idColumn = ?', whereArgs: [idVal]);
     } else {
-      await db.insert(table, sanitizedData, conflictAlgorithm: ConflictAlgorithm.replace);
+      await db.insert(table, normalized, conflictAlgorithm: ConflictAlgorithm.replace);
     }
   }
 
@@ -803,6 +1078,90 @@ class SQLiteService {
       'value': value,
       'lastUpdated': DateTime.now().millisecondsSinceEpoch,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  /// Ensures that a primary institute setting row exists in Settings(key)
+  /// satisfying FOREIGN KEY (instituteId) REFERENCES Settings(key) ON DELETE CASCADE.
+  Future<void> ensureInstituteExists(String instituteId, {String? name, String? email}) async {
+    if (instituteId.isEmpty) return;
+    final db = await database;
+    final existing = await db.query('Settings', where: 'key = ?', whereArgs: [instituteId], limit: 1);
+    if (existing.isEmpty) {
+      final valueMap = {
+        'id': instituteId,
+        'name': name?.isNotEmpty == true ? name! : 'RyuBreed Institute',
+        'email': email ?? '',
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+      };
+      await db.insert(
+        'Settings',
+        {
+          'key': instituteId,
+          'value': jsonEncode(valueMap),
+          'lastUpdated': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+  }
+
+  /// Ensures a referenced student exists to prevent foreign key errors on Attendance/Payments/Submissions.
+  Future<void> ensureStudentExists(String studentId, String instituteId, {String? name, String? batch}) async {
+    if (studentId.isEmpty || instituteId.isEmpty) return;
+    final db = await database;
+    await ensureInstituteExists(instituteId);
+    final existing = await db.query('Students', where: 'id = ?', whereArgs: [studentId], limit: 1);
+    if (existing.isEmpty) {
+      await db.insert(
+        'Students',
+        {
+          'id': studentId,
+          'instituteId': instituteId,
+          'studentId': 'STD-AUTO',
+          'name': name?.isNotEmpty == true ? name! : 'Student',
+          'batch': batch?.isNotEmpty == true ? batch! : 'General',
+          'rollNo': '0',
+          'attendancePct': 0.0,
+          'feeDue': 0.0,
+          'feePaid': 0.0,
+          'status': 'active',
+          'admissionDate': DateTime.now().millisecondsSinceEpoch,
+          'attendanceToday': 'Present',
+          'avatarUrl': '👨‍🎓',
+          'recentRank': '-',
+          'syncStatus': 1,
+          'lastModified': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+  }
+
+  /// Ensures a referenced homework assignment exists to prevent foreign key errors on HomeworkSubmissions.
+  Future<void> ensureHomeworkExists(String homeworkId, String instituteId, {String? batch}) async {
+    if (homeworkId.isEmpty || instituteId.isEmpty) return;
+    final db = await database;
+    await ensureInstituteExists(instituteId);
+    final existing = await db.query('Homework', where: 'id = ?', whereArgs: [homeworkId], limit: 1);
+    if (existing.isEmpty) {
+      await db.insert(
+        'Homework',
+        {
+          'id': homeworkId,
+          'instituteId': instituteId,
+          'title': 'Restored Assignment',
+          'batch': batch?.isNotEmpty == true ? batch! : 'General',
+          'subject': 'General',
+          'deadline': DateTime.now().toIso8601String(),
+          'submitted': 0,
+          'total': 0,
+          'isCompleted': 0,
+          'syncStatus': 1,
+          'lastModified': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
   }
 
   /// Performs database integrity check using PRAGMA integrity_check

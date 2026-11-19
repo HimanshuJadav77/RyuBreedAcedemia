@@ -105,25 +105,6 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
         backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
         body: Stack(
           children: [
-            // Subtle ambient glow in center
-            Center(
-              child: Container(
-                width: 260,
-                height: 260,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppColors.accent.withValues(alpha: isDark ? 0.08 : 0.12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.accent.withValues(alpha: isDark ? 0.15 : 0.2),
-                      blurRadius: 90,
-                      spreadRadius: 30,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
             // Content
             Center(
               child: AnimatedBuilder(
@@ -138,34 +119,24 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                         children: [
                           // Brand Icon
                           Container(
-                            width: 88,
-                            height: 88,
+                            width: 80,
+                            height: 80,
                             decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: const LinearGradient(
-                                colors: [
-                                  Color(0xFF2563EB),
-                                  Color(0xFF38BDF8),
-                                ],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
+                              color: AppColors.accent,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.15),
+                                width: 1,
                               ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: AppColors.accent.withValues(alpha: 0.35),
-                                  blurRadius: 28,
-                                  offset: const Offset(0, 8),
-                                ),
-                              ],
                             ),
                             child: const Center(
                               child: Text(
                                 'R',
                                 style: TextStyle(
-                                  fontSize: 44,
-                                  fontWeight: FontWeight.w900,
+                                  fontSize: 40,
+                                  fontWeight: FontWeight.w700,
                                   color: Colors.white,
-                                  letterSpacing: -1,
+                                  letterSpacing: -0.5,
                                 ),
                               ),
                             ),

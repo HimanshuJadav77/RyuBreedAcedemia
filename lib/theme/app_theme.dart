@@ -157,6 +157,31 @@ class AppTheme {
           return const IconThemeData(color: AppColors.lightTextSecondary, size: 24);
         }),
       ),
+      navigationDrawerTheme: NavigationDrawerThemeData(
+        backgroundColor: AppColors.lightBg,
+        elevation: 0,
+        indicatorColor: AppColors.accentLight,
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return const IconThemeData(color: AppColors.accent, size: 24);
+          }
+          return const IconThemeData(color: AppColors.lightTextSecondary, size: 24);
+        }),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: AppColors.accent,
+            );
+          }
+          return const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: AppColors.lightTextSecondary,
+          );
+        }),
+      ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: AppColors.accent,
         foregroundColor: Colors.white,
@@ -301,6 +326,31 @@ class AppTheme {
             return const IconThemeData(color: Colors.white, size: 24);
           }
           return const IconThemeData(color: AppColors.darkTextSecondary, size: 24);
+        }),
+      ),
+      navigationDrawerTheme: NavigationDrawerThemeData(
+        backgroundColor: AppColors.darkSurface,
+        elevation: 0,
+        indicatorColor: const Color(0xFF1E3A8A),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return const IconThemeData(color: Colors.white, size: 24);
+          }
+          return const IconThemeData(color: AppColors.darkTextSecondary, size: 24);
+        }),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            );
+          }
+          return const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: AppColors.darkTextSecondary,
+          );
         }),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
