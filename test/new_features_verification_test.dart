@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:responsive_framework/responsive_framework.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:ryubreedacedemia/app/navigation/app_shell.dart';
+import 'package:ryubreedacedemia/app/navigation/floating_bottom_nav_bar.dart';
 import 'package:ryubreedacedemia/core/subscription/subscription_model.dart';
 import 'package:ryubreedacedemia/core/subscription/subscription_provider.dart';
 import 'package:ryubreedacedemia/core/subscription/subscription_service.dart';
@@ -596,12 +597,18 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Drag left on the horizontal Quick Actions chip ('Collect Fee')
+      // Drag & fast fling left on the horizontal Quick Actions chip strip ('Mark Attendance' / 'Collect Fee')
       await tester.drag(find.text('Collect Fee'), const Offset(-200, 0));
+      await tester.pumpAndSettle();
+      await tester.fling(find.text('Mark Attendance'), const Offset(-220, 0), 1800);
       await tester.pumpAndSettle();
 
       expect(find.byType(DashboardScreen), findsOneWidget);
-      expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, equals(0));
+      expect(
+        tester.widget<FloatingBottomNavBar>(find.byType(FloatingBottomNavBar)).selectedIndex,
+        equals(0),
+      );
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('SettingsScreen and ProfilePage meet accessibility guidelines in light and dark mode', (tester) async {
@@ -668,6 +675,67 @@ void main() {
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
         await expectLater(tester, meetsGuideline(textContrastGuideline));
         profileHandle.dispose();
+      }
+    });
+
+    testWidgets('AppShell Dashboard and NavigationDrawer meet accessibility guidelines in light and dark mode', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
+        final shellState = AppState()
+          ..loginInstitute(
+            id: 'inst_shell_a11y',
+            name: 'Bigbhai Academy',
+            email: 'admin@bigbhai.edu',
+          );
+        if (theme.brightness == Brightness.dark) {
+          shellState.toggleTheme();
+        }
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey('shell_a11y_${theme.brightness}'),
+            overrides: [
+              appStateProvider.overrideWith((ref) => shellState),
+              studentsCountProvider.overrideWith((ref) => 12),
+              batchesCountProvider.overrideWith((ref) => 3),
+              presentStudentsCountProvider.overrideWith((ref) => 10),
+              totalFeePaidProvider.overrideWith((ref) => 15000.0),
+              totalFeeDueProvider.overrideWith((ref) => 3000.0),
+              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+            ],
+            child: MaterialApp(
+              theme: theme,
+              builder: (context, child) => ResponsiveBreakpoints.builder(
+                child: child!,
+                breakpoints: const [
+                  Breakpoint(start: 0, end: 480, name: MOBILE),
+                  Breakpoint(start: 481, end: 800, name: TABLET),
+                  Breakpoint(start: 801, end: double.infinity, name: DESKTOP),
+                ],
+              ),
+              home: AppShell(state: shellState),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final SemanticsHandle shellHandle = tester.ensureSemantics();
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        shellHandle.dispose();
+
+        // Open NavigationDrawer and check contrast & labeled tap targets
+        await tester.tap(find.byIcon(Icons.menu));
+        await tester.pumpAndSettle();
+
+        final SemanticsHandle drawerHandle = tester.ensureSemantics();
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        drawerHandle.dispose();
       }
     });
   });

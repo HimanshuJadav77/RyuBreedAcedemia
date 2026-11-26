@@ -24,6 +24,7 @@ class DashboardScreen extends ConsumerWidget {
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final accentColor = isDark ? const Color(0xFF93C5FD) : AppColors.accent;
 
     // Real verified Riverpod providers
     final totalStudents = ref.watch(studentsCountProvider);
@@ -38,6 +39,7 @@ class DashboardScreen extends ConsumerWidget {
         : 0;
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       body: RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(studentsProvider);
@@ -45,9 +47,9 @@ class DashboardScreen extends ConsumerWidget {
           ref.invalidate(attendanceRecordsProvider);
           ref.invalidate(feePaymentsProvider);
         },
-        color: AppColors.accent,
+        color: accentColor,
         child: ListView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
           children: [
             // Overview Heading
             Text(
@@ -113,7 +115,7 @@ class DashboardScreen extends ConsumerWidget {
                   TextButton(
                     onPressed: () => onNavigateTab?.call(2), // Batches tab
                     style: TextButton.styleFrom(
-                      foregroundColor: AppColors.accent,
+                      foregroundColor: accentColor,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       visualDensity: VisualDensity.compact,
                     ),
@@ -173,12 +175,12 @@ class DashboardScreen extends ConsumerWidget {
                           width: 44,
                           height: 44,
                           decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF),
+                            color: isDark ? const Color(0xFF1E2942) : const Color(0xFFEFF6FF),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.access_time_rounded,
-                            color: AppColors.accent,
+                            color: accentColor,
                             size: 22,
                           ),
                         ),
@@ -237,10 +239,10 @@ class DashboardScreen extends ConsumerWidget {
                   children: [
                     Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.pending_actions_rounded,
                           size: 20,
-                          color: AppColors.accent,
+                          color: accentColor,
                         ),
                         const SizedBox(width: 8),
                         Text(
@@ -260,6 +262,7 @@ class DashboardScreen extends ConsumerWidget {
                       value: '₹${totalFeeDue.toInt()}',
                       textPrimary: textPrimary,
                       textSecondary: textSecondary,
+                      accentColor: accentColor,
                       onTap: () => onNavigateTab?.call(4), // Fees
                     ),
                     const Divider(height: 16),
@@ -269,6 +272,7 @@ class DashboardScreen extends ConsumerWidget {
                       value: presentStudents > 0 ? '$presentStudents Marked' : 'Not marked yet',
                       textPrimary: textPrimary,
                       textSecondary: textSecondary,
+                      accentColor: accentColor,
                       onTap: () => onNavigateTab?.call(3), // Attendance
                     ),
                   ],
@@ -307,7 +311,6 @@ class DashboardScreen extends ConsumerWidget {
       textPrimary: textPrimary,
       textSecondary: textSecondary,
       isDark: isDark,
-      useGradientTint: true,
       onTap: () => onNavigateTab?.call(1),
     );
 
@@ -347,7 +350,6 @@ class DashboardScreen extends ConsumerWidget {
       textPrimary: textPrimary,
       textSecondary: textSecondary,
       isDark: isDark,
-      useGradientTint: true,
       onTap: () => onNavigateTab?.call(4),
     );
 
@@ -396,22 +398,30 @@ class DashboardScreen extends ConsumerWidget {
     required Color textPrimary,
     required Color textSecondary,
     required bool isDark,
-    bool useGradientTint = false,
     required VoidCallback onTap,
   }) {
-    final decoration = useGradientTint
-        ? AppTheme.softGradientCardDecoration(isDark, borderRadius: 12)
-        : BoxDecoration(
-            color: surfaceColor,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: borderColor, width: 1),
-          );
+    final badgeDecoration = BoxDecoration(
+      gradient: LinearGradient(
+        colors: isDark
+            ? const [Color(0xFF1E2942), Color(0xFF281E46)]
+            : const [Color(0xFFEFF6FF), Color(0xFFF3E8FF)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ),
+      borderRadius: BorderRadius.circular(9),
+    );
+    final iconColor =
+        isDark ? const Color(0xFF93C5FD) : AppColors.accentHover;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        decoration: decoration,
+    return Material(
+      color: surfaceColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: borderColor, width: 1),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
         child: Padding(
           padding: const EdgeInsets.all(14.0),
           child: Column(
@@ -432,11 +442,17 @@ class DashboardScreen extends ConsumerWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    icon,
-                    size: 18,
-                    color: AppColors.accent,
+                  const SizedBox(width: 6),
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: badgeDecoration,
+                    alignment: Alignment.center,
+                    child: Icon(
+                      icon,
+                      size: 16,
+                      color: iconColor,
+                    ),
                   ),
                 ],
               ),
@@ -469,6 +485,7 @@ class DashboardScreen extends ConsumerWidget {
   }
 
   Widget _buildQuickActionsRow(BuildContext context, bool isDark, Color borderColor) {
+    final accentColor = isDark ? const Color(0xFF93C5FD) : AppColors.accent;
     return HorizontalScrollShield(
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -480,6 +497,7 @@ class DashboardScreen extends ConsumerWidget {
               icon: Icons.checklist_rounded,
               onTap: () => onNavigateTab?.call(3),
               borderColor: borderColor,
+              accentColor: accentColor,
             ),
             const SizedBox(width: 8),
             _buildActionChip(
@@ -487,6 +505,7 @@ class DashboardScreen extends ConsumerWidget {
               icon: Icons.currency_rupee_rounded,
               onTap: () => onNavigateTab?.call(4),
               borderColor: borderColor,
+              accentColor: accentColor,
             ),
             const SizedBox(width: 8),
             _buildActionChip(
@@ -494,6 +513,7 @@ class DashboardScreen extends ConsumerWidget {
               icon: Icons.person_add_outlined,
               onTap: () => onNavigateTab?.call(1),
               borderColor: borderColor,
+              accentColor: accentColor,
             ),
             const SizedBox(width: 8),
             _buildActionChip(
@@ -501,6 +521,7 @@ class DashboardScreen extends ConsumerWidget {
               icon: Icons.create_new_folder_outlined,
               onTap: () => onNavigateTab?.call(2),
               borderColor: borderColor,
+              accentColor: accentColor,
             ),
           ],
         ),
@@ -513,9 +534,10 @@ class DashboardScreen extends ConsumerWidget {
     required IconData icon,
     required VoidCallback onTap,
     required Color borderColor,
+    required Color accentColor,
   }) {
     return ActionChip(
-      avatar: Icon(icon, size: 16, color: AppColors.accent),
+      avatar: Icon(icon, size: 16, color: accentColor),
       label: Text(label),
       labelStyle: const TextStyle(
         fontSize: 12,
@@ -535,6 +557,7 @@ class DashboardScreen extends ConsumerWidget {
     required String value,
     required Color textPrimary,
     required Color textSecondary,
+    required Color accentColor,
     required VoidCallback onTap,
   }) {
     return InkWell(
@@ -556,10 +579,10 @@ class DashboardScreen extends ConsumerWidget {
             ),
             Text(
               value,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                color: AppColors.accent,
+                color: accentColor,
               ),
             ),
             const SizedBox(width: 4),

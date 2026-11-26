@@ -448,6 +448,7 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: appState.themeMode,
+          themeAnimationDuration: Duration.zero,
           builder: (context, child) {
             if (_isInitializing) {
               return _buildLoadingIndicator(appState.isDarkMode);

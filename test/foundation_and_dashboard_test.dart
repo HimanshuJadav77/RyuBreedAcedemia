@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:responsive_framework/responsive_framework.dart';
 import 'package:ryubreedacedemia/app/navigation/app_shell.dart';
+import 'package:ryubreedacedemia/app/navigation/floating_bottom_nav_bar.dart';
 import 'package:ryubreedacedemia/core/ui/empty_view.dart';
 import 'package:ryubreedacedemia/core/ui/error_view.dart';
 import 'package:ryubreedacedemia/core/ui/loading_view.dart';
@@ -281,10 +282,10 @@ void main() {
   });
 
   group('Material 3 Navigation Shell (AppShell) Verification', () {
-    testWidgets('AppShell renders Mobile NavigationBar with 5 core tabs', (
+    testWidgets('AppShell renders FloatingBottomNavBar with 5 core single-line tabs and no AppBar theme toggle', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(400, 800);
+      tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
 
@@ -321,29 +322,33 @@ void main() {
       );
       await tester.pump();
 
-      // NavigationBar with 5 items
-      final navBarFinder = find.byType(NavigationBar);
+      // AppBar must NOT have any theme toggle button
+      final appBarFinder = find.byType(AppBar);
+      expect(
+        find.descendant(
+          of: appBarFinder,
+          matching: find.byIcon(Icons.light_mode_outlined),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: appBarFinder,
+          matching: find.byIcon(Icons.dark_mode_outlined),
+        ),
+        findsNothing,
+      );
+
+      // FloatingBottomNavBar with 5 single-line items
+      final navBarFinder = find.byType(FloatingBottomNavBar);
       expect(navBarFinder, findsOneWidget);
-      expect(
-        find.descendant(of: navBarFinder, matching: find.text('Home')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: navBarFinder, matching: find.text('Students')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: navBarFinder, matching: find.text('Batches')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: navBarFinder, matching: find.text('Attendance')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: navBarFinder, matching: find.text('Fees')),
-        findsOneWidget,
-      );
+      for (final label in ['Home', 'Students', 'Batches', 'Attendance', 'Fees']) {
+        final labelFinder =
+            find.descendant(of: navBarFinder, matching: find.text(label));
+        expect(labelFinder, findsOneWidget);
+        expect(tester.widget<Text>(labelFinder).maxLines, equals(1));
+        expect(tester.widget<Text>(labelFinder).softWrap, isFalse);
+      }
 
       // Verify switching tab to Students works cleanly via tap & settles PageView
       await tester.tap(
@@ -353,17 +358,17 @@ void main() {
 
       expect(find.byType(StudentsScreen), findsOneWidget);
       expect(
-        tester.widget<NavigationBar>(navBarFinder).selectedIndex,
+        tester.widget<FloatingBottomNavBar>(navBarFinder).selectedIndex,
         equals(1),
       );
 
-      // Verify horizontal swipe back to Home synchronizes NavigationBar selection
-      await tester.dragFrom(const Offset(50, 320), const Offset(320, 0));
+      // Verify horizontal swipe back to Home synchronizes FloatingBottomNavBar selection
+      await tester.dragFrom(const Offset(50, 320), const Offset(300, 0));
       await tester.pumpAndSettle();
 
       expect(find.byType(DashboardScreen), findsOneWidget);
       expect(
-        tester.widget<NavigationBar>(navBarFinder).selectedIndex,
+        tester.widget<FloatingBottomNavBar>(navBarFinder).selectedIndex,
         equals(0),
       );
     });
@@ -490,7 +495,7 @@ void main() {
 
       // NavigationRail is rendered for Desktop
       expect(find.byType(NavigationRail), findsOneWidget);
-      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byType(FloatingBottomNavBar), findsNothing);
     });
   });
 }

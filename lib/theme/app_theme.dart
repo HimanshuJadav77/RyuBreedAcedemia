@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AppColors {
@@ -165,6 +166,7 @@ class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0.5,
         centerTitle: false,
+        systemOverlayStyle: SystemUiOverlayStyle.dark,
         titleTextStyle: TextStyle(
           fontSize: 18,
           fontWeight: FontWeight.w700,
@@ -208,20 +210,24 @@ class AppTheme {
       ),
       navigationDrawerTheme: NavigationDrawerThemeData(
         backgroundColor: AppColors.lightBg,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
-        indicatorColor: AppColors.accentLight,
+        indicatorColor: const Color(0xFFE6EEFF),
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return const IconThemeData(color: AppColors.accent, size: 24);
+            return const IconThemeData(color: AppColors.accentHover, size: 22);
           }
-          return const IconThemeData(color: AppColors.lightTextSecondary, size: 24);
+          return const IconThemeData(color: AppColors.lightTextSecondary, size: 22);
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
             return const TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w700,
-              color: AppColors.accent,
+              color: AppColors.accentHover,
             );
           }
           return const TextStyle(
@@ -353,6 +359,7 @@ class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0.5,
         centerTitle: false,
+        systemOverlayStyle: SystemUiOverlayStyle.light,
         titleTextStyle: TextStyle(
           fontSize: 18,
           fontWeight: FontWeight.w700,
@@ -396,13 +403,17 @@ class AppTheme {
       ),
       navigationDrawerTheme: NavigationDrawerThemeData(
         backgroundColor: AppColors.darkSurface,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         indicatorColor: const Color(0xFF1E3A8A),
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return const IconThemeData(color: Colors.white, size: 24);
+            return const IconThemeData(color: Colors.white, size: 22);
           }
-          return const IconThemeData(color: AppColors.darkTextSecondary, size: 24);
+          return const IconThemeData(color: Color(0xFFCBD5E1), size: 22);
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
@@ -415,7 +426,7 @@ class AppTheme {
           return const TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w500,
-            color: AppColors.darkTextSecondary,
+            color: Color(0xFFE2E8F0),
           );
         }),
       ),

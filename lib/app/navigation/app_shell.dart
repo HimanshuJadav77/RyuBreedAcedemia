@@ -11,6 +11,7 @@ import '../../features/profile/presentation/profile_page.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
 import 'screen_factory.dart';
+import 'floating_bottom_nav_bar.dart';
 import '../../providers/app_providers.dart';
 import '../../sync/sync_manager.dart';
 import '../../routes/app_routes.dart';
@@ -157,9 +158,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (_selectedNavIndex < 5) {
       return NotificationListener<HorizontalScrollLockNotification>(
         onNotification: (notification) {
-          if (_pointerHorizontalLock != notification.locked && mounted) {
-            setState(() => _pointerHorizontalLock = notification.locked);
-          }
+          _pointerHorizontalLock = notification.locked;
           return true;
         },
         child: NotificationListener<ScrollNotification>(
@@ -167,19 +166,10 @@ class _AppShellState extends ConsumerState<AppShell> {
             if (notification.depth > 0 &&
                 notification.metrics.axis == Axis.horizontal) {
               if (notification is ScrollStartNotification) {
-                final nextCount = _activeHorizontalChildren + 1;
-                final changedLock = _activeHorizontalChildren == 0;
-                _activeHorizontalChildren = nextCount;
-                if (changedLock && mounted) {
-                  setState(() {});
-                }
+                _activeHorizontalChildren += 1;
               } else if (notification is ScrollEndNotification) {
-                final nextCount = math.max(0, _activeHorizontalChildren - 1);
-                final changedLock = nextCount == 0 && _activeHorizontalChildren > 0;
-                _activeHorizontalChildren = nextCount;
-                if (changedLock && mounted) {
-                  setState(() {});
-                }
+                _activeHorizontalChildren =
+                    math.max(0, _activeHorizontalChildren - 1);
               }
             }
             return false;
@@ -187,9 +177,9 @@ class _AppShellState extends ConsumerState<AppShell> {
           child: PageView.builder(
             controller: _pageController,
             itemCount: 5,
-            physics: _isHorizontalSwipeLocked
-                ? const NeverScrollableScrollPhysics()
-                : const PageScrollPhysics(),
+            physics: _LockablePageScrollPhysics(
+              isLocked: () => _isHorizontalSwipeLocked,
+            ),
             onPageChanged: (page) {
               if (_isProgrammaticPageChange) return;
               if (_selectedNavIndex != page) {
@@ -231,8 +221,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isDesktop = ResponsiveBreakpoints.of(context).largerOrEqualTo(DESKTOP);
     final isTablet = ResponsiveBreakpoints.of(context).largerOrEqualTo(TABLET);
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final railAccentColor =
+        isDark ? const Color(0xFF93C5FD) : AppColors.accentHover;
 
     final String screenTitle = _getScreenTitle(_selectedNavIndex);
 
@@ -254,27 +245,27 @@ class _AppShellState extends ConsumerState<AppShell> {
               onDestinationSelected: _navigateToIndex,
               useIndicator: true,
               indicatorColor: isDark
-                  ? AppColors.accent.withValues(alpha: 0.22)
-                  : AppColors.accent.withValues(alpha: 0.12),
+                  ? const Color(0xFF1E3A8A)
+                  : const Color(0xFFE6EEFF),
               indicatorShape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(12),
               ),
-              selectedIconTheme: const IconThemeData(
-                color: AppColors.accent,
+              selectedIconTheme: IconThemeData(
+                color: isDark ? Colors.white : railAccentColor,
                 size: 22,
               ),
               unselectedIconTheme: IconThemeData(
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                color: isDark ? const Color(0xFFCBD5E1) : AppColors.lightTextSecondary,
                 size: 22,
               ),
-              selectedLabelTextStyle: const TextStyle(
-                color: AppColors.accent,
+              selectedLabelTextStyle: TextStyle(
+                color: railAccentColor,
                 fontWeight: FontWeight.w700,
                 fontSize: 13,
                 letterSpacing: 0.2,
               ),
               unselectedLabelTextStyle: TextStyle(
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                color: isDark ? const Color(0xFFCBD5E1) : AppColors.lightTextSecondary,
                 fontWeight: FontWeight.w500,
                 fontSize: 12.5,
               ),
@@ -328,66 +319,16 @@ class _AppShellState extends ConsumerState<AppShell> {
       );
     }
 
-    // Mobile Layout with Floating Rounded Material 3 NavigationBar
+    // Mobile Layout with Floating Rounded Material 3 Bottom Navigation Bar
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
       drawer: _buildNavigationDrawer(context, state, isDark),
       appBar: _buildAppBar(context, screenTitle, state, isDark),
       body: _buildAnimatedBodyContent(),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-          child: Material(
-            elevation: isDark ? 8 : 6,
-            shadowColor:
-                Colors.black.withValues(alpha: isDark ? 0.55 : 0.14),
-            color: surfaceColor,
-            surfaceTintColor: Colors.transparent,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-              side: BorderSide(color: borderColor),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: NavigationBar(
-              height: 68,
-              selectedIndex: _selectedNavIndex < 5 ? _selectedNavIndex : 0,
-              onDestinationSelected: _navigateToIndex,
-              backgroundColor: surfaceColor,
-              indicatorColor: AppColors.accent.withValues(alpha: 0.15),
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home, color: AppColors.accent),
-                  label: 'Home',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.people_outline),
-                  selectedIcon: Icon(Icons.people, color: AppColors.accent),
-                  label: 'Students',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.menu_book_outlined),
-                  selectedIcon: Icon(Icons.menu_book, color: AppColors.accent),
-                  label: 'Batches',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.event_available_outlined),
-                  selectedIcon:
-                      Icon(Icons.event_available, color: AppColors.accent),
-                  label: 'Attendance',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.account_balance_wallet_outlined),
-                  selectedIcon: Icon(Icons.account_balance_wallet,
-                      color: AppColors.accent),
-                  label: 'Fees',
-                ),
-              ],
-            ),
-          ),
-        ),
+      bottomNavigationBar: FloatingBottomNavBar(
+        selectedIndex: _selectedNavIndex < 5 ? _selectedNavIndex : 0,
+        onDestinationSelected: _navigateToIndex,
       ),
     );
   }
@@ -430,23 +371,13 @@ class _AppShellState extends ConsumerState<AppShell> {
       actions: [
         if (_selectedNavIndex == 10)
           Padding(
-            padding: const EdgeInsets.only(right: 4),
+            padding: const EdgeInsets.only(right: 8),
             child: TextButton.icon(
               onPressed: () => showEditInstituteProfileDialog(context, state),
               icon: const Icon(Icons.edit_outlined, size: 18),
               label: const Text('Edit'),
             ),
           ),
-        IconButton(
-          icon: Icon(
-            state.isDarkMode
-                ? Icons.light_mode_outlined
-                : Icons.dark_mode_outlined,
-          ),
-          tooltip: state.isDarkMode ? 'Light Mode' : 'Dark Mode',
-          onPressed: () => state.toggleTheme(),
-        ),
-        const SizedBox(width: 8),
       ],
     );
   }
@@ -458,14 +389,14 @@ class _AppShellState extends ConsumerState<AppShell> {
   ) {
     final textPrimary =
         isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final selectedIconColor = isDark ? Colors.white : AppColors.accent;
+    final borderColor =
+        isDark ? const Color(0xFF2D3548) : AppColors.lightBorder;
     final unselectedIconColor =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+        isDark ? const Color(0xFFCBD5E1) : AppColors.lightTextSecondary;
     final groupTitleStyle = TextStyle(
       fontSize: 12,
       fontWeight: FontWeight.w700,
-      color: isDark ? const Color(0xFF93C5FD) : AppColors.accent,
+      color: isDark ? const Color(0xFF93C5FD) : AppColors.accentHover,
     );
 
     final instituteName = state.instituteName.isNotEmpty
@@ -490,7 +421,12 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     return NavigationDrawer(
       backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
-      indicatorColor: isDark ? const Color(0xFF1E3A8A) : AppColors.accentLight,
+      surfaceTintColor: Colors.transparent,
+      indicatorColor:
+          isDark ? const Color(0xFF1E3A8A) : const Color(0xFFE6EEFF),
+      indicatorShape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+      ),
       selectedIndex: _selectedNavIndex >= 5 ? (_selectedNavIndex - 5) : null,
       onDestinationSelected: (index) {
         Navigator.pop(context); // Close drawer
@@ -499,7 +435,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       children: [
         // Clickable Blue-Purple Gradient Institute Header -> Profile Page
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           child: Semantics(
             button: true,
             label: 'Open Institute Profile for $instituteName',
@@ -602,20 +538,20 @@ class _AppShellState extends ConsumerState<AppShell> {
           padding: const EdgeInsets.fromLTRB(28, 12, 16, 6),
           child: Text('Academics', style: groupTitleStyle),
         ),
-        NavigationDrawerDestination(
-          icon: Icon(Icons.school_outlined, color: unselectedIconColor),
-          selectedIcon: Icon(Icons.school, color: selectedIconColor),
-          label: const Text('Academics'),
+        const NavigationDrawerDestination(
+          icon: Icon(Icons.school_outlined),
+          selectedIcon: Icon(Icons.school),
+          label: Text('Academics'),
         ),
-        NavigationDrawerDestination(
-          icon: Icon(Icons.campaign_outlined, color: unselectedIconColor),
-          selectedIcon: Icon(Icons.campaign, color: selectedIconColor),
-          label: const Text('Notices'),
+        const NavigationDrawerDestination(
+          icon: Icon(Icons.campaign_outlined),
+          selectedIcon: Icon(Icons.campaign),
+          label: Text('Notices'),
         ),
-        NavigationDrawerDestination(
-          icon: Icon(Icons.bar_chart_outlined, color: unselectedIconColor),
-          selectedIcon: Icon(Icons.bar_chart, color: selectedIconColor),
-          label: const Text('Reports'),
+        const NavigationDrawerDestination(
+          icon: Icon(Icons.bar_chart_outlined),
+          selectedIcon: Icon(Icons.bar_chart),
+          label: Text('Reports'),
         ),
 
         const Divider(indent: 16, endIndent: 16, height: 18),
@@ -625,15 +561,15 @@ class _AppShellState extends ConsumerState<AppShell> {
           padding: const EdgeInsets.fromLTRB(28, 6, 16, 6),
           child: Text('Operations', style: groupTitleStyle),
         ),
-        NavigationDrawerDestination(
-          icon: Icon(Icons.badge_outlined, color: unselectedIconColor),
-          selectedIcon: Icon(Icons.badge, color: selectedIconColor),
-          label: const Text('Staff'),
+        const NavigationDrawerDestination(
+          icon: Icon(Icons.badge_outlined),
+          selectedIcon: Icon(Icons.badge),
+          label: Text('Staff'),
         ),
-        NavigationDrawerDestination(
-          icon: Icon(Icons.calendar_month_outlined, color: unselectedIconColor),
-          selectedIcon: Icon(Icons.calendar_month, color: selectedIconColor),
-          label: const Text('Scheduling'),
+        const NavigationDrawerDestination(
+          icon: Icon(Icons.calendar_month_outlined),
+          selectedIcon: Icon(Icons.calendar_month),
+          label: Text('Scheduling'),
         ),
 
         const Divider(indent: 16, endIndent: 16, height: 18),
@@ -643,10 +579,10 @@ class _AppShellState extends ConsumerState<AppShell> {
           padding: const EdgeInsets.fromLTRB(28, 6, 16, 6),
           child: Text('Preferences', style: groupTitleStyle),
         ),
-        NavigationDrawerDestination(
-          icon: Icon(Icons.settings_outlined, color: unselectedIconColor),
-          selectedIcon: Icon(Icons.settings, color: selectedIconColor),
-          label: const Text('Settings'),
+        const NavigationDrawerDestination(
+          icon: Icon(Icons.settings_outlined),
+          selectedIcon: Icon(Icons.settings),
+          label: Text('Settings'),
         ),
 
         // Bordered Theme switch with Light/Dark icons and Theme title
@@ -656,7 +592,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             decoration: BoxDecoration(
               color: isDark
-                  ? AppColors.darkSurfaceElevated
+                  ? const Color(0xFF181C26)
                   : AppColors.lightSurface,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: borderColor, width: 1.2),
@@ -668,7 +604,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                       ? Icons.dark_mode_outlined
                       : Icons.light_mode_outlined,
                   size: 20,
-                  color: AppColors.accent,
+                  color: isDark
+                      ? const Color(0xFF93C5FD)
+                      : AppColors.accentHover,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -685,20 +623,23 @@ class _AppShellState extends ConsumerState<AppShell> {
                   Icons.light_mode_outlined,
                   size: 16,
                   color: !state.isDarkMode
-                      ? AppColors.accent
+                      ? const Color(0xFFD97706)
                       : unselectedIconColor,
                 ),
                 const SizedBox(width: 4),
                 Switch.adaptive(
                   value: state.isDarkMode,
+                  activeTrackColor: AppColors.accent,
+                  activeThumbColor: Colors.white,
                   onChanged: (_) => state.toggleTheme(),
                 ),
                 const SizedBox(width: 4),
                 Icon(
                   Icons.dark_mode_outlined,
                   size: 16,
-                  color:
-                      state.isDarkMode ? AppColors.accent : unselectedIconColor,
+                  color: state.isDarkMode
+                      ? const Color(0xFF93C5FD)
+                      : unselectedIconColor,
                 ),
               ],
             ),
@@ -742,7 +683,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
-/// Preserves scroll position and state for visited bottom-navigation pages inside [PageView].
+/// Keeps visited bottom-navigation pages alive inside [PageView].
 class _KeepAlivePage extends StatefulWidget {
   final Widget child;
 
@@ -761,5 +702,36 @@ class _KeepAlivePageState extends State<_KeepAlivePage>
   Widget build(BuildContext context) {
     super.build(context);
     return widget.child;
+  }
+}
+
+/// Custom [PageScrollPhysics] that checks horizontal conflict state without
+/// calling [State.setState] during scroll/layout notifications.
+class _LockablePageScrollPhysics extends PageScrollPhysics {
+  final bool Function() isLocked;
+
+  const _LockablePageScrollPhysics({
+    required this.isLocked,
+    super.parent,
+  });
+
+  @override
+  _LockablePageScrollPhysics applyTo(ScrollPhysics? ancestor) {
+    return _LockablePageScrollPhysics(
+      isLocked: isLocked,
+      parent: buildParent(ancestor),
+    );
+  }
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) {
+    if (isLocked()) return false;
+    return super.shouldAcceptUserOffset(position);
+  }
+
+  @override
+  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {
+    if (isLocked()) return 0.0;
+    return super.applyPhysicsToUserOffset(position, offset);
   }
 }
