@@ -17,6 +17,7 @@ import 'package:ryubreedacedemia/features/profile/presentation/profile_page.dart
 import 'package:ryubreedacedemia/features/settings/presentation/settings_screen.dart';
 import 'package:ryubreedacedemia/features/students/presentation/students_screen.dart';
 import 'package:ryubreedacedemia/features/subscription/presentation/subscription_page.dart';
+import 'package:ryubreedacedemia/providers/academics_provider.dart';
 import 'package:ryubreedacedemia/providers/app_providers.dart';
 import 'package:ryubreedacedemia/providers/app_state_provider.dart';
 import 'package:ryubreedacedemia/providers/batches_provider.dart';
@@ -42,6 +43,11 @@ class _EmptyStaffNotifier extends StaffNotifier {
   Future<List<StaffModel>> build() async => const [];
 }
 
+class _EmptyNoticesNotifier extends NoticesNotifier {
+  @override
+  Future<List<NoticeModel>> build() async => const [];
+}
+
 class _StubSubscriptionNotifier extends SubscriptionNotifier {
   _StubSubscriptionNotifier(SubscriptionModel initial) {
     state = initial;
@@ -62,7 +68,8 @@ void main() {
         inMemoryDatabasePath,
         options: OpenDatabaseOptions(
           version: 6,
-          onConfigure: (d) async => await d.execute('PRAGMA foreign_keys = ON;'),
+          onConfigure: (d) async =>
+              await d.execute('PRAGMA foreign_keys = ON;'),
         ),
       );
       await SQLiteService().createAllTablesForTesting(db);
@@ -85,732 +92,562 @@ void main() {
       await db.close();
     }
 
-    test('getInstituteCounts queries Batches and active Students directly from SQLite', () async {
-      await openTestDb();
-      try {
-        final emittedTables = <String>[];
-        final sub = SQLiteService().onLocalDataChanged.listen(emittedTables.add);
-        addTearDown(sub.cancel);
+    test(
+      'getInstituteCounts queries Batches and active Students directly from SQLite',
+      () async {
+        await openTestDb();
+        try {
+          final emittedTables = <String>[];
+          final sub = SQLiteService().onLocalDataChanged.listen(
+            emittedTables.add,
+          );
+          addTearDown(sub.cancel);
 
-        await SQLiteService().insert('Batches', {
-          'id': 'b1',
-          'name': 'Physics 101',
-          'subject': 'Physics',
-          'teacher': 'Dr. A',
-          'time': '09:00 AM',
-          'room': '101',
-          'capacity': 30,
-          'enrolled': 1,
-        });
-        await SQLiteService().insert('Batches', {
-          'id': 'b2',
-          'name': 'Chemistry 101',
-          'subject': 'Chemistry',
-          'teacher': 'Dr. B',
-          'time': '11:00 AM',
-          'room': '102',
-          'capacity': 25,
-          'enrolled': 1,
-        });
-        final nowMs = DateTime.now().millisecondsSinceEpoch;
-        await SQLiteService().insert('Students', {
-          'id': 's1',
-          'studentId': 'STD-1',
-          'name': 'Aarav',
-          'rollNo': '101',
-          'batch': 'Physics 101',
-          'admissionDate': nowMs,
-          'status': 'Active',
-        });
-        await SQLiteService().insert('Students', {
-          'id': 's2',
-          'studentId': 'STD-2',
-          'name': 'Diya',
-          'rollNo': '102',
-          'batch': 'Chemistry 101',
-          'admissionDate': nowMs,
-          'status': 'active',
-        });
-        await SQLiteService().insert('Students', {
-          'id': 's3',
-          'studentId': 'STD-3',
-          'name': 'Inactive Student',
-          'rollNo': '103',
-          'batch': 'Physics 101',
-          'admissionDate': nowMs,
-          'status': 'Inactive',
-        });
+          await SQLiteService().insert('Batches', {
+            'id': 'b1',
+            'name': 'Physics 101',
+            'subject': 'Physics',
+            'teacher': 'Dr. A',
+            'time': '09:00 AM',
+            'room': '101',
+            'capacity': 30,
+            'enrolled': 1,
+          });
+          await SQLiteService().insert('Batches', {
+            'id': 'b2',
+            'name': 'Chemistry 101',
+            'subject': 'Chemistry',
+            'teacher': 'Dr. B',
+            'time': '11:00 AM',
+            'room': '102',
+            'capacity': 25,
+            'enrolled': 1,
+          });
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          await SQLiteService().insert('Students', {
+            'id': 's1',
+            'studentId': 'STD-1',
+            'name': 'Aarav',
+            'rollNo': '101',
+            'batch': 'Physics 101',
+            'admissionDate': nowMs,
+            'status': 'Active',
+          });
+          await SQLiteService().insert('Students', {
+            'id': 's2',
+            'studentId': 'STD-2',
+            'name': 'Diya',
+            'rollNo': '102',
+            'batch': 'Chemistry 101',
+            'admissionDate': nowMs,
+            'status': 'active',
+          });
+          await SQLiteService().insert('Students', {
+            'id': 's3',
+            'studentId': 'STD-3',
+            'name': 'Inactive Student',
+            'rollNo': '103',
+            'batch': 'Physics 101',
+            'admissionDate': nowMs,
+            'status': 'Inactive',
+          });
 
-        final counts = await SQLiteService().getInstituteCounts(
-          instituteId: instituteId,
-        );
-        expect(counts.batches, equals(2));
-        expect(counts.students, equals(2));
+          final counts = await SQLiteService().getInstituteCounts(
+            instituteId: instituteId,
+          );
+          expect(counts.batches, equals(2));
+          expect(counts.students, equals(2));
 
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        expect(emittedTables, containsAll(<String>['Batches', 'Students']));
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          expect(emittedTables, containsAll(<String>['Batches', 'Students']));
 
-        // Cloud pulls must NOT trigger local mutation events (prevents sync loops)
-        emittedTables.clear();
-        await SQLiteService().insertOrUpdateFromRemote(
-          'Batches',
-          {
+          // Cloud pulls must NOT trigger local mutation events (prevents sync loops)
+          emittedTables.clear();
+          await SQLiteService().insertOrUpdateFromRemote('Batches', {
             'id': 'b_remote',
             'name': 'Remote Batch',
             'subject': 'Bio',
             'teacher': 'Dr. C',
             'time': '01:00 PM',
             'instituteId': instituteId,
-          },
-          'id',
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        expect(emittedTables, isEmpty);
-      } finally {
-        await closeTestDb();
-      }
-    });
+          }, 'id');
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          expect(emittedTables, isEmpty);
+        } finally {
+          await closeTestDb();
+        }
+      },
+    );
 
-    test('Auto backup honors subscription checks and toggle preference', () async {
-      await openTestDb();
-      try {
-        SubscriptionService.instance.setCurrentForTesting(
-          SubscriptionModel.localOnly(instituteId),
-        );
-        expect(await SyncManager().runAutoBackupNow(instituteId), isNull);
-
-        await SyncManager().setAutoBackupEnabled(false);
-        expect(await SyncManager().isAutoBackupEnabled(), isFalse);
-        expect(await SyncManager().runAutoBackupNow(instituteId), isNull);
-      } finally {
-        await closeTestDb();
-      }
-    });
-
-    testWidgets('ProfilePage renders SQLite counts and AppBar Edit button updates profile', (tester) async {
-      await tester.runAsync(() async {
+    test(
+      'Auto backup honors subscription checks and toggle preference',
+      () async {
         await openTestDb();
-        await SQLiteService().insert('Batches', {
-          'id': 'b1',
-          'name': 'Math',
-          'subject': 'Mathematics',
-          'teacher': 'Prof. Roy',
-          'time': '08:00 AM',
-          'capacity': 40,
-          'enrolled': 1,
+        try {
+          SubscriptionService.instance.setCurrentForTesting(
+            SubscriptionModel.localOnly(instituteId),
+          );
+          expect(await SyncManager().runAutoBackupNow(instituteId), isNull);
+
+          await SyncManager().setAutoBackupEnabled(false);
+          expect(await SyncManager().isAutoBackupEnabled(), isFalse);
+          expect(await SyncManager().runAutoBackupNow(instituteId), isNull);
+        } finally {
+          await closeTestDb();
+        }
+      },
+    );
+
+    testWidgets(
+      'ProfilePage renders SQLite counts and AppBar Edit button updates profile',
+      (tester) async {
+        await tester.runAsync(() async {
+          await openTestDb();
+          await SQLiteService().insert('Batches', {
+            'id': 'b1',
+            'name': 'Math',
+            'subject': 'Mathematics',
+            'teacher': 'Prof. Roy',
+            'time': '08:00 AM',
+            'capacity': 40,
+            'enrolled': 1,
+          });
+          await SQLiteService().insert('Students', {
+            'id': 's1',
+            'studentId': 'STD-1',
+            'name': 'Rohan',
+            'rollNo': '201',
+            'batch': 'Math',
+            'admissionDate': DateTime.now().millisecondsSinceEpoch,
+            'status': 'Active',
+          });
         });
-        await SQLiteService().insert('Students', {
-          'id': 's1',
-          'studentId': 'STD-1',
-          'name': 'Rohan',
-          'rollNo': '201',
-          'batch': 'Math',
-          'admissionDate': DateTime.now().millisecondsSinceEpoch,
-          'status': 'Active',
+        addTearDown(() => tester.runAsync(closeTestDb));
+
+        final appState = AppState();
+        await tester.runAsync(() async {
+          appState.loginInstitute(
+            id: instituteId,
+            name: 'Horizon Academy',
+            email: 'admin@horizon.edu',
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 80));
         });
-      });
-      addTearDown(() => tester.runAsync(closeTestDb));
 
-      final appState = AppState();
-      await tester.runAsync(() async {
-        appState.loginInstitute(
-          id: instituteId,
-          name: 'Horizon Academy',
-          email: 'admin@horizon.edu',
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 80));
-      });
-
-      final noNetTheme = ThemeData(
-        useMaterial3: true,
-        colorScheme: const ColorScheme.light(
-          primary: AppColors.accent,
-          onPrimary: Colors.white,
-          secondary: AppColors.accentHover,
-          onSecondary: Colors.white,
-          secondaryContainer: AppColors.accentLight,
-          onSecondaryContainer: AppColors.accentHover,
-          surface: AppColors.lightSurface,
-          onSurface: AppColors.lightTextPrimary,
-        ),
-      );
-
-      await tester.pumpWidget(
-        ProviderScope(
-          key: const ValueKey('profile_page_scope'),
-          overrides: [
-            appStateProvider.overrideWith((ref) => appState),
-            batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
-            studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
-          ],
-          child: MaterialApp(
-            theme: noNetTheme,
-            home: const ProfilePage(),
+        final noNetTheme = ThemeData(
+          useMaterial3: true,
+          colorScheme: const ColorScheme.light(
+            primary: AppColors.accent,
+            onPrimary: Colors.white,
+            secondary: AppColors.accentHover,
+            onSecondary: Colors.white,
+            secondaryContainer: AppColors.accentLight,
+            onSecondaryContainer: AppColors.accentHover,
+            surface: AppColors.lightSurface,
+            onSurface: AppColors.lightTextPrimary,
           ),
-        ),
-      );
-      await tester.pump();
-      for (var i = 0; i < 40 && find.text('1').evaluate().length < 2; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-        await tester.pump();
-      }
-      await tester.pumpAndSettle();
-
-      expect(find.text('Horizon Academy'), findsWidgets);
-      expect(find.text('admin@horizon.edu'), findsOneWidget);
-      expect(find.text('H'), findsOneWidget);
-      expect(find.text('1'), findsNWidgets(2)); // 1 Batch + 1 Student from SQLite
-
-      // Tap Edit in AppBar -> Edit Institute Profile dialog
-      await tester.tap(find.text('Edit'));
-      await tester.pumpAndSettle();
-      expect(find.text('Edit Institute Profile'), findsOneWidget);
-
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Institute Name *'),
-        'Horizon Scholars',
-      );
-      await tester.tap(find.text('Save'));
-      for (var i = 0; i < 40 && find.text('Profile Updated').evaluate().isEmpty; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-        await tester.pump();
-      }
-
-      expect(appState.instituteName, equals('Horizon Scholars'));
-      expect(find.text('Profile Updated'), findsOneWidget);
-      await tester.tap(find.text('OK'));
-      await tester.pumpAndSettle();
-    });
-
-    testWidgets('SettingsScreen Export uses save location picker & Import supports File Pick and Paste JSON', (tester) async {
-      await tester.runAsync(openTestDb);
-      addTearDown(() => tester.runAsync(closeTestDb));
-
-      String? capturedFilename;
-      String? capturedJson;
-      FileExportService.saveJsonOverrideForTesting = (json, filename) async {
-        capturedJson = json;
-        capturedFilename = filename;
-        return const FileSaveResult(
-          outcome: FileExportOutcome.saved,
-          path: 'D:/Backups/ryubreed_backup.json',
         );
-      };
 
-      final sampleBackupJson = jsonEncode({
-        'format': 'ryubreed_backup_v2',
-        'version': 2,
-        'institute': {
-          'id': instituteId,
-          'name': 'Horizon Academy',
-        },
-        'data': {
-          'Batches': [
-            {
-              'id': 'imp_b1',
-              'instituteId': instituteId,
-              'name': 'Imported Batch',
-              'subject': 'Biology',
-              'teacher': 'Dr. Sen',
-              'time': '02:00 PM',
-              'capacity': 30,
-              'enrolled': 0,
-            },
-          ],
-          'Students': [],
-        },
-      });
-      FileExportService.pickJsonOverrideForTesting = () async => sampleBackupJson;
-
-      final appState = AppState();
-      await tester.runAsync(() async {
-        appState.loginInstitute(
-          id: instituteId,
-          name: 'Horizon Academy',
-          email: 'admin@horizon.edu',
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 80));
-      });
-
-      final noNetTheme = ThemeData(
-        useMaterial3: true,
-        colorScheme: const ColorScheme.light(
-          primary: AppColors.accent,
-          onPrimary: Colors.white,
-          secondary: AppColors.accentHover,
-          onSecondary: Colors.white,
-          secondaryContainer: AppColors.accentLight,
-          onSecondaryContainer: AppColors.accentHover,
-          surface: AppColors.lightSurface,
-          onSurface: AppColors.lightTextPrimary,
-        ),
-      );
-
-      await tester.pumpWidget(
-        ProviderScope(
-          key: const ValueKey('settings_export_scope'),
-          overrides: [
-            appStateProvider.overrideWith((ref) => appState),
-            batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
-            studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
-          ],
-          child: MaterialApp(
-            theme: noNetTheme,
-            home: const SettingsScreen(),
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('profile_page_scope'),
+            overrides: [
+              appStateProvider.overrideWith((ref) => appState),
+              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+            ],
+            child: MaterialApp(theme: noNetTheme, home: const ProfilePage()),
           ),
-        ),
-      );
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
-      await tester.pumpAndSettle();
-
-      await tester.scrollUntilVisible(find.text('Export Backup File'), 200);
-      await tester.ensureVisible(find.text('Export'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Export'));
-      for (var i = 0; i < 60 && find.text('Backup Exported').evaluate().isEmpty; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        );
         await tester.pump();
-      }
-      await tester.pumpAndSettle();
+        for (var i = 0; i < 40 && find.text('1').evaluate().length < 2; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
 
-      expect(capturedFilename, startsWith('ryubreed_backup_'));
-      expect(capturedJson, isNotNull);
-      expect(find.text('Backup Exported'), findsOneWidget);
-      await tester.tap(find.text('OK'));
-      await tester.pumpAndSettle();
+        expect(find.text('Horizon Academy'), findsWidgets);
+        expect(find.text('admin@horizon.edu'), findsOneWidget);
+        expect(find.text('H'), findsOneWidget);
+        expect(
+          find.text('1'),
+          findsNWidgets(2),
+        ); // 1 Batch + 1 Student from SQLite
 
-      await tester.scrollUntilVisible(find.text('Restore Data From File'), 200);
-      await tester.ensureVisible(find.text('Import'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Import'));
-      await tester.pumpAndSettle();
+        // Tap Edit in AppBar -> Edit Institute Profile dialog
+        await tester.tap(find.text('Edit'));
+        await tester.pumpAndSettle();
+        expect(find.text('Edit Institute Profile'), findsOneWidget);
 
-      expect(find.text('Choose JSON File'), findsOneWidget);
-      expect(find.text('Paste'), findsOneWidget);
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Institute Name *'),
+          'Horizon Scholars',
+        );
+        await tester.tap(find.text('Save'));
+        for (
+          var i = 0;
+          i < 40 && find.text('Profile Updated').evaluate().isEmpty;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
 
-      await tester.tap(find.text('Choose JSON File'));
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
-      await tester.pumpAndSettle();
-      expect(find.text('JSON file loaded'), findsOneWidget);
+        expect(appState.instituteName, equals('Horizon Scholars'));
+        expect(find.text('Profile Updated'), findsOneWidget);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      },
+    );
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Import'));
-      await tester.pumpAndSettle();
-      expect(find.text('Confirm Data Restore'), findsOneWidget);
+    testWidgets(
+      'SettingsScreen Export uses save location picker & Import supports File Pick and Paste JSON',
+      (tester) async {
+        await tester.runAsync(openTestDb);
+        addTearDown(() => tester.runAsync(closeTestDb));
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Restore'));
-      for (var i = 0; i < 60 && find.text('Restore Complete').evaluate().isEmpty; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-        await tester.pump();
-      }
-      await tester.pumpAndSettle();
-      expect(find.text('Restore Complete'), findsOneWidget);
-      await tester.tap(find.text('OK'));
-      await tester.pumpAndSettle();
+        String? capturedFilename;
+        String? capturedJson;
+        FileExportService.saveJsonOverrideForTesting = (json, filename) async {
+          capturedJson = json;
+          capturedFilename = filename;
+          return const FileSaveResult(
+            outcome: FileExportOutcome.saved,
+            path: 'D:/Backups/ryubreed_backup.json',
+          );
+        };
 
-      final counts = await tester.runAsync(
-        () => SQLiteService().getInstituteCounts(instituteId: instituteId),
-      );
-      expect(counts!.batches, equals(1));
-    });
+        final sampleBackupJson = jsonEncode({
+          'format': 'ryubreed_backup_v2',
+          'version': 2,
+          'institute': {'id': instituteId, 'name': 'Horizon Academy'},
+          'data': {
+            'Batches': [
+              {
+                'id': 'imp_b1',
+                'instituteId': instituteId,
+                'name': 'Imported Batch',
+                'subject': 'Biology',
+                'teacher': 'Dr. Sen',
+                'time': '02:00 PM',
+                'capacity': 30,
+                'enrolled': 0,
+              },
+            ],
+            'Students': [],
+          },
+        });
+        FileExportService.pickJsonOverrideForTesting = () async =>
+            sampleBackupJson;
+
+        final appState = AppState();
+        await tester.runAsync(() async {
+          appState.loginInstitute(
+            id: instituteId,
+            name: 'Horizon Academy',
+            email: 'admin@horizon.edu',
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+        });
+
+        final noNetTheme = ThemeData(
+          useMaterial3: true,
+          colorScheme: const ColorScheme.light(
+            primary: AppColors.accent,
+            onPrimary: Colors.white,
+            secondary: AppColors.accentHover,
+            onSecondary: Colors.white,
+            secondaryContainer: AppColors.accentLight,
+            onSecondaryContainer: AppColors.accentHover,
+            surface: AppColors.lightSurface,
+            onSurface: AppColors.lightTextPrimary,
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('settings_export_scope'),
+            overrides: [
+              appStateProvider.overrideWith((ref) => appState),
+              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+            ],
+            child: MaterialApp(theme: noNetTheme, home: const SettingsScreen()),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(find.text('Export Backup File'), 200);
+        await tester.ensureVisible(find.text('Export'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Export'));
+        for (
+          var i = 0;
+          i < 60 && find.text('Backup Exported').evaluate().isEmpty;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+
+        expect(capturedFilename, startsWith('ryubreed_backup_'));
+        expect(capturedJson, isNotNull);
+        expect(find.text('Backup Exported'), findsOneWidget);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('Restore Data From File'),
+          200,
+        );
+        await tester.ensureVisible(find.text('Import'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Import'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Choose JSON File'), findsOneWidget);
+        expect(find.text('Paste'), findsOneWidget);
+
+        await tester.tap(find.text('Choose JSON File'));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('JSON file loaded'), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Import'));
+        await tester.pumpAndSettle();
+        expect(find.text('Confirm Data Restore'), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Restore'));
+        for (
+          var i = 0;
+          i < 60 && find.text('Restore Complete').evaluate().isEmpty;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(find.text('Restore Complete'), findsOneWidget);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+
+        final counts = await tester.runAsync(
+          () => SQLiteService().getInstituteCounts(instituteId: instituteId),
+        );
+        expect(counts!.batches, equals(1));
+      },
+    );
   });
 
   group('SubscriptionPage States, Title Case & History Verification', () {
     test('formatPlanTitleCase formats various casing formats consistently', () {
-      expect(SubscriptionModel.formatPlanTitleCase('LOCAL ONLY'), equals('Local Only'));
-      expect(SubscriptionModel.formatPlanTitleCase('smart plan'), equals('Smart Plan'));
-      expect(SubscriptionModel.formatPlanTitleCase('CORE ₹99'), equals('Core ₹99'));
-    });
-
-    testWidgets('SubscriptionPage shows Subscribe, plans, quotas, details, and Previous & Expired Plans when unsubscribed', (tester) async {
-      final appState = AppState();
-      appState.loginInstitute(
-        id: 'inst_sub_1',
-        name: 'Peak Academy',
-        email: 'peak@edu.org',
-      );
-
-      await tester.pumpWidget(
-        ProviderScope(
-          key: const ValueKey('sub_unsub'),
-          overrides: [
-            appStateProvider.overrideWith((ref) => appState),
-            subscriptionProvider.overrideWith(
-              (ref) => _StubSubscriptionNotifier(
-                SubscriptionModel.localOnly('inst_sub_1'),
-              ),
-            ),
-            subscriptionPlansProvider.overrideWith((ref) async => const []),
-            subscriptionHistoryProvider.overrideWith((ref) async => const []),
-            batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
-            studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
-            staffProvider.overrideWith(() => _EmptyStaffNotifier()),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: const SubscriptionPage(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('Available Quotas'), findsOneWidget);
-      expect(find.text('Plan Details'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Available Plans'), 200);
-      expect(find.text('Available Plans'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Subscribe'), 200);
-      expect(find.text('Subscribe'), findsOneWidget);
-      expect(find.text('Start 7-Day Free Trial'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Previous & Expired Plans'), 200);
-      expect(find.text('Previous & Expired Plans'), findsOneWidget);
-    });
-
-    testWidgets('SubscriptionPage shows Renew and history entries when subscription is expired', (tester) async {
-      final appState = AppState();
-      appState.loginInstitute(
-        id: 'inst_sub_2',
-        name: 'Peak Academy',
-        email: 'peak@edu.org',
-      );
-
-      await tester.pumpWidget(
-        ProviderScope(
-          key: const ValueKey('sub_expired'),
-          overrides: [
-            appStateProvider.overrideWith((ref) => appState),
-            subscriptionProvider.overrideWith(
-              (ref) => _StubSubscriptionNotifier(
-                SubscriptionModel.expired(
-                  'inst_sub_2',
-                  validUntil: DateTime.utc(2026, 1, 10),
-                  licenseKey: 'LIC-OLD-99',
-                ),
-              ),
-            ),
-            subscriptionPlansProvider.overrideWith((ref) async => const []),
-            subscriptionHistoryProvider.overrideWith(
-              (ref) async => [
-                SubscriptionHistoryEntry(
-                  id: 'h1',
-                  planId: 'core99',
-                  planName: 'Core Plan',
-                  status: 'expired',
-                  startedAt: DateTime.utc(2025, 12, 10),
-                  endedAt: DateTime.utc(2026, 1, 10),
-                  amountINR: 99,
-                ),
-              ],
-            ),
-            batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
-            studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
-            staffProvider.overrideWith(() => _EmptyStaffNotifier()),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: const SubscriptionPage(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.scrollUntilVisible(find.text('Renew'), 200);
-      expect(find.text('Renew'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('₹99'), 200);
-      expect(find.text('₹99'), findsOneWidget);
-    });
-  });
-
-  group('Dialogs, Swipe Conflict Guard & Accessibility Compliance', () {
-    testWidgets('AppDialogs showInfo and showConfirm work reliably without SnackBars', (tester) async {
-      bool? confirmResult;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Column(
-                children: [
-                  ElevatedButton(
-                    onPressed: () => AppDialogs.showInfo(
-                      context,
-                      title: 'Sync Notice',
-                      message: 'Saved offline.',
-                    ),
-                    child: const Text('InfoBtn'),
-                  ),
-                  ElevatedButton(
-                    onPressed: () async {
-                      confirmResult = await AppDialogs.showConfirm(
-                        context,
-                        title: 'Proceed?',
-                        message: 'Confirm action.',
-                      );
-                    },
-                    child: const Text('ConfirmBtn'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-
-      await tester.tap(find.text('InfoBtn'));
-      await tester.pumpAndSettle();
-      expect(find.text('Sync Notice'), findsOneWidget);
-      expect(find.text('Saved offline.'), findsOneWidget);
-      await tester.tap(find.text('OK'));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('ConfirmBtn'));
-      await tester.pumpAndSettle();
-      expect(find.text('Proceed?'), findsOneWidget);
-      await tester.tap(find.text('Confirm'));
-      await tester.pumpAndSettle();
-      expect(confirmResult, isTrue);
-    });
-
-    testWidgets('Horizontal drag on Quick Actions strip stays on Dashboard instead of swiping tabs', (tester) async {
-      tester.view.physicalSize = const Size(400, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() => tester.view.resetPhysicalSize());
-
-      final appState = AppState();
-      await tester.pumpWidget(
-        ProviderScope(
-          key: const ValueKey('swipe_conflict_scope'),
-          overrides: [
-            studentsCountProvider.overrideWith((ref) => 10),
-            batchesCountProvider.overrideWith((ref) => 2),
-            presentStudentsCountProvider.overrideWith((ref) => 8),
-            totalFeePaidProvider.overrideWith((ref) => 1000.0),
-            totalFeeDueProvider.overrideWith((ref) => 500.0),
-            batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            builder: (context, child) => ResponsiveBreakpoints.builder(
-              child: child!,
-              breakpoints: const [
-                Breakpoint(start: 0, end: 480, name: MOBILE),
-                Breakpoint(start: 481, end: 800, name: TABLET),
-                Breakpoint(start: 801, end: double.infinity, name: DESKTOP),
-              ],
-            ),
-            home: AppShell(state: appState),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Drag & fast fling left on the horizontal Quick Actions chip strip ('Mark Attendance' / 'Collect Fee')
-      await tester.drag(find.text('Collect Fee'), const Offset(-200, 0));
-      await tester.pumpAndSettle();
-      await tester.fling(find.text('Mark Attendance'), const Offset(-220, 0), 1800);
-      await tester.pumpAndSettle();
-
-      expect(find.byType(DashboardScreen), findsOneWidget);
       expect(
-        tester.widget<FloatingBottomNavBar>(find.byType(FloatingBottomNavBar)).selectedIndex,
-        equals(0),
+        SubscriptionModel.formatPlanTitleCase('LOCAL ONLY'),
+        equals('Local Only'),
       );
-      expect(tester.takeException(), isNull);
+      expect(
+        SubscriptionModel.formatPlanTitleCase('smart plan'),
+        equals('Smart Plan'),
+      );
+      expect(
+        SubscriptionModel.formatPlanTitleCase('CORE ₹99'),
+        equals('Core ₹99'),
+      );
     });
 
-    testWidgets('SettingsScreen and ProfilePage meet accessibility guidelines in light and dark mode', (tester) async {
-      for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
-        final settingsState = AppState()
-          ..loginInstitute(
-            id: 'inst_a11y',
-            name: 'Apex Institute',
-            email: 'a11y@apex.edu',
-          );
+    testWidgets(
+      'SubscriptionPage shows Subscribe, plans, quotas, details, and Previous & Expired Plans when unsubscribed',
+      (tester) async {
+        final appState = AppState();
+        appState.loginInstitute(
+          id: 'inst_sub_1',
+          name: 'Peak Academy',
+          email: 'peak@edu.org',
+        );
 
         await tester.pumpWidget(
           ProviderScope(
-            key: ValueKey('settings_a11y_${theme.brightness}'),
+            key: const ValueKey('sub_unsub'),
             overrides: [
-              appStateProvider.overrideWith((ref) => settingsState),
+              appStateProvider.overrideWith((ref) => appState),
               subscriptionProvider.overrideWith(
                 (ref) => _StubSubscriptionNotifier(
-                  SubscriptionModel.localOnly('inst_a11y'),
+                  SubscriptionModel.localOnly('inst_sub_1'),
                 ),
               ),
               subscriptionPlansProvider.overrideWith((ref) async => const []),
               subscriptionHistoryProvider.overrideWith((ref) async => const []),
               batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
               studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+              staffProvider.overrideWith(() => _EmptyStaffNotifier()),
             ],
             child: MaterialApp(
-              theme: theme,
-              home: const SettingsScreen(),
+              theme: AppTheme.lightTheme,
+              home: const SubscriptionPage(),
             ),
           ),
         );
         await tester.pumpAndSettle();
 
-        final SemanticsHandle handle = tester.ensureSemantics();
-        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
-        await expectLater(tester, meetsGuideline(textContrastGuideline));
-        handle.dispose();
-
-        final profileState = AppState()
-          ..loginInstitute(
-            id: 'inst_a11y',
-            name: 'Apex Institute',
-            email: 'a11y@apex.edu',
-          );
-
-        await tester.pumpWidget(
-          ProviderScope(
-            key: ValueKey('profile_a11y_${theme.brightness}'),
-            overrides: [
-              appStateProvider.overrideWith((ref) => profileState),
-              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
-              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
-            ],
-            child: MaterialApp(
-              theme: theme,
-              home: const ProfilePage(),
-            ),
-          ),
+        expect(find.text('Available Quotas'), findsOneWidget);
+        expect(find.text('Plan Details'), findsOneWidget);
+        await tester.scrollUntilVisible(find.text('Available Plans'), 200);
+        expect(find.text('Available Plans'), findsOneWidget);
+        await tester.scrollUntilVisible(find.text('Subscribe'), 200);
+        expect(find.text('Subscribe'), findsOneWidget);
+        expect(find.text('Start 7-Day Free Trial'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Previous & Expired Plans'),
+          200,
         );
-        await tester.pumpAndSettle();
+        expect(find.text('Previous & Expired Plans'), findsOneWidget);
+      },
+    );
 
-        final SemanticsHandle profileHandle = tester.ensureSemantics();
-        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
-        await expectLater(tester, meetsGuideline(textContrastGuideline));
-        profileHandle.dispose();
-      }
-    });
-
-    testWidgets('AppShell Dashboard and NavigationDrawer meet accessibility guidelines in light and dark mode', (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() => tester.view.resetPhysicalSize());
-
-      for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
-        final shellState = AppState()
-          ..loginInstitute(
-            id: '',
-            name: 'Bigbhai Academy',
-            email: 'admin@bigbhai.edu',
-          );
-        if (theme.brightness == Brightness.dark) {
-          shellState.toggleTheme();
-        }
+    testWidgets(
+      'SubscriptionPage shows Renew and history entries when subscription is expired',
+      (tester) async {
+        final appState = AppState();
+        appState.loginInstitute(
+          id: 'inst_sub_2',
+          name: 'Peak Academy',
+          email: 'peak@edu.org',
+        );
 
         await tester.pumpWidget(
           ProviderScope(
-            key: ValueKey('shell_a11y_${theme.brightness}'),
+            key: const ValueKey('sub_expired'),
             overrides: [
-              appStateProvider.overrideWith((ref) => shellState),
-              studentsCountProvider.overrideWith((ref) => 12),
-              batchesCountProvider.overrideWith((ref) => 3),
-              presentStudentsCountProvider.overrideWith((ref) => 10),
-              totalFeePaidProvider.overrideWith((ref) => 15000.0),
-              totalFeeDueProvider.overrideWith((ref) => 3000.0),
-              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
-              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
-            ],
-            child: MaterialApp(
-              theme: theme,
-              builder: (context, child) => ResponsiveBreakpoints.builder(
-                child: child!,
-                breakpoints: const [
-                  Breakpoint(start: 0, end: 480, name: MOBILE),
-                  Breakpoint(start: 481, end: 800, name: TABLET),
-                  Breakpoint(start: 801, end: double.infinity, name: DESKTOP),
+              appStateProvider.overrideWith((ref) => appState),
+              subscriptionProvider.overrideWith(
+                (ref) => _StubSubscriptionNotifier(
+                  SubscriptionModel.expired(
+                    'inst_sub_2',
+                    validUntil: DateTime.utc(2026, 1, 10),
+                    licenseKey: 'LIC-OLD-99',
+                  ),
+                ),
+              ),
+              subscriptionPlansProvider.overrideWith((ref) async => const []),
+              subscriptionHistoryProvider.overrideWith(
+                (ref) async => [
+                  SubscriptionHistoryEntry(
+                    id: 'h1',
+                    planId: 'core99',
+                    planName: 'Core Plan',
+                    status: 'expired',
+                    startedAt: DateTime.utc(2025, 12, 10),
+                    endedAt: DateTime.utc(2026, 1, 10),
+                    amountINR: 99,
+                  ),
                 ],
               ),
-              home: AppShell(state: shellState),
+              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+              staffProvider.overrideWith(() => _EmptyStaffNotifier()),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: const SubscriptionPage(),
             ),
           ),
         );
         await tester.pumpAndSettle();
 
-        final SemanticsHandle shellHandle = tester.ensureSemantics();
-        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
-        await expectLater(tester, meetsGuideline(textContrastGuideline));
-        shellHandle.dispose();
+        await tester.scrollUntilVisible(find.text('Renew'), 200);
+        expect(find.text('Renew'), findsOneWidget);
+        await tester.scrollUntilVisible(find.text('₹99'), 200);
+        expect(find.text('₹99'), findsOneWidget);
+      },
+    );
+  });
 
-        // Open NavigationDrawer and check contrast & labeled tap targets
-        await tester.tap(find.byIcon(Icons.menu));
-        await tester.pumpAndSettle();
-
-        final SemanticsHandle drawerHandle = tester.ensureSemantics();
-        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
-        await expectLater(tester, meetsGuideline(textContrastGuideline));
-        drawerHandle.dispose();
-
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 120)),
-        );
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(const Duration(seconds: 11));
-      }
-    });
-
-    testWidgets('StudentsScreen AppGradientFab and FloatingBottomNavBar pass contrast & tap guidelines in light and dark mode', (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() => tester.view.resetPhysicalSize());
-
-      for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
+  group('Dialogs, Swipe Conflict Guard & Accessibility Compliance', () {
+    testWidgets(
+      'AppDialogs showInfo and showConfirm work reliably without SnackBars',
+      (tester) async {
+        bool? confirmResult;
         await tester.pumpWidget(
-          ProviderScope(
-            key: ValueKey('students_fab_a11y_${theme.brightness}'),
-            overrides: [
-              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
-              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
-            ],
-            child: MaterialApp(
-              theme: theme,
-              home: Scaffold(
-                extendBody: true,
-                body: const StudentsScreen(),
-                bottomNavigationBar: FloatingBottomNavBar(
-                  selectedIndex: 1,
-                  onDestinationSelected: (_) {},
+          MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Column(
+                  children: [
+                    ElevatedButton(
+                      onPressed: () => AppDialogs.showInfo(
+                        context,
+                        title: 'Sync Notice',
+                        message: 'Saved offline.',
+                      ),
+                      child: const Text('InfoBtn'),
+                    ),
+                    ElevatedButton(
+                      onPressed: () async {
+                        confirmResult = await AppDialogs.showConfirm(
+                          context,
+                          title: 'Proceed?',
+                          message: 'Confirm action.',
+                        );
+                      },
+                      child: const Text('ConfirmBtn'),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
         );
+
+        await tester.tap(find.text('InfoBtn'));
+        await tester.pumpAndSettle();
+        expect(find.text('Sync Notice'), findsOneWidget);
+        expect(find.text('Saved offline.'), findsOneWidget);
+        await tester.tap(find.text('OK'));
         await tester.pumpAndSettle();
 
-        expect(find.byType(AppGradientFab), findsOneWidget);
-        final SemanticsHandle handle = tester.ensureSemantics();
-        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
-        await expectLater(tester, meetsGuideline(textContrastGuideline));
-        handle.dispose();
-      }
-    });
+        await tester.tap(find.text('ConfirmBtn'));
+        await tester.pumpAndSettle();
+        expect(find.text('Proceed?'), findsOneWidget);
+        await tester.tap(find.text('Confirm'));
+        await tester.pumpAndSettle();
+        expect(confirmResult, isTrue);
+      },
+    );
 
-    testWidgets('Dashboard, FloatingBottomNavBar, and SettingsScreen remain overflow-free at 1.6x text scale', (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() => tester.view.resetPhysicalSize());
+    testWidgets(
+      'Horizontal drag on Quick Actions strip stays on Dashboard instead of swiping tabs',
+      (tester) async {
+        tester.view.physicalSize = const Size(400, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
 
-      final appState = AppState();
-      await tester.pumpWidget(
-        ProviderScope(
-          key: const ValueKey('scale_dashboard'),
-          overrides: [
-            appStateProvider.overrideWith((ref) => appState),
-            studentsCountProvider.overrideWith((ref) => 42),
-            batchesCountProvider.overrideWith((ref) => 4),
-            presentStudentsCountProvider.overrideWith((ref) => 38),
-            totalFeePaidProvider.overrideWith((ref) => 45000.0),
-            totalFeeDueProvider.overrideWith((ref) => 7500.0),
-            studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
-            batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
-          ],
-          child: MediaQuery(
-            data: const MediaQueryData(
-              size: Size(390, 844),
-              textScaler: TextScaler.linear(1.6),
-            ),
+        final appState = AppState();
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('swipe_conflict_scope'),
+            overrides: [
+              studentsCountProvider.overrideWith((ref) => 10),
+              batchesCountProvider.overrideWith((ref) => 2),
+              presentStudentsCountProvider.overrideWith((ref) => 8),
+              totalFeePaidProvider.overrideWith((ref) => 1000.0),
+              totalFeeDueProvider.overrideWith((ref) => 500.0),
+              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+            ],
             child: MaterialApp(
               theme: AppTheme.lightTheme,
               builder: (context, child) => ResponsiveBreakpoints.builder(
@@ -824,43 +661,379 @@ void main() {
               home: AppShell(state: appState),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      await tester.pumpWidget(
-        ProviderScope(
-          key: const ValueKey('scale_settings'),
-          overrides: [
-            appStateProvider.overrideWith((ref) => appState),
-            subscriptionProvider.overrideWith(
-              (ref) => _StubSubscriptionNotifier(
-                SubscriptionModel.localOnly('inst_scale'),
+        // Drag & fast fling left on the horizontal Quick Actions chip strip ('Mark Attendance' / 'Collect Fee')
+        await tester.drag(find.text('Collect Fee'), const Offset(-200, 0));
+        await tester.pumpAndSettle();
+        await tester.fling(
+          find.text('Mark Attendance'),
+          const Offset(-220, 0),
+          1800,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(DashboardScreen), findsOneWidget);
+        expect(
+          tester
+              .widget<FloatingBottomNavBar>(find.byType(FloatingBottomNavBar))
+              .selectedIndex,
+          equals(0),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'SettingsScreen and ProfilePage meet accessibility guidelines in light and dark mode',
+      (tester) async {
+        for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
+          final settingsState = AppState()
+            ..loginInstitute(
+              id: 'inst_a11y',
+              name: 'Apex Institute',
+              email: 'a11y@apex.edu',
+            );
+
+          await tester.pumpWidget(
+            ProviderScope(
+              key: ValueKey('settings_a11y_${theme.brightness}'),
+              overrides: [
+                appStateProvider.overrideWith((ref) => settingsState),
+                subscriptionProvider.overrideWith(
+                  (ref) => _StubSubscriptionNotifier(
+                    SubscriptionModel.localOnly('inst_a11y'),
+                  ),
+                ),
+                subscriptionPlansProvider.overrideWith((ref) async => const []),
+                subscriptionHistoryProvider.overrideWith(
+                  (ref) async => const [],
+                ),
+                batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+                studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+              ],
+              child: MaterialApp(theme: theme, home: const SettingsScreen()),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final SemanticsHandle handle = tester.ensureSemantics();
+          await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+          await expectLater(tester, meetsGuideline(textContrastGuideline));
+          handle.dispose();
+
+          final profileState = AppState()
+            ..loginInstitute(
+              id: 'inst_a11y',
+              name: 'Apex Institute',
+              email: 'a11y@apex.edu',
+            );
+
+          await tester.pumpWidget(
+            ProviderScope(
+              key: ValueKey('profile_a11y_${theme.brightness}'),
+              overrides: [
+                appStateProvider.overrideWith((ref) => profileState),
+                batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+                studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+              ],
+              child: MaterialApp(theme: theme, home: const ProfilePage()),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final SemanticsHandle profileHandle = tester.ensureSemantics();
+          await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+          await expectLater(tester, meetsGuideline(textContrastGuideline));
+          profileHandle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'AppShell Dashboard and NavigationDrawer meet accessibility guidelines in light and dark mode',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
+          final shellState = AppState()
+            ..loginInstitute(
+              id: '',
+              name: 'Bigbhai Academy',
+              email: 'admin@bigbhai.edu',
+            );
+          if (theme.brightness == Brightness.dark) {
+            shellState.toggleTheme();
+          }
+
+          await tester.pumpWidget(
+            ProviderScope(
+              key: ValueKey('shell_a11y_${theme.brightness}'),
+              overrides: [
+                appStateProvider.overrideWith((ref) => shellState),
+                studentsCountProvider.overrideWith((ref) => 12),
+                batchesCountProvider.overrideWith((ref) => 3),
+                presentStudentsCountProvider.overrideWith((ref) => 10),
+                totalFeePaidProvider.overrideWith((ref) => 15000.0),
+                totalFeeDueProvider.overrideWith((ref) => 3000.0),
+                batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+                studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+              ],
+              child: MaterialApp(
+                theme: theme,
+                builder: (context, child) => ResponsiveBreakpoints.builder(
+                  child: child!,
+                  breakpoints: const [
+                    Breakpoint(start: 0, end: 480, name: MOBILE),
+                    Breakpoint(start: 481, end: 800, name: TABLET),
+                    Breakpoint(start: 801, end: double.infinity, name: DESKTOP),
+                  ],
+                ),
+                home: AppShell(state: shellState),
               ),
             ),
-            subscriptionPlansProvider.overrideWith((ref) async => const []),
-            subscriptionHistoryProvider.overrideWith((ref) async => const []),
-            batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
-            studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
-          ],
-          child: MediaQuery(
-            data: const MediaQueryData(
-              size: Size(390, 844),
-              textScaler: TextScaler.linear(1.6),
+          );
+          await tester.pumpAndSettle();
+
+          final SemanticsHandle shellHandle = tester.ensureSemantics();
+          await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+          await expectLater(tester, meetsGuideline(textContrastGuideline));
+          shellHandle.dispose();
+
+          // Open NavigationDrawer and check contrast & labeled tap targets
+          await tester.tap(find.byIcon(Icons.menu));
+          await tester.pumpAndSettle();
+
+          final SemanticsHandle drawerHandle = tester.ensureSemantics();
+          await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+          await expectLater(tester, meetsGuideline(textContrastGuideline));
+          drawerHandle.dispose();
+
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 120)),
+          );
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(seconds: 11));
+        }
+      },
+    );
+
+    testWidgets(
+      'StudentsScreen AppGradientFab and FloatingBottomNavBar pass contrast & tap guidelines in light and dark mode',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
+          await tester.pumpWidget(
+            ProviderScope(
+              key: ValueKey('students_fab_a11y_${theme.brightness}'),
+              overrides: [
+                studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+                batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+              ],
+              child: MaterialApp(
+                theme: theme,
+                home: Scaffold(
+                  extendBody: true,
+                  body: const StudentsScreen(),
+                  bottomNavigationBar: FloatingBottomNavBar(
+                    selectedIndex: 1,
+                    onDestinationSelected: (_) {},
+                  ),
+                ),
+              ),
             ),
-            child: MaterialApp(
-              theme: AppTheme.darkTheme,
-              home: const SettingsScreen(),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(AppGradientFab), findsOneWidget);
+          final SemanticsHandle handle = tester.ensureSemantics();
+          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+          await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+          await expectLater(tester, meetsGuideline(textContrastGuideline));
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'Dashboard, FloatingBottomNavBar, and SettingsScreen remain overflow-free at 1.6x text scale',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        final appState = AppState();
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('scale_dashboard'),
+            overrides: [
+              appStateProvider.overrideWith((ref) => appState),
+              studentsCountProvider.overrideWith((ref) => 42),
+              batchesCountProvider.overrideWith((ref) => 4),
+              presentStudentsCountProvider.overrideWith((ref) => 38),
+              totalFeePaidProvider.overrideWith((ref) => 45000.0),
+              totalFeeDueProvider.overrideWith((ref) => 7500.0),
+              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+            ],
+            child: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(390, 844),
+                textScaler: TextScaler.linear(1.6),
+              ),
+              child: MaterialApp(
+                theme: AppTheme.lightTheme,
+                builder: (context, child) => ResponsiveBreakpoints.builder(
+                  child: child!,
+                  breakpoints: const [
+                    Breakpoint(start: 0, end: 480, name: MOBILE),
+                    Breakpoint(start: 481, end: 800, name: TABLET),
+                    Breakpoint(start: 801, end: double.infinity, name: DESKTOP),
+                  ],
+                ),
+                home: AppShell(state: appState),
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 120)),
-      );
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 11));
-    });
+        );
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('scale_settings'),
+            overrides: [
+              appStateProvider.overrideWith((ref) => appState),
+              subscriptionProvider.overrideWith(
+                (ref) => _StubSubscriptionNotifier(
+                  SubscriptionModel.localOnly('inst_scale'),
+                ),
+              ),
+              subscriptionPlansProvider.overrideWith((ref) async => const []),
+              subscriptionHistoryProvider.overrideWith((ref) async => const []),
+              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+            ],
+            child: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(390, 844),
+                textScaler: TextScaler.linear(1.6),
+              ),
+              child: MaterialApp(
+                theme: AppTheme.darkTheme,
+                home: const SettingsScreen(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 120)),
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 11));
+      },
+    );
+
+    testWidgets(
+      'AppShell FABs sit strictly above FloatingBottomNavBar across Students, Batches, and Drawer modules with system bottom insets',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.viewPadding = const FakeViewPadding(bottom: 36);
+        tester.view.padding = const FakeViewPadding(bottom: 36);
+        addTearDown(() {
+          tester.view.resetViewPadding();
+          tester.view.resetPadding();
+          tester.view.resetPhysicalSize();
+        });
+
+        final appState = AppState();
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('fab_clearance_scope'),
+            overrides: [
+              appStateProvider.overrideWith((ref) => appState),
+              studentsCountProvider.overrideWith((ref) => 0),
+              batchesCountProvider.overrideWith((ref) => 0),
+              presentStudentsCountProvider.overrideWith((ref) => 0),
+              totalFeePaidProvider.overrideWith((ref) => 0.0),
+              totalFeeDueProvider.overrideWith((ref) => 0.0),
+              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+              noticesProvider.overrideWith(() => _EmptyNoticesNotifier()),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              builder: (context, child) => ResponsiveBreakpoints.builder(
+                child: child!,
+                breakpoints: const [
+                  Breakpoint(start: 0, end: 480, name: MOBILE),
+                  Breakpoint(start: 481, end: 800, name: TABLET),
+                  Breakpoint(start: 801, end: double.infinity, name: DESKTOP),
+                ],
+              ),
+              home: AppShell(state: appState, initialIndex: 1),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final navBarRect = tester.getRect(find.byType(FloatingBottomNavBar));
+
+        // 1. Students tab FAB ('Add Student') sits strictly above FloatingBottomNavBar
+        final studentsFabRect = tester.getRect(
+          find.ancestor(
+            of: find.text('Add Student'),
+            matching: find.byType(FloatingActionButton),
+          ),
+        );
+        expect(studentsFabRect.bottom, lessThanOrEqualTo(navBarRect.top - 12));
+
+        // 2. Switch to Batches tab -> FAB ('Create Batch') sits strictly above FloatingBottomNavBar
+        await tester.tap(
+          find.descendant(
+            of: find.byType(FloatingBottomNavBar),
+            matching: find.text('Batches'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final batchesFabRect = tester.getRect(
+          find.ancestor(
+            of: find.text('Create Batch'),
+            matching: find.byType(FloatingActionButton),
+          ),
+        );
+        expect(batchesFabRect.bottom, lessThanOrEqualTo(navBarRect.top - 12));
+
+        // 3. Switch to Drawer module (Notices) -> FAB ('Broadcast') sits strictly above FloatingBottomNavBar
+        await tester.tap(find.byIcon(Icons.menu));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Notices'));
+        await tester.pumpAndSettle();
+        final noticesFabRect = tester.getRect(
+          find.ancestor(
+            of: find.text('Broadcast'),
+            matching: find.byType(FloatingActionButton),
+          ),
+        );
+        expect(noticesFabRect.bottom, lessThanOrEqualTo(navBarRect.top - 12));
+
+        // Confirm FAB is directly interactive and unobstructed (not behind FloatingBottomNavBar)
+        await tester.tap(
+          find.ancestor(
+            of: find.text('Broadcast'),
+            matching: find.byType(FloatingActionButton),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Notice Title *'), findsOneWidget);
+      },
+    );
   });
 }

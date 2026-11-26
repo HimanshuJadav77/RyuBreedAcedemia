@@ -129,10 +129,12 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
         ? AppColors.darkTextSecondary
         : AppColors.lightTextSecondary;
     final actionBlue = isDark ? const Color(0xFF93C5FD) : AppColors.accent;
-    final excelGreen =
-        isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D);
-    final inactiveRed =
-        isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
+    final excelGreen = isDark
+        ? const Color(0xFF4ADE80)
+        : const Color(0xFF15803D);
+    final inactiveRed = isDark
+        ? const Color(0xFFFCA5A5)
+        : const Color(0xFFB91C1C);
 
     final studentsAsync = ref.watch(studentsProvider);
     final batchesAsync = ref.watch(batchesProvider);

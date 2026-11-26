@@ -63,10 +63,9 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
 
     if (confirmed) {
       final appState = ref.read(appStateProvider);
-      await ref.read(batchesProvider.notifier).deleteBatch(
-        batch.id,
-        instituteId: appState.instituteId,
-      );
+      await ref
+          .read(batchesProvider.notifier)
+          .deleteBatch(batch.id, instituteId: appState.instituteId);
       if (context.mounted) {
         await AppDialogs.showSuccess(
           context,
@@ -80,10 +79,16 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
+    final surfaceColor = isDark
+        ? AppColors.darkSurface
+        : AppColors.lightSurfaceElevated;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
 
     final batchesAsync = ref.watch(batchesProvider);
 
@@ -100,7 +105,11 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
               decoration: InputDecoration(
                 hintText: 'Search batch name, subject, teacher, room...',
                 hintStyle: TextStyle(fontSize: 13, color: textSecondary),
-                prefixIcon: const Icon(Icons.search, size: 20, color: AppColors.accent),
+                prefixIcon: const Icon(
+                  Icons.search,
+                  size: 20,
+                  color: AppColors.accent,
+                ),
                 suffixIcon: _searchController.text.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.clear, size: 18),
@@ -111,8 +120,13 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                       )
                     : null,
                 filled: true,
-                fillColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                fillColor: isDark
+                    ? AppColors.darkSurface
+                    : AppColors.lightSurface,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide(color: borderColor),
@@ -123,7 +137,10 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: AppColors.accent, width: 1.5),
+                  borderSide: const BorderSide(
+                    color: AppColors.accent,
+                    width: 1.5,
+                  ),
                 ),
               ),
             ),
@@ -133,7 +150,13 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
           batchesAsync.maybeWhen(
             data: (batches) {
               if (batches.isEmpty) return const SizedBox.shrink();
-              final subjects = ['All', ...batches.map((b) => b.subject).where((s) => s.isNotEmpty).toSet()];
+              final subjects = [
+                'All',
+                ...batches
+                    .map((b) => b.subject)
+                    .where((s) => s.isNotEmpty)
+                    .toSet(),
+              ];
               if (subjects.length <= 1) return const SizedBox.shrink();
 
               return HorizontalScrollShield(
@@ -152,10 +175,14 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                         label: Text(subj),
                         labelStyle: TextStyle(
                           fontSize: 12,
-                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                          fontWeight: isSelected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
                           color: isSelected ? AppColors.accent : textSecondary,
                         ),
-                        backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                        backgroundColor: isDark
+                            ? AppColors.darkSurface
+                            : AppColors.lightSurface,
                         selectedColor: AppColors.accent.withValues(alpha: 0.15),
                         checkmarkColor: AppColors.accent,
                         side: BorderSide(
@@ -180,7 +207,8 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
           // Main Batches List Content
           Expanded(
             child: batchesAsync.when(
-              loading: () => const LoadingView(message: 'Loading classroom batches...'),
+              loading: () =>
+                  const LoadingView(message: 'Loading classroom batches...'),
               error: (err, _) => ErrorView(
                 message: 'Failed to load batches: $err',
                 onRetry: () => ref.refresh(batchesProvider),
@@ -188,8 +216,10 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
               data: (batches) {
                 final query = _searchController.text.trim().toLowerCase();
                 final filtered = batches.where((b) {
-                  final matchesSubject = _selectedSubjectFilter == 'All' ||
-                      b.subject.toLowerCase() == _selectedSubjectFilter.toLowerCase();
+                  final matchesSubject =
+                      _selectedSubjectFilter == 'All' ||
+                      b.subject.toLowerCase() ==
+                          _selectedSubjectFilter.toLowerCase();
                   if (!matchesSubject) return false;
 
                   if (query.isEmpty) return true;
@@ -202,7 +232,9 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                 if (filtered.isEmpty) {
                   return EmptyView(
                     icon: Icons.menu_book_outlined,
-                    title: batches.isEmpty ? 'No Batches Created' : 'No Matching Batches',
+                    title: batches.isEmpty
+                        ? 'No Batches Created'
+                        : 'No Matching Batches',
                     subtitle: batches.isEmpty
                         ? 'Set up batches to schedule classes and assign students.'
                         : 'No batch found matching the current search criteria.',
@@ -227,12 +259,13 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                             16,
                             80 + MediaQuery.paddingOf(context).bottom,
                           ),
-                          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 520,
-                            mainAxisExtent: 200,
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
-                          ),
+                          gridDelegate:
+                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 520,
+                                mainAxisExtent: 200,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
+                              ),
                           itemCount: filtered.length,
                           itemBuilder: (context, index) {
                             return _buildBatchCard(
@@ -324,7 +357,9 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                     width: 44,
                     height: 44,
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF),
+                      color: isDark
+                          ? const Color(0xFF1E293B)
+                          : const Color(0xFFEFF6FF),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: const Icon(
@@ -350,7 +385,10 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                         Row(
                           children: [
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
                               decoration: BoxDecoration(
                                 color: AppColors.accent.withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(6),
@@ -369,7 +407,10 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                               Expanded(
                                 child: Text(
                                   '• ${b.teacher}',
-                                  style: TextStyle(fontSize: 12, color: textSecondary),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: textSecondary,
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -416,9 +457,16 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                         value: 'delete',
                         child: Row(
                           children: [
-                            Icon(Icons.delete_outline, size: 18, color: AppColors.error),
+                            Icon(
+                              Icons.delete_outline,
+                              size: 18,
+                              color: AppColors.error,
+                            ),
                             SizedBox(width: 10),
-                            Text('Delete Batch', style: TextStyle(color: AppColors.error)),
+                            Text(
+                              'Delete Batch',
+                              style: TextStyle(color: AppColors.error),
+                            ),
                           ],
                         ),
                       ),
@@ -438,7 +486,11 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.access_time_outlined, size: 15, color: textSecondary),
+                      Icon(
+                        Icons.access_time_outlined,
+                        size: 15,
+                        color: textSecondary,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         b.time.isNotEmpty ? b.time : 'Timing unset',
@@ -449,7 +501,11 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.meeting_room_outlined, size: 15, color: textSecondary),
+                      Icon(
+                        Icons.meeting_room_outlined,
+                        size: 15,
+                        color: textSecondary,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         b.room.isNotEmpty ? b.room : 'Room unset',
@@ -469,7 +525,11 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                   Expanded(
                     child: Text(
                       'Enrolled: ${b.enrolled} / ${b.capacity} Students',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: textSecondary),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: textSecondary,
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -480,7 +540,9 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: pctInt >= 90 ? AppColors.warning : AppColors.accent,
+                      color: pctInt >= 90
+                          ? AppColors.warning
+                          : AppColors.accent,
                     ),
                   ),
                 ],
@@ -491,7 +553,9 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                 child: LinearProgressIndicator(
                   value: pct.clamp(0.0, 1.0),
                   minHeight: 6,
-                  backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+                  backgroundColor: isDark
+                      ? const Color(0xFF1E293B)
+                      : const Color(0xFFE2E8F0),
                   valueColor: AlwaysStoppedAnimation<Color>(
                     pctInt >= 90 ? AppColors.warning : AppColors.accent,
                   ),

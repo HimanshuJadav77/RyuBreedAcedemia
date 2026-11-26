@@ -18,7 +18,11 @@ class SubscriptionGuardModal extends ConsumerWidget {
     this.customMessage,
   });
 
-  static Future<void> show(BuildContext context, FeatureKey feature, {String? customMessage}) {
+  static Future<void> show(
+    BuildContext context,
+    FeatureKey feature, {
+    String? customMessage,
+  }) {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -35,20 +39,27 @@ class SubscriptionGuardModal extends ConsumerWidget {
     final sub = ref.watch(subscriptionProvider);
     final plans = ref.watch(subscriptionPlansProvider).valueOrNull ?? const [];
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurfaceElevated;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final surfaceColor = isDark
+        ? AppColors.darkSurfaceElevated
+        : AppColors.lightSurfaceElevated;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
 
     final isExpired = sub.status == 'expired' || !sub.isValid;
-    final isSmartFeature = feature != FeatureKey.cloudSync &&
+    final isSmartFeature =
+        feature != FeatureKey.cloudSync &&
         feature != FeatureKey.multiDevice &&
         feature != FeatureKey.feeStructures &&
         feature != FeatureKey.pdfReceipts;
     final targetPlanId = isSmartFeature ? 'smart199' : 'core99';
     final matchedPlan = plans.cast<Map<String, dynamic>?>().firstWhere(
-          (p) => p?['id'] == targetPlanId,
-          orElse: () => null,
-        );
+      (p) => p?['id'] == targetPlanId,
+      orElse: () => null,
+    );
     final targetPlanLabel = matchedPlan != null
         ? '${matchedPlan['name'] ?? (isSmartFeature ? 'Smart Plan' : 'Core Plan')} (₹${matchedPlan['priceINR'] ?? (isSmartFeature ? 199 : 99)})'
         : (isSmartFeature ? 'Smart Plan (₹199)' : 'Core Plan (₹99)');
@@ -103,11 +114,7 @@ class SubscriptionGuardModal extends ConsumerWidget {
                     ? 'Your subscription or trial has ended. Renew your plan to continue using ${feature.label} and cloud capabilities.'
                     : '${feature.label} is available exclusively on $targetPlanLabel.'),
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13,
-              color: textSecondary,
-              height: 1.4,
-            ),
+            style: TextStyle(fontSize: 13, color: textSecondary, height: 1.4),
           ),
           const SizedBox(height: 24),
           if (sub.trialEligible && isExpired) ...[

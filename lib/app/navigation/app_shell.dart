@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:responsive_framework/responsive_framework.dart';
+import '../../core/ui/gradient_button.dart';
 import '../../core/ui/swipe_conflict_blocker.dart';
 import '../../features/profile/presentation/edit_institute_dialog.dart';
 import '../../features/profile/presentation/profile_page.dart';
@@ -139,7 +140,11 @@ class _AppShellState extends ConsumerState<AppShell> {
         final token = ++_programmaticTransitionToken;
         _isProgrammaticPageChange = true;
         _pageController!
-            .animateToPage(index, duration: duration, curve: Curves.easeOutCubic)
+            .animateToPage(
+              index,
+              duration: duration,
+              curve: Curves.easeOutCubic,
+            )
             .whenComplete(() {
               if (mounted && _programmaticTransitionToken == token) {
                 _isProgrammaticPageChange = false;
@@ -352,7 +357,17 @@ class _AppShellState extends ConsumerState<AppShell> {
       extendBody: true,
       drawer: _buildNavigationDrawer(context, state, isDark),
       appBar: _buildAppBar(context, screenTitle, state, isDark),
-      body: _buildAnimatedBodyContent(),
+      body: Builder(
+        builder: (bodyContext) {
+          final mq = MediaQuery.of(bodyContext);
+          final bottomNavOverlay =
+              (mq.padding.bottom - mq.viewPadding.bottom).clamp(0.0, 200.0);
+          return FloatingNavClearanceScope(
+            bottomClearance: bottomNavOverlay,
+            child: _buildAnimatedBodyContent(),
+          );
+        },
+      ),
       bottomNavigationBar: FloatingBottomNavBar(
         selectedIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
         pageController: _selectedNavIndex < 5 ? _pageController : null,

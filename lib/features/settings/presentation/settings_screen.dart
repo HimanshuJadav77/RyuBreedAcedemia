@@ -1183,9 +1183,7 @@ class _SettingsActionButton extends StatelessWidget {
         side: BorderSide(color: borderColor),
         minimumSize: const Size(88, 40),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
       child: Text(label),
     );

@@ -1,5 +1,30 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../theme/app_theme.dart';
+
+/// Propagates the height of an ancestor floating bottom navigation bar that
+/// overlays [Scaffold.body] (via `extendBody: true`) down through nested
+/// [Scaffold]s whose `floatingActionButton` slot strips `MediaQuery.padding.bottom`.
+class FloatingNavClearanceScope extends InheritedWidget {
+  final double bottomClearance;
+
+  const FloatingNavClearanceScope({
+    super.key,
+    required this.bottomClearance,
+    required super.child,
+  });
+
+  static double of(BuildContext context) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<FloatingNavClearanceScope>();
+    return scope?.bottomClearance ?? 0.0;
+  }
+
+  @override
+  bool updateShouldNotify(FloatingNavClearanceScope oldWidget) {
+    return bottomClearance != oldWidget.bottomClearance;
+  }
+}
 
 /// Reusable Material 3 primary button styled with [AppTheme.primaryGradient].
 /// Preserves native [FilledButton] semantics, ripples, keyboard focus, and
@@ -115,9 +140,11 @@ class AppGradientFab extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final mq = MediaQuery.of(context);
-    final dockClearance = (mq.padding.bottom - mq.viewPadding.bottom).clamp(
-      0.0,
-      200.0,
+    final mediaQueryClearance = (mq.padding.bottom - mq.viewPadding.bottom)
+        .clamp(0.0, 200.0);
+    final dockClearance = math.max(
+      FloatingNavClearanceScope.of(context),
+      mediaQueryClearance,
     );
 
     return Padding(

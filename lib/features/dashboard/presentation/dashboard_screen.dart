@@ -12,18 +12,21 @@ import '../../../core/ui/swipe_conflict_blocker.dart';
 class DashboardScreen extends ConsumerWidget {
   final void Function(int tabIndex)? onNavigateTab;
 
-  const DashboardScreen({
-    super.key,
-    this.onNavigateTab,
-  });
+  const DashboardScreen({super.key, this.onNavigateTab});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
+    final surfaceColor = isDark
+        ? AppColors.darkSurface
+        : AppColors.lightSurfaceElevated;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
     final accentColor = isDark ? const Color(0xFF93C5FD) : AppColors.accent;
 
     // Real verified Riverpod providers
@@ -34,8 +37,8 @@ class DashboardScreen extends ConsumerWidget {
     final totalFeeDue = ref.watch(totalFeeDueProvider);
     final batchesAsync = ref.watch(batchesProvider);
 
-    final attendancePct = totalStudents > 0 
-        ? ((presentStudents / totalStudents) * 100).toInt() 
+    final attendancePct = totalStudents > 0
+        ? ((presentStudents / totalStudents) * 100).toInt()
         : 0;
 
     return Scaffold(
@@ -156,7 +159,8 @@ class DashboardScreen extends ConsumerWidget {
                       child: EmptyView(
                         icon: Icons.calendar_today_outlined,
                         title: 'No Batches Scheduled',
-                        subtitle: 'Create classroom batches to track attendance & timings.',
+                        subtitle:
+                            'Create classroom batches to track attendance & timings.',
                         actionLabel: 'Create Batch',
                         onAction: () => onNavigateTab?.call(2),
                       ),
@@ -175,12 +179,17 @@ class DashboardScreen extends ConsumerWidget {
                         side: BorderSide(color: borderColor),
                       ),
                       child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 4,
+                        ),
                         leading: Container(
                           width: 44,
                           height: 44,
                           decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF1E2942) : const Color(0xFFEFF6FF),
+                            color: isDark
+                                ? const Color(0xFF1E2942)
+                                : const Color(0xFFEFF6FF),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Icon(
@@ -199,15 +208,17 @@ class DashboardScreen extends ConsumerWidget {
                         ),
                         subtitle: Text(
                           '${batch.subject} • ${batch.time.isNotEmpty ? batch.time : "Timing unset"} • ${batch.room.isNotEmpty ? batch.room : "Room unset"}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: textSecondary,
-                          ),
+                          style: TextStyle(fontSize: 12, color: textSecondary),
                         ),
                         trailing: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
                           decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+                            color: isDark
+                                ? const Color(0xFF1E293B)
+                                : const Color(0xFFF1F5F9),
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(color: borderColor),
                           ),
@@ -278,7 +289,9 @@ class DashboardScreen extends ConsumerWidget {
                     _buildPendingItemRow(
                       icon: Icons.how_to_reg_outlined,
                       label: "Today's Attendance Status",
-                      value: presentStudents > 0 ? '$presentStudents Marked' : 'Not marked yet',
+                      value: presentStudents > 0
+                          ? '$presentStudents Marked'
+                          : 'Not marked yet',
                       textPrimary: textPrimary,
                       textSecondary: textSecondary,
                       accentColor: accentColor,
@@ -419,8 +432,7 @@ class DashboardScreen extends ConsumerWidget {
       ),
       borderRadius: BorderRadius.circular(9),
     );
-    final iconColor =
-        isDark ? const Color(0xFF93C5FD) : AppColors.accentHover;
+    final iconColor = isDark ? const Color(0xFF93C5FD) : AppColors.accentHover;
 
     return Material(
       color: surfaceColor,
@@ -457,11 +469,7 @@ class DashboardScreen extends ConsumerWidget {
                     height: 30,
                     decoration: badgeDecoration,
                     alignment: Alignment.center,
-                    child: Icon(
-                      icon,
-                      size: 16,
-                      color: iconColor,
-                    ),
+                    child: Icon(icon, size: 16, color: iconColor),
                   ),
                 ],
               ),
@@ -493,7 +501,11 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildQuickActionsRow(BuildContext context, bool isDark, Color borderColor) {
+  Widget _buildQuickActionsRow(
+    BuildContext context,
+    bool isDark,
+    Color borderColor,
+  ) {
     final accentColor = isDark ? const Color(0xFF93C5FD) : AppColors.accent;
     return HorizontalScrollShield(
       child: SingleChildScrollView(
@@ -548,14 +560,9 @@ class DashboardScreen extends ConsumerWidget {
     return ActionChip(
       avatar: Icon(icon, size: 16, color: accentColor),
       label: Text(label),
-      labelStyle: const TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w500,
-      ),
+      labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
       side: BorderSide(color: borderColor),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       onPressed: onTap,
     );
   }
@@ -580,10 +587,7 @@ class DashboardScreen extends ConsumerWidget {
             Expanded(
               child: Text(
                 label,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: textPrimary,
-                ),
+                style: TextStyle(fontSize: 13, color: textPrimary),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),

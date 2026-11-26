@@ -34,7 +34,9 @@ class AbsenteeQueueItem {
   });
 
   factory AbsenteeQueueItem.fromStudent(StudentModel s) {
-    final parent = s.parentName.trim().isNotEmpty ? s.parentName.trim() : 'Parent';
+    final parent = s.parentName.trim().isNotEmpty
+        ? s.parentName.trim()
+        : 'Parent';
     final raw = s.parentPhone.trim();
     final digits = raw.replaceAll(RegExp(r'\D'), '');
     final bool valid = digits.length >= 10;
@@ -44,7 +46,9 @@ class AbsenteeQueueItem {
       rawPhone: raw,
       cleanedPhone: digits,
       hasValidPhone: valid,
-      status: valid ? AbsenceAlertStatus.pending : AbsenceAlertStatus.invalidPhone,
+      status: valid
+          ? AbsenceAlertStatus.pending
+          : AbsenceAlertStatus.invalidPhone,
     );
   }
 }
@@ -87,7 +91,8 @@ class AbsenceNotificationSheet extends StatefulWidget {
   }
 
   @override
-  State<AbsenceNotificationSheet> createState() => _AbsenceNotificationSheetState();
+  State<AbsenceNotificationSheet> createState() =>
+      _AbsenceNotificationSheetState();
 }
 
 class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
@@ -98,27 +103,44 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
   @override
   void initState() {
     super.initState();
-    _queue = widget.absentStudents.map((s) => AbsenteeQueueItem.fromStudent(s)).toList();
-    final firstPending = _queue.indexWhere((i) => i.status == AbsenceAlertStatus.pending);
+    _queue = widget.absentStudents
+        .map((s) => AbsenteeQueueItem.fromStudent(s))
+        .toList();
+    final firstPending = _queue.indexWhere(
+      (i) => i.status == AbsenceAlertStatus.pending,
+    );
     _currentIndex = firstPending != -1 ? firstPending : 0;
   }
 
-  int get _sentCount => _queue.where((i) => i.status == AbsenceAlertStatus.confirmedSent).length;
-  int get _skippedCount => _queue.where((i) => i.status == AbsenceAlertStatus.skipped).length;
-  int get _invalidCount => _queue.where((i) => i.status == AbsenceAlertStatus.invalidPhone).length;
-  int get _remainingCount => _queue.where((i) => i.status == AbsenceAlertStatus.pending || i.status == AbsenceAlertStatus.launched).length;
+  int get _sentCount =>
+      _queue.where((i) => i.status == AbsenceAlertStatus.confirmedSent).length;
+  int get _skippedCount =>
+      _queue.where((i) => i.status == AbsenceAlertStatus.skipped).length;
+  int get _invalidCount =>
+      _queue.where((i) => i.status == AbsenceAlertStatus.invalidPhone).length;
+  int get _remainingCount => _queue
+      .where(
+        (i) =>
+            i.status == AbsenceAlertStatus.pending ||
+            i.status == AbsenceAlertStatus.launched,
+      )
+      .length;
   bool get _isAllDone => _remainingCount == 0;
 
   void _advanceToNext() {
     final nextPending = _queue.indexWhere(
-      (item) => item.status == AbsenceAlertStatus.pending || item.status == AbsenceAlertStatus.launched,
+      (item) =>
+          item.status == AbsenceAlertStatus.pending ||
+          item.status == AbsenceAlertStatus.launched,
       _currentIndex + 1,
     );
     if (nextPending != -1) {
       _currentIndex = nextPending;
     } else {
       final anyPending = _queue.indexWhere(
-        (item) => item.status == AbsenceAlertStatus.pending || item.status == AbsenceAlertStatus.launched,
+        (item) =>
+            item.status == AbsenceAlertStatus.pending ||
+            item.status == AbsenceAlertStatus.launched,
       );
       if (anyPending != -1) {
         _currentIndex = anyPending;
@@ -133,14 +155,19 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
 
     setState(() => _isLaunching = true);
 
-    final phoneDigits = item.cleanedPhone.length == 10 ? '91${item.cleanedPhone}' : item.cleanedPhone;
-    final msg = 'Dear ${item.parentName},\n'
+    final phoneDigits = item.cleanedPhone.length == 10
+        ? '91${item.cleanedPhone}'
+        : item.cleanedPhone;
+    final msg =
+        'Dear ${item.parentName},\n'
         'This is an attendance alert from RyuBreed Academia for ${item.student.name} (${item.student.batch}).\n'
         'Date: ${DateFormat("dd MMM yyyy").format(widget.date)}\n'
         'Status: Absent from class.\n\n'
         'Please contact the institute administration if you have questions.';
 
-    final uri = Uri.parse('https://wa.me/$phoneDigits?text=${Uri.encodeComponent(msg)}');
+    final uri = Uri.parse(
+      'https://wa.me/$phoneDigits?text=${Uri.encodeComponent(msg)}',
+    );
 
     try {
       if (await canLaunchUrl(uri)) {
@@ -190,10 +217,16 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final surfaceColor = isDark
+        ? AppColors.darkSurface
+        : AppColors.lightSurface;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
 
     return Container(
       decoration: BoxDecoration(
@@ -290,8 +323,19 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
           Flexible(
             child: SingleChildScrollView(
               child: _isAllDone
-                  ? _buildCompletedView(isDark, textPrimary, textSecondary, borderColor)
-                  : _buildActiveQueueView(isDark, surfaceColor, borderColor, textPrimary, textSecondary),
+                  ? _buildCompletedView(
+                      isDark,
+                      textPrimary,
+                      textSecondary,
+                      borderColor,
+                    )
+                  : _buildActiveQueueView(
+                      isDark,
+                      surfaceColor,
+                      borderColor,
+                      textPrimary,
+                      textSecondary,
+                    ),
             ),
           ),
         ],
@@ -316,12 +360,21 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
         children: [
           Text(
             '$count',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
           ),
           const SizedBox(width: 4),
           Text(
             label,
-            style: TextStyle(fontSize: 11, color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+            style: TextStyle(
+              fontSize: 11,
+              color: isDark
+                  ? AppColors.darkTextSecondary
+                  : AppColors.lightTextSecondary,
+            ),
           ),
         ],
       ),
@@ -411,11 +464,19 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.person_outline, size: 16, color: AppColors.accent),
+                        const Icon(
+                          Icons.person_outline,
+                          size: 16,
+                          color: AppColors.accent,
+                        ),
                         const SizedBox(width: 6),
                         Text(
                           'Parent: ${activeItem.parentName}',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: textPrimary),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: textPrimary,
+                          ),
                         ),
                       ],
                     ),
@@ -423,19 +484,29 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                     Row(
                       children: [
                         Icon(
-                          activeItem.hasValidPhone ? Icons.phone_outlined : Icons.phone_disabled_outlined,
+                          activeItem.hasValidPhone
+                              ? Icons.phone_outlined
+                              : Icons.phone_disabled_outlined,
                           size: 16,
-                          color: activeItem.hasValidPhone ? const Color(0xFF16A34A) : AppColors.error,
+                          color: activeItem.hasValidPhone
+                              ? const Color(0xFF16A34A)
+                              : AppColors.error,
                         ),
                         const SizedBox(width: 6),
                         Text(
                           activeItem.hasValidPhone
                               ? '+91 ${activeItem.cleanedPhone}'
-                              : (activeItem.rawPhone.isNotEmpty ? activeItem.rawPhone : 'No phone number provided'),
+                              : (activeItem.rawPhone.isNotEmpty
+                                    ? activeItem.rawPhone
+                                    : 'No phone number provided'),
                           style: TextStyle(
                             fontSize: 13,
-                            color: activeItem.hasValidPhone ? textPrimary : AppColors.error,
-                            fontWeight: activeItem.hasValidPhone ? FontWeight.normal : FontWeight.w600,
+                            color: activeItem.hasValidPhone
+                                ? textPrimary
+                                : AppColors.error,
+                            fontWeight: activeItem.hasValidPhone
+                                ? FontWeight.normal
+                                : FontWeight.w600,
                           ),
                         ),
                       ],
@@ -455,19 +526,30 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
               if (isLaunched) ...[
                 const SizedBox(height: 12),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFF16A34A).withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: const Row(
                     children: [
-                      Icon(Icons.check_circle_outline, size: 16, color: Color(0xFF16A34A)),
+                      Icon(
+                        Icons.check_circle_outline,
+                        size: 16,
+                        color: Color(0xFF16A34A),
+                      ),
                       SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           'WhatsApp was launched. Confirm sending to advance.',
-                          style: TextStyle(fontSize: 12, color: Color(0xFF16A34A), fontWeight: FontWeight.w500),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF16A34A),
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ),
                     ],
@@ -516,7 +598,11 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                                       color: Color(0xFF16A34A),
                                     ),
                                   )
-                                : const Icon(Icons.send_rounded, size: 16, color: Color(0xFF16A34A)),
+                                : const Icon(
+                                    Icons.send_rounded,
+                                    size: 16,
+                                    color: Color(0xFF16A34A),
+                                  ),
                             label: const Text(
                               'Re-open WhatsApp',
                               style: TextStyle(
@@ -526,12 +612,17 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                               ),
                             ),
                             style: OutlinedButton.styleFrom(
-                              side: const BorderSide(color: Color(0xFF16A34A), width: 1.2),
+                              side: const BorderSide(
+                                color: Color(0xFF16A34A),
+                                width: 1.2,
+                              ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
                               ),
                             ),
-                            onPressed: _isLaunching ? null : () => _launchWhatsApp(activeItem),
+                            onPressed: _isLaunching
+                                ? null
+                                : () => _launchWhatsApp(activeItem),
                           ),
                         ),
                       ),
@@ -542,10 +633,15 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                           icon: const Icon(Icons.skip_next_outlined, size: 16),
                           label: const Text(
                             'Skip',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                            foregroundColor: isDark
+                                ? AppColors.darkTextSecondary
+                                : AppColors.lightTextSecondary,
                             side: BorderSide(color: borderColor),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(10),
@@ -592,7 +688,9 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                                 borderRadius: BorderRadius.circular(10),
                               ),
                             ),
-                            onPressed: _isLaunching ? null : () => _launchWhatsApp(activeItem),
+                            onPressed: _isLaunching
+                                ? null
+                                : () => _launchWhatsApp(activeItem),
                           ),
                         ),
                       ),
@@ -603,10 +701,15 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                           icon: const Icon(Icons.skip_next_outlined, size: 16),
                           label: const Text(
                             'Skip',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                            foregroundColor: isDark
+                                ? AppColors.darkTextSecondary
+                                : AppColors.lightTextSecondary,
                             side: BorderSide(color: borderColor),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(10),
@@ -624,7 +727,11 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                   width: double.infinity,
                   height: 46,
                   child: OutlinedButton.icon(
-                    icon: const Icon(Icons.phone_disabled_outlined, size: 18, color: AppColors.error),
+                    icon: const Icon(
+                      Icons.phone_disabled_outlined,
+                      size: 18,
+                      color: AppColors.error,
+                    ),
                     label: const Text(
                       'Skip (Invalid Phone Number)',
                       style: TextStyle(
@@ -634,7 +741,10 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                       ),
                     ),
                     style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: AppColors.error, width: 1.2),
+                      side: const BorderSide(
+                        color: AppColors.error,
+                        width: 1.2,
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),
@@ -667,7 +777,9 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
 
           return Card(
             margin: const EdgeInsets.only(bottom: 6),
-            color: isSelected ? AppColors.accent.withValues(alpha: 0.08) : surfaceColor,
+            color: isSelected
+                ? AppColors.accent.withValues(alpha: 0.08)
+                : surfaceColor,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
               side: BorderSide(
@@ -677,7 +789,10 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
             ),
             child: ListTile(
               dense: true,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 2,
+              ),
               title: Text(
                 '${item.student.name} (#${item.student.rollNo})',
                 style: TextStyle(
@@ -687,7 +802,9 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                 ),
               ),
               subtitle: Text(
-                item.hasValidPhone ? 'Parent: ${item.parentName} (${item.cleanedPhone})' : 'Invalid parent contact',
+                item.hasValidPhone
+                    ? 'Parent: ${item.parentName} (${item.cleanedPhone})'
+                    : 'Invalid parent contact',
                 style: TextStyle(fontSize: 11, color: textSecondary),
               ),
               trailing: _buildStatusBadge(item.status),
@@ -723,12 +840,20 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
               color: const Color(0xFF16A34A).withValues(alpha: 0.15),
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.done_all, color: Color(0xFF16A34A), size: 32),
+            child: const Icon(
+              Icons.done_all,
+              color: Color(0xFF16A34A),
+              size: 32,
+            ),
           ),
           const SizedBox(height: 16),
           Text(
             'Absence Alerts Completed',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: textPrimary),
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: textPrimary,
+            ),
           ),
           const SizedBox(height: 8),
           Text(
@@ -752,42 +877,60 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
     switch (status) {
       case AbsenceAlertStatus.confirmedSent:
         return const Chip(
-          label: Text('Sent', style: TextStyle(fontSize: 11, color: Color(0xFF16A34A))),
+          label: Text(
+            'Sent',
+            style: TextStyle(fontSize: 11, color: Color(0xFF16A34A)),
+          ),
           backgroundColor: Color(0x1F16A34A),
           visualDensity: VisualDensity.compact,
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         );
       case AbsenceAlertStatus.launched:
         return const Chip(
-          label: Text('Launched', style: TextStyle(fontSize: 11, color: Color(0xFFF59E0B))),
+          label: Text(
+            'Launched',
+            style: TextStyle(fontSize: 11, color: Color(0xFFF59E0B)),
+          ),
           backgroundColor: Color(0x1FF59E0B),
           visualDensity: VisualDensity.compact,
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         );
       case AbsenceAlertStatus.skipped:
         return const Chip(
-          label: Text('Skipped', style: TextStyle(fontSize: 11, color: Colors.grey)),
+          label: Text(
+            'Skipped',
+            style: TextStyle(fontSize: 11, color: Colors.grey),
+          ),
           backgroundColor: Color(0x1F9E9E9E),
           visualDensity: VisualDensity.compact,
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         );
       case AbsenceAlertStatus.invalidPhone:
         return const Chip(
-          label: Text('No Phone', style: TextStyle(fontSize: 11, color: AppColors.error)),
+          label: Text(
+            'No Phone',
+            style: TextStyle(fontSize: 11, color: AppColors.error),
+          ),
           backgroundColor: Color(0x1FEF4444),
           visualDensity: VisualDensity.compact,
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         );
       case AbsenceAlertStatus.failed:
         return const Chip(
-          label: Text('Failed', style: TextStyle(fontSize: 11, color: AppColors.error)),
+          label: Text(
+            'Failed',
+            style: TextStyle(fontSize: 11, color: AppColors.error),
+          ),
           backgroundColor: Color(0x1FEF4444),
           visualDensity: VisualDensity.compact,
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         );
       case AbsenceAlertStatus.pending:
         return const Chip(
-          label: Text('Pending', style: TextStyle(fontSize: 11, color: AppColors.accent)),
+          label: Text(
+            'Pending',
+            style: TextStyle(fontSize: 11, color: AppColors.accent),
+          ),
           backgroundColor: Color(0x1F0284C7),
           visualDensity: VisualDensity.compact,
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,

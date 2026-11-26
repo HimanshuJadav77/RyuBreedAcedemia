@@ -213,6 +213,7 @@ class _NoticeFormSheetState extends ConsumerState<NoticeFormSheet> {
               // Target Audience Dropdown
               DropdownButtonFormField<String>(
                 initialValue: _selectedTarget,
+                isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Target Audience *',
                   prefixIcon: Icon(Icons.group_outlined, size: 20),
@@ -220,12 +221,18 @@ class _NoticeFormSheetState extends ConsumerState<NoticeFormSheet> {
                 items: [
                   const DropdownMenuItem(
                     value: 'all',
-                    child: Text('All Students & Parents'),
+                    child: Text(
+                      'All Students & Parents',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   ...batchesList.map((batch) {
                     return DropdownMenuItem(
                       value: 'batch:${batch.name}',
-                      child: Text('Batch: ${batch.name}'),
+                      child: Text(
+                        'Batch: ${batch.name}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     );
                   }),
                 ],
@@ -238,14 +245,33 @@ class _NoticeFormSheetState extends ConsumerState<NoticeFormSheet> {
               // Notice Type Dropdown
               DropdownButtonFormField<String>(
                 initialValue: _selectedType,
+                isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Notice Type',
                   prefixIcon: Icon(Icons.category_outlined, size: 20),
                 ),
                 items: const [
-                  DropdownMenuItem(value: 'announcement', child: Text('General Announcement')),
-                  DropdownMenuItem(value: 'circular', child: Text('Official Circular')),
-                  DropdownMenuItem(value: 'important', child: Text('Important / Academic Notice')),
+                  DropdownMenuItem(
+                    value: 'announcement',
+                    child: Text(
+                      'General Announcement',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: 'circular',
+                    child: Text(
+                      'Official Circular',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: 'important',
+                    child: Text(
+                      'Important / Academic Notice',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ],
                 onChanged: (val) {
                   if (val != null) setState(() => _selectedType = val);

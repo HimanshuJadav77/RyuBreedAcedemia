@@ -13,15 +13,9 @@ import '../../../core/subscription/subscription_guard_modal.dart';
 class BatchFormSheet extends ConsumerStatefulWidget {
   final BatchModel? batchToEdit;
 
-  const BatchFormSheet({
-    super.key,
-    this.batchToEdit,
-  });
+  const BatchFormSheet({super.key, this.batchToEdit});
 
-  static Future<void> show(
-    BuildContext context, {
-    BatchModel? batchToEdit,
-  }) {
+  static Future<void> show(BuildContext context, {BatchModel? batchToEdit}) {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -58,7 +52,9 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
     _teacherController = TextEditingController(text: b?.teacher ?? '');
     _roomController = TextEditingController(text: b?.room ?? '');
     _timeController = TextEditingController(text: b?.time ?? '');
-    _capacityController = TextEditingController(text: (b?.capacity ?? 30).toString());
+    _capacityController = TextEditingController(
+      text: (b?.capacity ?? 30).toString(),
+    );
   }
 
   @override
@@ -84,17 +80,16 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
         final minute = int.parse(timeParts[1]);
         if (parts.length > 1 && parts[1].toUpperCase() == 'PM' && hour < 12) {
           hour += 12;
-        } else if (parts.length > 1 && parts[1].toUpperCase() == 'AM' && hour == 12) {
+        } else if (parts.length > 1 &&
+            parts[1].toUpperCase() == 'AM' &&
+            hour == 12) {
           hour = 0;
         }
         initial = TimeOfDay(hour: hour, minute: minute);
       } catch (_) {}
     }
 
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: initial,
-    );
+    final picked = await showTimePicker(context: context, initialTime: initial);
 
     if (picked != null) {
       if (!mounted) return;
@@ -201,8 +196,12 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final surfaceColor = isDark ? AppColors.darkSurface : Colors.white;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
     return Container(
@@ -229,7 +228,9 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
                   width: 36,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : AppColors.lightBorder,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -270,11 +271,15 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
                   labelText: 'Batch Name *',
                   hintText: 'e.g. Grade 12 Physics - Batch A',
                   prefixIcon: const Icon(Icons.class_outlined, size: 20),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
                 textCapitalization: TextCapitalization.words,
                 validator: (val) {
-                  if (val == null || val.trim().isEmpty) return 'Please enter batch name';
+                  if (val == null || val.trim().isEmpty) {
+                    return 'Please enter batch name';
+                  }
                   return null;
                 },
               ),
@@ -287,11 +292,15 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
                   labelText: 'Subject *',
                   hintText: 'e.g. Physics / Mathematics',
                   prefixIcon: const Icon(Icons.menu_book_outlined, size: 20),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
                 textCapitalization: TextCapitalization.words,
                 validator: (val) {
-                  if (val == null || val.trim().isEmpty) return 'Please enter subject';
+                  if (val == null || val.trim().isEmpty) {
+                    return 'Please enter subject';
+                  }
                   return null;
                 },
               ),
@@ -304,7 +313,9 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
                   labelText: 'Teacher / Instructor',
                   hintText: 'e.g. Dr. H. Bose',
                   prefixIcon: const Icon(Icons.person_outline, size: 20),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
                 textCapitalization: TextCapitalization.words,
               ),
@@ -319,8 +330,13 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
                       decoration: InputDecoration(
                         labelText: 'Room / Hall',
                         hintText: 'e.g. Room 204',
-                        prefixIcon: const Icon(Icons.meeting_room_outlined, size: 20),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        prefixIcon: const Icon(
+                          Icons.meeting_room_outlined,
+                          size: 20,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                     ),
                   ),
@@ -333,14 +349,20 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
                       decoration: InputDecoration(
                         labelText: 'Timing',
                         hintText: 'e.g. 10:00 AM',
-                        prefixIcon: const Icon(Icons.access_time_outlined, size: 20),
+                        prefixIcon: const Icon(
+                          Icons.access_time_outlined,
+                          size: 20,
+                        ),
                         suffixIcon: _timeController.text.isNotEmpty
                             ? IconButton(
                                 icon: const Icon(Icons.clear, size: 18),
-                                onPressed: () => setState(() => _timeController.clear()),
+                                onPressed: () =>
+                                    setState(() => _timeController.clear()),
                               )
                             : null,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                     ),
                   ),
@@ -356,12 +378,18 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
                   labelText: 'Maximum Student Capacity *',
                   hintText: 'e.g. 30',
                   prefixIcon: const Icon(Icons.groups_outlined, size: 20),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
                 validator: (val) {
-                  if (val == null || val.trim().isEmpty) return 'Enter capacity';
+                  if (val == null || val.trim().isEmpty) {
+                    return 'Enter capacity';
+                  }
                   final num = int.tryParse(val.trim());
-                  if (num == null || num <= 0) return 'Enter a valid positive number';
+                  if (num == null || num <= 0) {
+                    return 'Enter a valid positive number';
+                  }
                   return null;
                 },
               ),
@@ -372,10 +400,14 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
                 children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: _isSaving ? null : () => Navigator.pop(context),
+                      onPressed: _isSaving
+                          ? null
+                          : () => Navigator.pop(context),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                         side: BorderSide(color: borderColor),
                       ),
                       child: const Text('Cancel'),
@@ -392,9 +424,16 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
                           ? const SizedBox(
                               width: 18,
                               height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
                             )
-                          : Icon(isEditing ? Icons.check_circle_outline : Icons.add),
+                          : Icon(
+                              isEditing
+                                  ? Icons.check_circle_outline
+                                  : Icons.add,
+                            ),
                       child: Text(
                         _isSaving
                             ? 'Saving...'
