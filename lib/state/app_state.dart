@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../database/sqlite_service.dart';
 import '../core/security/app_logger.dart';
+import '../core/security/data_cipher.dart';
+import '../core/ui/app_dialogs.dart';
 import '../sync/sync_manager.dart';
 // Modular Domain Models & Subscription Exports
 export '../core/subscription/subscription_model.dart' show PlanTier, PlanTierConfig, FeatureKey, SubscriptionModel;
@@ -108,19 +110,40 @@ class AppState extends ChangeNotifier {
     _instituteId = id;
     _instituteName = name.isNotEmpty ? name : 'RyuBreed Academia';
     _instituteEmail = email;
-    _licenseKey = licenseKey;
+    if (licenseKey != null) {
+      _licenseKey = licenseKey;
+    }
     if (plan != null) {
       _activePlan = plan;
     }
     _isLoggedIn = true;
+    DataCipher.configureInstituteKey(id);
+    final db = SQLiteService();
+    db.activeInstituteId = id;
     notifyListeners();
-    SQLiteService().ensureInstituteExists(id, name: _instituteName, email: _instituteEmail);
+    db.ensureInstituteExists(id, name: _instituteName, email: _instituteEmail);
+    SyncManager().startAutoSyncListener(
+      id,
+      onAutoSyncCompleted: (result) {
+        if (result.isSuccess) {
+          _lastSyncedAt = DateTime.now();
+          refreshPendingChangesCount();
+        }
+      },
+    );
     loadDataFromLocalSQLite();
   }
 
   void updateInstituteProfile({String? name, String? email}) {
     if (name != null && name.isNotEmpty) _instituteName = name;
     if (email != null && email.isNotEmpty) _instituteEmail = email;
+    if (_instituteId.isNotEmpty) {
+      SQLiteService().updateInstituteSetting(
+        _instituteId,
+        name: _instituteName,
+        email: _instituteEmail,
+      );
+    }
     notifyListeners();
   }
 
@@ -139,10 +162,14 @@ class AppState extends ChangeNotifier {
     _feeStructures.clear();
     _feePayments.clear();
     _attendanceRecords.clear();
+    _staff.clear();
     _pendingChangesCount = 0;
     _lastSyncedAt = null;
     _pickedStudent = 'Tap to Pick!';
     _generatedGroups.clear();
+    DataCipher.configureInstituteKey(null);
+    SyncManager().stopAutoSyncListener();
+    SQLiteService().activeInstituteId = null;
     notifyListeners();
   }
 
@@ -154,12 +181,7 @@ class AppState extends ChangeNotifier {
   }) async {
     if (_instituteEmail.isEmpty || _instituteId.isEmpty) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Institute not logged in'),
-            backgroundColor: Colors.red,
-          ),
-        );
+        await AppDialogs.showError(context, 'Institute not logged in.');
       }
       return false;
     }
@@ -178,12 +200,7 @@ class AppState extends ChangeNotifier {
       final studentIndex = _students.indexWhere((s) => s.id == studentId);
       if (studentIndex == -1) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Student not found locally'),
-              backgroundColor: Colors.red,
-            ),
-          );
+          await AppDialogs.showError(context, 'Student not found locally.');
         }
         return false;
       }
@@ -227,14 +244,9 @@ class AppState extends ChangeNotifier {
           .catchError((_) => 0);
 
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Student deleted locally. Will sync to cloud on next manual sync.',
-            ),
-            backgroundColor: Color(0xFF10B981),
-            behavior: SnackBarBehavior.floating,
-          ),
+        await AppDialogs.showSuccess(
+          context,
+          'Student removed locally. Cloud backup will sync automatically.',
         );
       }
       return true;
@@ -248,24 +260,12 @@ class AppState extends ChangeNotifier {
         } else if (e.code == 'invalid-credential') {
           msg = 'Invalid credentials';
         }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(msg),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        await AppDialogs.showError(context, msg);
       }
       return false;
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: ${e.toString()}'),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        await AppDialogs.showError(context, 'Error: ${e.toString()}');
       }
       return false;
     }
@@ -553,7 +553,7 @@ class AppState extends ChangeNotifier {
           paymentDate: e['paymentDate'] != null
               ? DateTime.fromMillisecondsSinceEpoch(e['paymentDate'] as int)
               : DateTime.now(),
-          notes: e['notes'] as String? ?? '',
+          notes: DataCipher.decrypt(e['notes'] as String?) ?? '',
         ));
       }
 
@@ -576,7 +576,10 @@ class AppState extends ChangeNotifier {
       }
 
       // 7. Load persistent pending changes count directly from SQLite (HI-FLUT-006)
-      _pendingChangesCount = await db.getUnsyncedCountAllTables(SyncManager.allSyncableTables);
+      _pendingChangesCount = await db.getUnsyncedCountAllTables(
+        SyncManager.allSyncableTables,
+        instituteId: _instituteId,
+      );
     } catch (e) {
       AppLogger.warning('Error loading from SQLite: $e');
     } finally {
@@ -825,6 +828,8 @@ class AppState extends ChangeNotifier {
       db
           .insert('Students', {
             'id': s.id,
+            if (_instituteId.isNotEmpty) 'instituteId': _instituteId,
+            'studentId': s.studentId,
             'name': s.name,
             'batch': s.batch,
             'rollNo': s.rollNo,
@@ -835,13 +840,17 @@ class AppState extends ChangeNotifier {
             'feeDue': s.feeDue,
             'feePaid': s.feePaid,
             'status': s.status,
+            'admissionDate': s.admissionDate.millisecondsSinceEpoch,
             'attendanceToday': s.attendanceToday,
             'avatarUrl': s.avatarUrl,
             'recentRank': s.recentRank,
             'syncStatus': 0,
             'lastModified': DateTime.now().millisecondsSinceEpoch,
           })
-          .catchError((_) => 0);
+          .catchError((e) {
+            AppLogger.warning('Failed to persist student ${s.id}: $e');
+            return 0;
+          });
     }
   }
 

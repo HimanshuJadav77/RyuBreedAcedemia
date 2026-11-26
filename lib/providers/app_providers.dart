@@ -8,6 +8,7 @@ import 'academics_provider.dart';
 import 'staff_provider.dart';
 import 'scheduling_provider.dart';
 import 'attendance_provider.dart';
+import 'notifications_provider.dart';
 
 // Re-export all providers so existing imports work
 export 'students_provider.dart' show 
@@ -54,6 +55,7 @@ void invalidateAllAcademicProviders(WidgetRef ref) {
   ref.invalidate(feeStructuresProvider);
   ref.invalidate(feePaymentsProvider);
   ref.invalidate(homeworksProvider);
+  ref.invalidate(homeworkSubmissionsProvider);
   ref.invalidate(testsProvider);
   ref.invalidate(noticesProvider);
   ref.invalidate(staffProvider);
@@ -62,6 +64,7 @@ void invalidateAllAcademicProviders(WidgetRef ref) {
   ref.invalidate(studyMaterialsProvider);
   ref.invalidate(chaptersProvider);
   ref.invalidate(lessonPlansProvider);
+  ref.invalidate(notificationsProvider);
 }
 
 // A simple provider for theme mode

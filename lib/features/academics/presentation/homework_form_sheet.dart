@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
 
@@ -86,11 +87,9 @@ class _HomeworkFormSheetState extends ConsumerState<HomeworkFormSheet> {
     if (!_formKey.currentState!.validate()) return;
 
     if (_selectedBatch == null || _selectedBatch!.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select a batch for this assignment'),
-          backgroundColor: AppColors.error,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        'Please select a batch for this assignment.',
       );
       return;
     }
@@ -143,21 +142,20 @@ class _HomeworkFormSheetState extends ConsumerState<HomeworkFormSheet> {
       }
 
       if (mounted) {
+        final hostContext = Navigator.of(context).context;
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isEditing ? 'Assignment updated successfully' : 'Assignment published successfully'),
-          ),
-        );
+        if (hostContext.mounted) {
+          await AppDialogs.showSuccess(
+            hostContext,
+            isEditing
+                ? 'Assignment updated successfully.'
+                : 'Assignment published successfully.',
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save assignment: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        await AppDialogs.showError(context, 'Failed to save assignment: $e');
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);

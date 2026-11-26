@@ -5,6 +5,7 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../../services/pdf_service.dart';
 
 /// Clean Material 3 Modal Bottom Sheet for Collecting Student Fee Payments.
@@ -69,35 +70,26 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
     if (!_formKey.currentState!.validate()) return;
 
     if (_selectedBatch == null || _selectedBatch!.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select a classroom batch first.'),
-          backgroundColor: AppColors.warning,
-          behavior: SnackBarBehavior.floating,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        'Please select a classroom batch first.',
       );
       return;
     }
 
     if (_selectedStudent == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select a student for fee payment.'),
-          backgroundColor: AppColors.warning,
-          behavior: SnackBarBehavior.floating,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        'Please select a student for fee payment.',
       );
       return;
     }
 
     final amount = double.tryParse(_amountController.text.trim());
     if (amount == null || amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter a valid positive payment amount.'),
-          backgroundColor: AppColors.warning,
-          behavior: SnackBarBehavior.floating,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        'Please enter a valid positive payment amount.',
       );
       return;
     }
@@ -134,37 +126,61 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
       ref.invalidate(studentsProvider);
 
       if (mounted) {
+        final hostContext = Navigator.of(context).context;
         Navigator.pop(context); // Close bottom sheet
 
-        // Show confirmation with immediate option to print/share receipt
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Collected ₹${amount.toInt()} for ${student.name} ($receiptNo)'),
-            behavior: SnackBarBehavior.floating,
-            action: SnackBarAction(
-              label: 'Receipt',
-              textColor: Colors.white,
-              onPressed: () {
-                PdfService.instance.printOrShareReceipt(
-                  instituteName: appState.instituteName.isNotEmpty ? appState.instituteName : 'RyuBreed Academia',
-                  receiptNo: receiptNo,
-                  student: student,
-                  amountPaidNow: amount,
-                  paymentMode: _paymentMethod,
-                );
-              },
+        if (hostContext.mounted) {
+          await showDialog<void>(
+            context: hostContext,
+            builder: (ctx) => AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              title: const Row(
+                children: [
+                  Icon(Icons.check_circle_outline_rounded,
+                      color: AppColors.success),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Payment Recorded',
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+              content: Text(
+                'Collected ₹${amount.toInt()} for ${student.name}.\nReceipt: $receiptNo',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    PdfService.instance.printOrShareReceipt(
+                      instituteName: appState.instituteName.isNotEmpty
+                          ? appState.instituteName
+                          : 'RyuBreed Academia',
+                      receiptNo: receiptNo,
+                      student: student,
+                      amountPaidNow: amount,
+                      paymentMode: _paymentMethod,
+                    );
+                  },
+                  child: const Text('Receipt'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
+                  child: const Text('OK'),
+                ),
+              ],
             ),
-          ),
-        );
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to record payment: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        await AppDialogs.showError(context, 'Failed to record payment: $e');
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);

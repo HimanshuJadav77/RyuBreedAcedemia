@@ -8,16 +8,21 @@ import 'package:responsive_framework/responsive_framework.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'state/app_state.dart';
 import 'theme/app_theme.dart';
-import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_core/firebase_core.dart' show Firebase;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'firebase_options.dart';
 import 'providers/app_state_provider.dart';
+import 'services/firebase_service.dart';
 import 'screens/splash_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/portal_login_screen.dart';
+import 'screens/parent_student_portal.dart';
 import 'screens/email_verification_screen.dart';
 import 'core/subscription/subscription_service.dart';
 import 'core/subscription/subscription_provider.dart';
 import 'app/navigation/app_shell.dart';
+import 'features/profile/presentation/profile_page.dart';
+import 'features/subscription/presentation/subscription_page.dart';
 import 'database/sqlite_service.dart';
 import 'routes/app_routes.dart';
 import 'core/security/app_logger.dart';
@@ -168,6 +173,14 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           builder: (context, state) => LoginScreen(state: appState),
         ),
         GoRoute(
+          path: AppRoutes.portalLogin,
+          builder: (context, state) => PortalLoginScreen(state: appState),
+        ),
+        GoRoute(
+          path: AppRoutes.portal,
+          builder: (context, state) => ParentStudentPortal(state: appState),
+        ),
+        GoRoute(
           path: AppRoutes.verifyEmail,
           builder: (context, state) => EmailVerificationScreen(state: appState),
         ),
@@ -249,6 +262,14 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
             child: AppShell(state: appState, initialIndex: 10),
           ),
         ),
+        GoRoute(
+          path: AppRoutes.profile,
+          builder: (context, state) => const ProfilePage(),
+        ),
+        GoRoute(
+          path: AppRoutes.subscription,
+          builder: (context, state) => const SubscriptionPage(),
+        ),
       ],
     );
 
@@ -270,10 +291,23 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           );
         }
         if (user != null) {
-          final name =
+          String name =
               (user.displayName != null && user.displayName!.isNotEmpty)
               ? user.displayName!
               : (user.email?.split('@').first ?? 'RyuBreed Institute');
+          String email = user.email ?? '';
+
+          try {
+            final profile = await FirebaseService.instance
+                .getInstituteProfile(user.uid)
+                .timeout(const Duration(seconds: 4));
+            if (profile != null) {
+              final cloudName = profile['name']?.toString().trim();
+              final cloudEmail = profile['email']?.toString().trim();
+              if (cloudName != null && cloudName.isNotEmpty) name = cloudName;
+              if (cloudEmail != null && cloudEmail.isNotEmpty) email = cloudEmail;
+            }
+          } catch (_) {}
 
           PlanTier userPlan = PlanTier.free;
           String? licenseKey;
@@ -283,7 +317,6 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
                 .timeout(const Duration(seconds: 4));
             userPlan = sub.plan;
             licenseKey = sub.licenseKey;
-            ref.read(subscriptionProvider.notifier).refresh();
           } catch (e) {
             AppLogger.info('Startup subscription check notice: $e');
           }
@@ -291,10 +324,11 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           appState.loginInstitute(
             id: user.uid,
             name: name,
-            email: user.email ?? '',
+            email: email,
             plan: userPlan,
             licenseKey: licenseKey,
           );
+          ref.read(subscriptionProvider.notifier).refresh();
         }
       }
     } catch (e) {
@@ -320,9 +354,18 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
       return AppRoutes.splash;
     }
 
-    // 2. Not logged in → force login (except splash).
+    // 2. Portal session (Student/Parent) stays confined to Portal screen
+    if (appState.isPortalLoggedIn) {
+      if (location != AppRoutes.portal) {
+        return AppRoutes.portal;
+      }
+      return null;
+    }
+
+    // 3. Not logged in → force login (except splash and portal login).
     if (!isLoggedIn &&
         location != AppRoutes.login &&
+        location != AppRoutes.portalLogin &&
         location != AppRoutes.splash) {
       return AppRoutes.login;
     }

@@ -11,8 +11,11 @@ void main() {
     );
     await tester.pump();
 
-    // Verify RyuBreed brand is present on Splash Screen
-    expect(find.text('RyuBreed'), findsOneWidget);
+    // Verify initial loading shell renders brand text, then SplashScreen appears
+    expect(find.textContaining('RyuBreed Academia'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('RyuBreed Academia'), findsOneWidget);
 
     // Fast-forward past splash timer to reach Login Screen
     await tester.pump(const Duration(seconds: 3));

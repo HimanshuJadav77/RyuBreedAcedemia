@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 
 /// Clean Material 3 Modal Bottom Sheet for Adding Institute Holidays.
 class HolidayFormSheet extends ConsumerStatefulWidget {
@@ -94,22 +95,18 @@ class _HolidayFormSheetState extends ConsumerState<HolidayFormSheet> {
       await ref.read(holidaysProvider.notifier).addHoliday(holiday);
 
       if (mounted) {
+        final hostContext = Navigator.of(context).context;
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Holiday added to calendar'),
-            backgroundColor: AppColors.success,
-          ),
-        );
+        if (hostContext.mounted) {
+          await AppDialogs.showSuccess(
+            hostContext,
+            'Holiday added to calendar.',
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error adding holiday: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        await AppDialogs.showError(context, 'Error adding holiday: $e');
       }
     } finally {
       if (mounted) {

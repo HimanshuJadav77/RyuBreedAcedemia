@@ -21,19 +21,19 @@ class SubscriptionApiClient {
 
   String get baseUrl => _baseUrl;
 
-  Future<String?> _getIdToken() async {
+  Future<String?> _getIdToken({bool forceRefresh = false}) async {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return null;
-      return await user.getIdToken();
+      return await user.getIdToken(forceRefresh);
     } catch (e) {
       AppLogger.warning('Error getting Firebase ID token: $e');
       return null;
     }
   }
 
-  Future<Map<String, String>> _getAuthHeaders() async {
-    final token = await _getIdToken();
+  Future<Map<String, String>> _getAuthHeaders({bool forceRefresh = false}) async {
+    final token = await _getIdToken(forceRefresh: forceRefresh);
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
@@ -42,6 +42,23 @@ class SubscriptionApiClient {
       headers['Authorization'] = 'Bearer $token';
     }
     return headers;
+  }
+
+  /// Sends an authenticated HTTP request and retries once with a force-refreshed
+  /// Firebase ID token if the backend rejects a stale cached token with 401.
+  Future<http.Response> _sendAuthenticated(
+    Future<http.Response> Function(Map<String, String> headers) requestFn,
+  ) async {
+    var headers = await _getAuthHeaders(forceRefresh: false);
+    var res = await requestFn(headers);
+    if (res.statusCode == 401) {
+      final refreshedHeaders = await _getAuthHeaders(forceRefresh: true);
+      if (refreshedHeaders.containsKey('Authorization') &&
+          refreshedHeaders['Authorization'] != headers['Authorization']) {
+        res = await requestFn(refreshedHeaders);
+      }
+    }
+    return res;
   }
 
   Map<String, dynamic> _formatError(dynamic e) {
@@ -71,9 +88,10 @@ class SubscriptionApiClient {
     }
 
     try {
-      final headers = await _getAuthHeaders();
-      final uri = Uri.parse('$_baseUrl/subscription/status');
-      final res = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 10));
+      final uri = Uri.parse('$_baseUrl/subscription/status?instituteId=${Uri.encodeComponent(instituteId)}');
+      final res = await _sendAuthenticated(
+        (headers) => _client.get(uri, headers: headers).timeout(const Duration(seconds: 10)),
+      );
 
       if (res.statusCode == 200) {
         final body = jsonDecode(res.body) as Map<String, dynamic>;
@@ -83,6 +101,8 @@ class SubscriptionApiClient {
             body['data'] as Map<String, dynamic>,
           );
         }
+      } else {
+        AppLogger.warning('SubscriptionApiClient.fetchStatus HTTP ${res.statusCode}: ${res.body}');
       }
     } catch (e) {
       AppLogger.info('SubscriptionApiClient.fetchStatus notice: $e');
@@ -92,17 +112,19 @@ class SubscriptionApiClient {
 
   Future<Map<String, dynamic>> startTrial(String instituteId) async {
     try {
-      final headers = await _getAuthHeaders();
       final uri = Uri.parse('$_baseUrl/subscription/start-trial');
-      final res = await _client.post(
-        uri,
-        headers: headers,
-        body: jsonEncode({'instituteId': instituteId}),
-      ).timeout(const Duration(seconds: 12));
+      final res = await _sendAuthenticated(
+        (headers) => _client
+            .post(
+              uri,
+              headers: headers,
+              body: jsonEncode({'instituteId': instituteId}),
+            )
+            .timeout(const Duration(seconds: 12)),
+      );
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        final body = jsonDecode(res.body) as Map<String, dynamic>;
-        return body;
+        return jsonDecode(res.body) as Map<String, dynamic>;
       } else {
         try {
           return jsonDecode(res.body) as Map<String, dynamic>;
@@ -129,7 +151,11 @@ class SubscriptionApiClient {
       if (res.statusCode == 200) {
         final body = jsonDecode(res.body) as Map<String, dynamic>;
         if (body['success'] == true && body['plans'] is List) {
-          final plansList = (body['plans'] as List).cast<Map<String, dynamic>>();
+          final plansList = (body['plans'] as List)
+              .whereType<Map>()
+              .map((p) => Map<String, dynamic>.from(p))
+              .where((p) => p.isNotEmpty)
+              .toList();
           if (plansList.isNotEmpty) {
             return plansList;
           }
@@ -146,12 +172,11 @@ class SubscriptionApiClient {
         final data = snapshot.data();
         if (data != null && data['plans'] is List) {
           final rawPlans = data['plans'] as List;
-          return rawPlans.map((item) {
-            if (item is Map) {
-              return Map<String, dynamic>.from(item);
-            }
-            return <String, dynamic>{};
-          }).where((p) => p.isNotEmpty).toList();
+          return rawPlans
+              .whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .where((p) => p.isNotEmpty)
+              .toList();
         }
       }
     } catch (e) {
@@ -163,13 +188,20 @@ class SubscriptionApiClient {
 
   Future<Map<String, dynamic>> createOrder(String instituteId, String planId, {bool isAnnual = false}) async {
     try {
-      final headers = await _getAuthHeaders();
       final uri = Uri.parse('$_baseUrl/subscription/create-order');
-      final res = await _client.post(
-        uri,
-        headers: headers,
-        body: jsonEncode({'planId': planId, 'isAnnual': isAnnual}),
-      ).timeout(const Duration(seconds: 12));
+      final res = await _sendAuthenticated(
+        (headers) => _client
+            .post(
+              uri,
+              headers: headers,
+              body: jsonEncode({
+                'instituteId': instituteId,
+                'planId': planId,
+                'isAnnual': isAnnual,
+              }),
+            )
+            .timeout(const Duration(seconds: 12)),
+      );
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return jsonDecode(res.body) as Map<String, dynamic>;
@@ -198,18 +230,22 @@ class SubscriptionApiClient {
     required String signature,
   }) async {
     try {
-      final headers = await _getAuthHeaders();
       final uri = Uri.parse('$_baseUrl/subscription/verify-payment');
-      final res = await _client.post(
-        uri,
-        headers: headers,
-        body: jsonEncode({
-          'planId': planId,
-          'paymentId': paymentId,
-          'orderId': orderId,
-          'signature': signature,
-        }),
-      ).timeout(const Duration(seconds: 15));
+      final res = await _sendAuthenticated(
+        (headers) => _client
+            .post(
+              uri,
+              headers: headers,
+              body: jsonEncode({
+                'instituteId': instituteId,
+                'planId': planId,
+                'paymentId': paymentId,
+                'orderId': orderId,
+                'signature': signature,
+              }),
+            )
+            .timeout(const Duration(seconds: 15)),
+      );
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return jsonDecode(res.body) as Map<String, dynamic>;
@@ -230,4 +266,3 @@ class SubscriptionApiClient {
     }
   }
 }
-

@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import '../routes/app_routes.dart';
 import '../state/app_state.dart';
 import '../providers/app_providers.dart';
 import '../theme/app_theme.dart';
+import '../core/ui/app_dialogs.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/modern_widgets.dart';
 
@@ -17,6 +20,11 @@ class ParentStudentPortal extends ConsumerStatefulWidget {
 }
 
 class _ParentStudentPortalState extends ConsumerState<ParentStudentPortal> {
+  static bool _matchesStudent(String recordStudentId, StudentModel student) {
+    return recordStudentId == student.id ||
+        (student.studentId.isNotEmpty && recordStudentId == student.studentId);
+  }
+
   int _activeTab = 0;
 
   @override
@@ -33,10 +41,17 @@ class _ParentStudentPortalState extends ConsumerState<ParentStudentPortal> {
     final allTests = ref.watch(testsProvider).valueOrNull ?? widget.state.tests;
 
     StudentModel? linkedStudent;
-    if (isStudent || isParent) {
-      linkedStudent = students.where(
-        (s) => s.studentId == portalUser?.studentId || s.name == portalUser?.name,
-      ).firstOrNull ?? (students.isNotEmpty ? students.first : null);
+    if ((isStudent || isParent) && portalUser != null) {
+      final pid = (portalUser.studentId ?? '').trim().toLowerCase();
+      final pname = portalUser.name.trim().toLowerCase();
+      linkedStudent = students.where((s) {
+        if (pid.isNotEmpty) {
+          return s.studentId.trim().toLowerCase() == pid ||
+              s.id.trim().toLowerCase() == pid ||
+              s.rollNo.trim().toLowerCase() == pid;
+        }
+        return s.name.trim().toLowerCase() == pname;
+      }).firstOrNull;
     }
 
     return Scaffold(
@@ -68,7 +83,12 @@ class _ParentStudentPortalState extends ConsumerState<ParentStudentPortal> {
             icon: const Icon(Icons.logout_rounded),
             onPressed: () {
               widget.state.logoutPortal();
-              Navigator.pop(context);
+              final router = GoRouter.maybeOf(context);
+              if (router != null) {
+                router.go(AppRoutes.login);
+              } else if (context.mounted) {
+                Navigator.pop(context);
+              }
             },
             tooltip: 'Logout',
           ),
@@ -164,10 +184,10 @@ class _ParentStudentPortalState extends ConsumerState<ParentStudentPortal> {
     if (student == null) return _buildNoStudentView(isDark);
 
     final attendanceRecords = allAttendance
-        .where((r) => r.studentId == student.studentId)
+        .where((r) => _matchesStudent(r.studentId, student))
         .toList();
     final feePayments = allFeePayments
-        .where((p) => p.studentId == student.studentId)
+        .where((p) => _matchesStudent(p.studentId, student))
         .toList();
 
     final presentCount = attendanceRecords.where((r) => r.status == 'Present').length;
@@ -393,7 +413,7 @@ class _ParentStudentPortalState extends ConsumerState<ParentStudentPortal> {
     if (student == null) return _buildNoStudentView(isDark);
 
     final records = allAttendance
-        .where((r) => r.studentId == student.studentId)
+        .where((r) => _matchesStudent(r.studentId, student))
         .toList()
       ..sort((a, b) => b.date.compareTo(a.date));
 
@@ -519,7 +539,7 @@ class _ParentStudentPortalState extends ConsumerState<ParentStudentPortal> {
     if (student == null) return _buildNoStudentView(isDark);
 
     final payments = allFeePayments
-        .where((p) => p.studentId == student.studentId)
+        .where((p) => _matchesStudent(p.studentId, student))
         .toList()
       ..sort((a, b) => b.paymentDate.compareTo(a.paymentDate));
 
@@ -569,7 +589,23 @@ class _ParentStudentPortalState extends ConsumerState<ParentStudentPortal> {
               const SizedBox(height: 16),
               ModernButton(
                 onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Redirecting to payment...')));
+                  showDialog<void>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('Fee Payment Instructions'),
+                      content: Text(
+                        'Outstanding Balance: ₹${due.toInt()}\n'
+                        'Student: ${student.name} (${student.studentId})\n\n'
+                        'Please pay the fee directly at the ${widget.state.instituteName} office counter or via your institute\'s official payment request, and ask the admin to record your receipt.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('OK'),
+                        ),
+                      ],
+                    ),
+                  );
                 },
                 backgroundColor: AppColors.accent,
                 foregroundColor: Colors.white,
@@ -631,7 +667,11 @@ class _ParentStudentPortalState extends ConsumerState<ParentStudentPortal> {
           ),
           if (p.receiptUrl.isNotEmpty)
             TextButton.icon(
-              onPressed: () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Opening receipt...'))),
+              onPressed: () => AppDialogs.showInfo(
+                context,
+                title: 'Fee Receipt',
+                message: 'Receipt #${p.receiptNo} (${p.paymentMethod}) — ₹${p.amount.toInt()}',
+              ),
               icon: const Icon(Icons.picture_as_pdf_rounded, size: 14),
               label: const Text('Receipt', style: TextStyle(fontSize: 10)),
             ),

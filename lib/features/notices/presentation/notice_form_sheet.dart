@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../providers/app_providers.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 
@@ -100,20 +101,21 @@ class _NoticeFormSheetState extends ConsumerState<NoticeFormSheet> {
       }
 
       if (mounted) {
+        final hostContext = Navigator.of(context).context;
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isEditing ? 'Notice updated successfully' : 'Notice broadcasted successfully'),
-          ),
-        );
+        if (hostContext.mounted) {
+          await AppDialogs.showSuccess(
+            hostContext,
+            isEditing ? 'Notice updated successfully.' : 'Notice broadcasted successfully.',
+            title: isEditing ? 'Notice Updated' : 'Notice Published',
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to publish notice: $e'),
-            backgroundColor: AppColors.error,
-          ),
+        await AppDialogs.showError(
+          context,
+          'Failed to publish notice: $e',
         );
       }
     } finally {

@@ -7,6 +7,8 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
+import '../../../core/ui/swipe_conflict_blocker.dart';
+import '../../../core/ui/app_dialogs.dart';
 import 'batch_form_sheet.dart';
 import 'batch_details_screen.dart';
 import '../../../core/subscription/subscription_provider.dart';
@@ -48,39 +50,30 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
     super.dispose();
   }
 
-  void _confirmDelete(BuildContext context, BatchModel batch) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Batch'),
-        content: Text(
+  Future<void> _confirmDelete(BuildContext context, BatchModel batch) async {
+    final confirmed = await AppDialogs.showConfirm(
+      context,
+      title: 'Delete Batch',
+      message:
           'Are you sure you want to delete ${batch.name}? Any student assignments to this batch will need to be reallocated.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final appState = ref.read(appStateProvider);
-              await ref.read(batchesProvider.notifier).deleteBatch(
-                batch.id,
-                instituteId: appState.instituteId,
-              );
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Deleted ${batch.name}')),
-                );
-              }
-            },
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Delete',
+      isDestructive: true,
     );
+
+    if (confirmed) {
+      final appState = ref.read(appStateProvider);
+      await ref.read(batchesProvider.notifier).deleteBatch(
+        batch.id,
+        instituteId: appState.instituteId,
+      );
+      if (context.mounted) {
+        await AppDialogs.showSuccess(
+          context,
+          'Deleted ${batch.name}.',
+          title: 'Batch Deleted',
+        );
+      }
+    }
   }
 
   @override
@@ -142,37 +135,39 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
               final subjects = ['All', ...batches.map((b) => b.subject).where((s) => s.isNotEmpty).toSet()];
               if (subjects.length <= 1) return const SizedBox.shrink();
 
-              return SizedBox(
-                height: 42,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: subjects.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (context, idx) {
-                    final subj = subjects[idx];
-                    final isSelected = _selectedSubjectFilter == subj;
-                    return FilterChip(
-                      selected: isSelected,
-                      label: Text(subj),
-                      labelStyle: TextStyle(
-                        fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                        color: isSelected ? AppColors.accent : textSecondary,
-                      ),
-                      backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                      selectedColor: AppColors.accent.withValues(alpha: 0.15),
-                      checkmarkColor: AppColors.accent,
-                      side: BorderSide(
-                        color: isSelected ? AppColors.accent : borderColor,
-                      ),
-                      onSelected: (_) {
-                        setState(() {
-                          _selectedSubjectFilter = subj;
-                        });
-                      },
-                    );
-                  },
+              return HorizontalScrollShield(
+                child: SizedBox(
+                  height: 42,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: subjects.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, idx) {
+                      final subj = subjects[idx];
+                      final isSelected = _selectedSubjectFilter == subj;
+                      return FilterChip(
+                        selected: isSelected,
+                        label: Text(subj),
+                        labelStyle: TextStyle(
+                          fontSize: 12,
+                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                          color: isSelected ? AppColors.accent : textSecondary,
+                        ),
+                        backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                        selectedColor: AppColors.accent.withValues(alpha: 0.15),
+                        checkmarkColor: AppColors.accent,
+                        side: BorderSide(
+                          color: isSelected ? AppColors.accent : borderColor,
+                        ),
+                        onSelected: (_) {
+                          setState(() {
+                            _selectedSubjectFilter = subj;
+                          });
+                        },
+                      );
+                    },
+                  ),
                 ),
               );
             },

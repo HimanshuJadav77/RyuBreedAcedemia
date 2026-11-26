@@ -134,6 +134,10 @@ class SubscriptionModel {
   final DateTime? validUntil;
   final bool? serverIsValid;
   final int? serverTimestamp;
+  final String? planName;
+  final int? planPriceINR;
+  final int? annualPriceINR;
+  final List<String> features;
 
   const SubscriptionModel({
     required this.instituteId,
@@ -148,6 +152,10 @@ class SubscriptionModel {
     this.validUntil,
     this.serverIsValid,
     this.serverTimestamp,
+    this.planName,
+    this.planPriceINR,
+    this.annualPriceINR,
+    this.features = const [],
   });
 
   /// True if the subscription is active or in trial and strictly within valid dates.
@@ -253,14 +261,62 @@ class SubscriptionModel {
   factory SubscriptionModel.free(String instituteId) =>
       SubscriptionModel.localOnly(instituteId);
 
-  factory SubscriptionModel.expired(String instituteId) {
+  /// Factory for an expired or revoked subscription state.
+  factory SubscriptionModel.expired(
+    String instituteId, {
+    String status = 'expired',
+    DateTime? validUntil,
+    DateTime? activatedAt,
+    String? licenseKey,
+    bool isTrial = false,
+  }) {
     return SubscriptionModel(
       instituteId: instituteId,
+      licenseKey: licenseKey,
       plan: PlanTier.free,
-      status: 'expired',
+      status: status,
+      isTrial: isTrial,
       trialEligible: false,
       trialUsed: true,
+      activatedAt: activatedAt,
+      validUntil: validUntil,
     );
+  }
+
+  /// Whether this institute previously held a plan/trial that is now expired or revoked.
+  bool get isExpired =>
+      status.toLowerCase() == 'expired' ||
+      status.toLowerCase() == 'revoked' ||
+      (validUntil != null &&
+          !isValid &&
+          (trialUsed || (licenseKey != null && licenseKey!.isNotEmpty)));
+
+  /// Normalizes a plan display title into clean Title Case while preserving currency tokens.
+  static String formatPlanTitleCase(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 'Local Only';
+    final words = trimmed.split(RegExp(r'\s+'));
+    return words.map((word) {
+      if (word.isEmpty) return '';
+      if (word.startsWith('₹') || word.startsWith(r'$')) return word;
+      if (word.length == 1) return word.toUpperCase();
+      return '${word[0].toUpperCase()}${word.substring(1).toLowerCase()}';
+    }).join(' ');
+  }
+
+  /// Resolves the active plan title in clean Title Case.
+  String resolveDisplayTitle({List<Map<String, dynamic>> dynamicPlans = const []}) {
+    if (isValid && planName != null && planName!.trim().isNotEmpty) {
+      return formatPlanTitleCase(planName!);
+    }
+    if (plan != PlanTier.free) {
+      for (final p in dynamicPlans) {
+        if (p['id'] == plan.name && (p['name'] as String?)?.trim().isNotEmpty == true) {
+          return formatPlanTitleCase(p['name'] as String);
+        }
+      }
+    }
+    return formatPlanTitleCase(plan.title);
   }
 
   factory SubscriptionModel.fromBackendJson(
@@ -293,6 +349,10 @@ class SubscriptionModel {
 
     final bool? serverValid = json['isValid'] is bool ? json['isValid'] as bool : null;
     final int? serverTimestamp = json['serverTimestamp'] is int ? json['serverTimestamp'] as int : null;
+    final rawFeatures = json['features'];
+    final parsedFeatures = rawFeatures is List
+        ? rawFeatures.map((e) => e.toString()).toList()
+        : const <String>[];
 
     return SubscriptionModel(
       instituteId: instituteId,
@@ -306,6 +366,10 @@ class SubscriptionModel {
       validUntil: validUntil,
       serverIsValid: serverValid,
       serverTimestamp: serverTimestamp,
+      planName: json['planName'] as String?,
+      planPriceINR: (json['planPriceINR'] as num?)?.toInt(),
+      annualPriceINR: (json['annualPriceINR'] as num?)?.toInt(),
+      features: parsedFeatures,
     );
   }
 
@@ -353,5 +417,41 @@ class SubscriptionModel {
       activatedAt: activated,
       validUntil: validUntil,
     );
+  }
+}
+
+/// Historical or expired subscription / trial / payment entry displayed on the Subscription Page.
+class SubscriptionHistoryEntry {
+  final String id;
+  final String planId;
+  final String planName;
+  final String status;
+  final bool isTrial;
+  final DateTime? startedAt;
+  final DateTime? endedAt;
+  final int? amountINR;
+  final String? licenseKey;
+  final String? paymentId;
+
+  const SubscriptionHistoryEntry({
+    required this.id,
+    required this.planId,
+    required this.planName,
+    required this.status,
+    this.isTrial = false,
+    this.startedAt,
+    this.endedAt,
+    this.amountINR,
+    this.licenseKey,
+    this.paymentId,
+  });
+
+  bool get isExpiredOrEnded {
+    final s = status.toLowerCase();
+    if (s == 'expired' || s == 'revoked' || s == 'cancelled') return true;
+    if (endedAt != null && DateTime.now().toUtc().isAfter(endedAt!.toUtc())) {
+      return true;
+    }
+    return false;
   }
 }

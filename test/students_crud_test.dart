@@ -74,7 +74,49 @@ class FakeBatchesNotifier extends BatchesNotifier {
 
   @override
   Future<List<BatchModel>> build() async {
-    return initialBatches;
+    return List.from(initialBatches);
+  }
+
+  @override
+  Future<void> incrementEnrolled(String batchId) async {
+    final current = List<BatchModel>.from(state.value ?? []);
+    final index = current.indexWhere((b) => b.id == batchId);
+    if (index != -1) {
+      final b = current[index];
+      current[index] = BatchModel(
+        id: b.id,
+        name: b.name,
+        subject: b.subject,
+        time: b.time,
+        room: b.room,
+        capacity: b.capacity,
+        enrolled: b.enrolled + 1,
+        teacher: b.teacher,
+        badgeColor: b.badgeColor,
+      );
+      state = AsyncValue.data(current);
+    }
+  }
+
+  @override
+  Future<void> decrementEnrolled(String batchId) async {
+    final current = List<BatchModel>.from(state.value ?? []);
+    final index = current.indexWhere((b) => b.id == batchId);
+    if (index != -1) {
+      final b = current[index];
+      current[index] = BatchModel(
+        id: b.id,
+        name: b.name,
+        subject: b.subject,
+        time: b.time,
+        room: b.room,
+        capacity: b.capacity,
+        enrolled: (b.enrolled - 1).clamp(0, b.capacity),
+        teacher: b.teacher,
+        badgeColor: b.badgeColor,
+      );
+      state = AsyncValue.data(current);
+    }
   }
 }
 

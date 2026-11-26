@@ -205,6 +205,37 @@ class FirebaseService {
     }
   }
 
+  /// Update Institute Profile cleanly in Firebase Auth + Firestore `/institutes/{id}`
+  Future<void> updateInstituteProfile({
+    required String instituteId,
+    String? name,
+    String? email,
+    String? phone,
+  }) async {
+    if (instituteId.isEmpty) return;
+
+    final user = _auth.currentUser;
+    if (user != null && user.uid == instituteId && name != null && name.trim().isNotEmpty) {
+      try {
+        await user.updateDisplayName(name.trim());
+      } catch (e) {
+        AppLogger.warning('FirebaseAuth displayName update notice', e);
+      }
+    }
+
+    final updates = <String, dynamic>{};
+    if (name != null && name.trim().isNotEmpty) updates['name'] = name.trim();
+    if (email != null && email.trim().isNotEmpty) updates['email'] = email.trim();
+    if (phone != null && phone.trim().isNotEmpty) updates['phone'] = phone.trim();
+    if (updates.isNotEmpty) {
+      await _firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .set(updates, SetOptions(merge: true))
+          .timeout(const Duration(seconds: 12));
+    }
+  }
+
   // -------------------------------------------------------------
   // LICENSE MANAGEMENT (Stored under /institutes/{id}/license/current)
   // -------------------------------------------------------------

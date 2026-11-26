@@ -2,6 +2,8 @@
 class AppRoutes {
   static const String splash = '/splash';
   static const String login = '/login';
+  static const String portalLogin = '/portal-login';
+  static const String portal = '/portal';
   static const String verifyEmail = '/verify-email';
   static const String dashboard = '/';
   static const String students = '/students';
@@ -14,6 +16,8 @@ class AppRoutes {
   static const String staff = '/staff';
   static const String scheduling = '/scheduling';
   static const String settings = '/settings';
+  static const String profile = '/profile';
+  static const String subscription = '/subscription';
 
   /// Maps a named route path to the corresponding [AppShell] navigation index.
   static int routeToIndex(String? route) {

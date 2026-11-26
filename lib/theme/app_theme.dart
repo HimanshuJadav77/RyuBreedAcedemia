@@ -5,6 +5,9 @@ class AppColors {
   // Professional Modern Blue (Enterprise & Academic Google-app standard)
   static const Color accent = Color(0xFF2563EB); // Royal Blue
   static const Color accentHover = Color(0xFF1D4ED8);
+  static const Color gradientBlue = Color(0xFF2563EB);
+  static const Color gradientIndigo = Color(0xFF4F46E5);
+  static const Color gradientPurple = Color(0xFF6D28D9);
   static const Color accentDarkText = Colors.white;
   static const Color accentLight = Color(0xFFEFF6FF); // Soft ice blue
   static const Color accentSubtle = Color(0xFFDBEAFE); // Border/chip blue
@@ -49,6 +52,50 @@ class AppColors {
 class AppTheme {
   static const double cardRadius = 12.0;
 
+  /// Minimal blue-purple gradient for primary headers and highlight cards.
+  /// Always pair with white foreground text (`Colors.white`) for WCAG AA+ contrast.
+  static const LinearGradient primaryGradient = LinearGradient(
+    colors: [
+      AppColors.gradientBlue,
+      AppColors.gradientIndigo,
+      AppColors.gradientPurple,
+    ],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+  );
+
+  /// BoxDecoration using the minimal blue-purple hero gradient.
+  static BoxDecoration primaryGradientDecoration({
+    double borderRadius = 16.0,
+    List<BoxShadow>? boxShadow,
+  }) {
+    return BoxDecoration(
+      gradient: primaryGradient,
+      borderRadius: BorderRadius.circular(borderRadius),
+      boxShadow: boxShadow,
+    );
+  }
+
+  /// Subtle tinted blue-purple surface decoration for lightweight highlight cards.
+  static BoxDecoration softGradientCardDecoration(
+    bool isDark, {
+    double borderRadius = 16.0,
+  }) {
+    return BoxDecoration(
+      gradient: LinearGradient(
+        colors: isDark
+            ? const [Color(0xFF141E36), Color(0xFF1D1838)]
+            : const [Color(0xFFEEF2FF), Color(0xFFF5F3FF)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ),
+      borderRadius: BorderRadius.circular(borderRadius),
+      border: Border.all(
+        color: isDark ? const Color(0xFF312E81) : const Color(0xFFC7D2FE),
+      ),
+    );
+  }
+
   // Clean, Google-app-like Pure-White Light Theme
   static ThemeData get lightTheme {
     final textTheme = GoogleFonts.interTextTheme(ThemeData.light().textTheme);
@@ -62,9 +109,11 @@ class AppTheme {
         primary: AppColors.accent,
         onPrimary: Colors.white,
         primaryContainer: AppColors.accentLight,
-        onPrimaryContainer: AppColors.accent,
-        secondary: Color(0xFF3B82F6),
+        onPrimaryContainer: AppColors.accentHover,
+        secondary: AppColors.accentHover,
         onSecondary: Colors.white,
+        secondaryContainer: AppColors.accentLight,
+        onSecondaryContainer: AppColors.accentHover,
         surface: AppColors.lightSurface,
         onSurface: AppColors.lightTextPrimary,
         error: AppColors.error,
@@ -230,17 +279,34 @@ class AppTheme {
       scaffoldBackgroundColor: AppColors.darkBg,
       primaryColor: AppColors.accent,
       colorScheme: const ColorScheme.dark(
-        primary: AppColors.accent,
-        onPrimary: Colors.white,
+        primary: Color(0xFF93C5FD),
+        onPrimary: Color(0xFF0A0F1E),
         primaryContainer: Color(0xFF1E3A8A),
         onPrimaryContainer: Colors.white,
-        secondary: Color(0xFF60A5FA),
-        onSecondary: Colors.black,
+        secondary: Color(0xFF93C5FD),
+        onSecondary: Color(0xFF0A0F1E),
+        secondaryContainer: Color(0xFF1E3A8A),
+        onSecondaryContainer: Colors.white,
         surface: AppColors.darkSurface,
         onSurface: AppColors.darkTextPrimary,
         error: AppColors.error,
         onError: Colors.white,
         outline: AppColors.darkBorder,
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(foregroundColor: const Color(0xFF93C5FD)),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: const Color(0xFF93C5FD),
+          side: const BorderSide(color: AppColors.darkBorder),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: AppColors.accent,
+          foregroundColor: Colors.white,
+        ),
       ),
       textTheme: textTheme.copyWith(
         headlineLarge: textTheme.headlineLarge?.copyWith(

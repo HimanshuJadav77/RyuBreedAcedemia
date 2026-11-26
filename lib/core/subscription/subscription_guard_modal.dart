@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../theme/app_theme.dart';
+import '../../providers/app_state_provider.dart';
 import '../../state/app_state.dart';
 import '../../screens/pricing_tier_modal.dart';
+import '../ui/app_dialogs.dart';
 import 'subscription_provider.dart';
 
 class SubscriptionGuardModal extends ConsumerWidget {
@@ -30,6 +32,7 @@ class SubscriptionGuardModal extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sub = ref.watch(subscriptionProvider);
+    final plans = ref.watch(subscriptionPlansProvider).valueOrNull ?? const [];
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final surfaceColor = isDark ? AppColors.darkSurfaceElevated : AppColors.lightSurfaceElevated;
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
@@ -40,6 +43,14 @@ class SubscriptionGuardModal extends ConsumerWidget {
         feature != FeatureKey.multiDevice &&
         feature != FeatureKey.feeStructures &&
         feature != FeatureKey.pdfReceipts;
+    final targetPlanId = isSmartFeature ? 'smart199' : 'core99';
+    final matchedPlan = plans.cast<Map<String, dynamic>?>().firstWhere(
+          (p) => p?['id'] == targetPlanId,
+          orElse: () => null,
+        );
+    final targetPlanLabel = matchedPlan != null
+        ? '${matchedPlan['name'] ?? (isSmartFeature ? 'Smart Plan' : 'Core Plan')} (₹${matchedPlan['priceINR'] ?? (isSmartFeature ? 199 : 99)})'
+        : (isSmartFeature ? 'Smart Plan (₹199)' : 'Core Plan (₹99)');
 
     return Container(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
@@ -89,7 +100,7 @@ class SubscriptionGuardModal extends ConsumerWidget {
             customMessage ??
                 (isExpired
                     ? 'Your subscription or trial has ended. Renew your plan to continue using ${feature.label} and cloud capabilities.'
-                    : '${feature.label} is available exclusively on the ${isSmartFeature ? 'Smart Plan (₹199)' : 'Core Plan (₹99)'}.'),
+                    : '${feature.label} is available exclusively on $targetPlanLabel.'),
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13,
@@ -103,21 +114,19 @@ class SubscriptionGuardModal extends ConsumerWidget {
               width: double.infinity,
               child: FilledButton.icon(
                 onPressed: () async {
+                  final hostContext = Navigator.of(context).context;
                   Navigator.pop(context);
                   final success = await ref
                       .read(subscriptionProvider.notifier)
                       .startTrial(sub.instituteId);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          success
-                              ? '7-Day Free Trial activated successfully!'
-                              : 'Failed to activate trial. Please contact support.',
-                        ),
-                        backgroundColor:
-                            success ? AppColors.success : AppColors.error,
-                      ),
+                  if (hostContext.mounted) {
+                    await AppDialogs.showInfo(
+                      hostContext,
+                      title: success ? 'Trial Activated' : 'Trial Unavailable',
+                      message: success
+                          ? '7-Day Free Trial activated successfully!'
+                          : 'Failed to activate trial. Please contact support.',
+                      tone: success ? AppDialogTone.success : AppDialogTone.error,
                     );
                   }
                 },
@@ -136,7 +145,7 @@ class SubscriptionGuardModal extends ConsumerWidget {
             child: FilledButton.icon(
               onPressed: () {
                 Navigator.pop(context);
-                final appState = AppState(); // Or read from context
+                final appState = ref.read(appStateProvider);
                 showModalBottomSheet(
                   context: context,
                   isScrollControlled: true,
@@ -146,7 +155,7 @@ class SubscriptionGuardModal extends ConsumerWidget {
               },
               icon: const Icon(Icons.star_outline, size: 18),
               label: Text(
-                isExpired ? 'Renew Subscription' : 'Upgrade to ${isSmartFeature ? 'Smart (₹199)' : 'Core (₹99)'}',
+                isExpired ? 'Renew Subscription' : 'Upgrade to $targetPlanLabel',
               ),
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.accent,

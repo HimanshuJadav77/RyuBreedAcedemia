@@ -7,6 +7,7 @@ import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../../services/pdf_service.dart';
 import '../../../core/subscription/subscription_feature_guard.dart';
 
@@ -68,9 +69,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to generate PDF: $e'), backgroundColor: AppColors.error),
-        );
+        await AppDialogs.showError(context, 'Failed to generate PDF: $e');
       }
     } finally {
       if (mounted) setState(() => _isExporting = false);
@@ -87,8 +86,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     if (!allowed) return;
 
     if (_selectedStudentForReport == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select a student first'), backgroundColor: AppColors.error),
+      await AppDialogs.showWarning(
+        context,
+        'Please select a student first.',
       );
       return;
     }
@@ -112,9 +112,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to generate report: $e'), backgroundColor: AppColors.error),
-        );
+        await AppDialogs.showError(context, 'Failed to generate report: $e');
       }
     } finally {
       if (mounted) setState(() => _isExporting = false);
@@ -128,18 +126,15 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     try {
       await Clipboard.setData(ClipboardData(text: csvContent));
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('$title copied to clipboard'),
-            behavior: SnackBarBehavior.floating,
-          ),
+        await AppDialogs.showSuccess(
+          context,
+          '$title copied to clipboard.',
+          title: 'CSV Copied',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to copy CSV: $e'), backgroundColor: AppColors.error),
-        );
+        await AppDialogs.showError(context, 'Failed to copy CSV: $e');
       }
     }
   }

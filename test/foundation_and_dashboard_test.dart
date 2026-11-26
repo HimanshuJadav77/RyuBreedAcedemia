@@ -7,6 +7,7 @@ import 'package:ryubreedacedemia/core/ui/empty_view.dart';
 import 'package:ryubreedacedemia/core/ui/error_view.dart';
 import 'package:ryubreedacedemia/core/ui/loading_view.dart';
 import 'package:ryubreedacedemia/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:ryubreedacedemia/features/profile/presentation/profile_page.dart';
 import 'package:ryubreedacedemia/features/students/presentation/students_screen.dart';
 import 'package:ryubreedacedemia/features/reports/presentation/reports_screen.dart';
 import 'package:ryubreedacedemia/providers/app_providers.dart';
@@ -39,7 +40,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Foundation & Reusable UI States Verification', () {
-    testWidgets('LoadingView renders circular indicator and custom message', (tester) async {
+    testWidgets('LoadingView renders circular indicator and custom message', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
@@ -52,7 +55,9 @@ void main() {
       expect(find.text('Syncing institute database...'), findsOneWidget);
     });
 
-    testWidgets('EmptyView renders icon, title, subtitle, and action button', (tester) async {
+    testWidgets('EmptyView renders icon, title, subtitle, and action button', (
+      tester,
+    ) async {
       bool actionTriggered = false;
 
       await tester.pumpWidget(
@@ -71,7 +76,10 @@ void main() {
 
       expect(find.byIcon(Icons.people_outline), findsOneWidget);
       expect(find.text('No Students Enrolled'), findsOneWidget);
-      expect(find.text('Add students to assign batches and track attendance.'), findsOneWidget);
+      expect(
+        find.text('Add students to assign batches and track attendance.'),
+        findsOneWidget,
+      );
       expect(find.text('Add Student'), findsOneWidget);
 
       await tester.tap(find.text('Add Student'));
@@ -79,7 +87,9 @@ void main() {
       expect(actionTriggered, isTrue);
     });
 
-    testWidgets('ErrorView renders error state, message, and retry button', (tester) async {
+    testWidgets('ErrorView renders error state, message, and retry button', (
+      tester,
+    ) async {
       bool retryTriggered = false;
 
       await tester.pumpWidget(
@@ -104,159 +114,176 @@ void main() {
   });
 
   group('Material 3 DashboardScreen UI & Data Binding Verification', () {
-    testWidgets('Dashboard renders 4 compact metric cards with real data bindings', (tester) async {
-      int? navigatedTab;
+    testWidgets(
+      'Dashboard renders 4 compact metric cards with real data bindings',
+      (tester) async {
+        int? navigatedTab;
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            studentsCountProvider.overrideWith((ref) => 42),
-            batchesCountProvider.overrideWith((ref) => 5),
-            presentStudentsCountProvider.overrideWith((ref) => 38),
-            totalFeePaidProvider.overrideWith((ref) => 45000.0),
-            totalFeeDueProvider.overrideWith((ref) => 7500.0),
-            batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: DashboardScreen(
-              onNavigateTab: (tab) => navigatedTab = tab,
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentsCountProvider.overrideWith((ref) => 42),
+              batchesCountProvider.overrideWith((ref) => 5),
+              presentStudentsCountProvider.overrideWith((ref) => 38),
+              totalFeePaidProvider.overrideWith((ref) => 45000.0),
+              totalFeeDueProvider.overrideWith((ref) => 7500.0),
+              batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: DashboardScreen(onNavigateTab: (tab) => navigatedTab = tab),
             ),
           ),
-        ),
-      );
-      await tester.pump();
+        );
+        await tester.pump();
 
-      // Header verification
-      expect(find.text('Operational Overview'), findsOneWidget);
-      expect(find.text('Real-time classroom activity and institute statistics'), findsOneWidget);
+        // Header verification (Overview only, description removed)
+        expect(find.text('Overview'), findsOneWidget);
+        expect(find.text('Operational Overview'), findsNothing);
+        expect(
+          find.text('Real-time classroom activity and institute statistics'),
+          findsNothing,
+        );
 
-      // 4 Metric cards
-      expect(find.text('Students'), findsOneWidget);
-      expect(find.text('42'), findsOneWidget);
+        // 4 Metric cards
+        expect(find.text('Students'), findsOneWidget);
+        expect(find.text('42'), findsOneWidget);
 
-      expect(find.text('Batches'), findsOneWidget);
-      expect(find.text('5'), findsOneWidget);
+        expect(find.text('Batches'), findsOneWidget);
+        expect(find.text('5'), findsOneWidget);
 
-      expect(find.text('Attendance'), findsOneWidget);
-      expect(find.text('90%'), findsOneWidget); // 38 / 42 = 90%
-      expect(find.text('38 Present Today'), findsOneWidget);
+        expect(find.text('Attendance'), findsOneWidget);
+        expect(find.text('90%'), findsOneWidget); // 38 / 42 = 90%
+        expect(find.text('38 Present Today'), findsOneWidget);
 
-      expect(find.text('Fees Collected'), findsOneWidget);
-      expect(find.text('₹45000'), findsOneWidget);
-      expect(find.text('Due: ₹7500'), findsOneWidget);
+        expect(find.text('Fees Collected'), findsOneWidget);
+        expect(find.text('₹45000'), findsOneWidget);
+        expect(find.text('Due: ₹7500'), findsOneWidget);
 
-      // Tap metric card triggers navigation
-      await tester.tap(find.text('Students'));
-      await tester.pump();
-      expect(navigatedTab, equals(1));
-    });
+        // Tap metric card triggers navigation
+        await tester.tap(find.text('Students'));
+        await tester.pump();
+        expect(navigatedTab, equals(1));
+      },
+    );
 
-    testWidgets('Dashboard renders quick action chips and triggers navigation', (tester) async {
-      int? navigatedTab;
+    testWidgets(
+      'Dashboard renders quick action chips and triggers navigation',
+      (tester) async {
+        int? navigatedTab;
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            studentsCountProvider.overrideWith((ref) => 10),
-            batchesCountProvider.overrideWith((ref) => 2),
-            presentStudentsCountProvider.overrideWith((ref) => 8),
-            totalFeePaidProvider.overrideWith((ref) => 12000.0),
-            totalFeeDueProvider.overrideWith((ref) => 2000.0),
-            batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: DashboardScreen(
-              onNavigateTab: (tab) => navigatedTab = tab,
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentsCountProvider.overrideWith((ref) => 10),
+              batchesCountProvider.overrideWith((ref) => 2),
+              presentStudentsCountProvider.overrideWith((ref) => 8),
+              totalFeePaidProvider.overrideWith((ref) => 12000.0),
+              totalFeeDueProvider.overrideWith((ref) => 2000.0),
+              batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: DashboardScreen(onNavigateTab: (tab) => navigatedTab = tab),
             ),
           ),
-        ),
-      );
-      await tester.pump();
+        );
+        await tester.pump();
 
-      expect(find.text('Quick Actions'), findsOneWidget);
-      expect(find.text('Mark Attendance'), findsOneWidget);
-      expect(find.text('Collect Fee'), findsOneWidget);
-      expect(find.text('Add Student'), findsOneWidget);
-      expect(find.text('Add Batch'), findsOneWidget);
+        expect(find.text('Actions'), findsOneWidget);
+        expect(find.text('Quick Actions'), findsNothing);
+        expect(find.text('Mark Attendance'), findsOneWidget);
+        expect(find.text('Collect Fee'), findsOneWidget);
+        expect(find.text('Add Student'), findsOneWidget);
+        expect(find.text('Add Batch'), findsOneWidget);
 
-      // Tap 'Mark Attendance'
-      await tester.tap(find.text('Mark Attendance'));
-      await tester.pump();
-      expect(navigatedTab, equals(3)); // Attendance tab
-    });
+        // Tap 'Mark Attendance'
+        await tester.tap(find.text('Mark Attendance'));
+        await tester.pump();
+        expect(navigatedTab, equals(3)); // Attendance tab
+      },
+    );
 
-    testWidgets('Dashboard renders scheduled batches correctly when available', (tester) async {
-      final sampleBatch = BatchModel(
-        id: 'b1',
-        name: 'Grade 12 Physics',
-        subject: 'Physics',
-        time: '10:00 AM',
-        room: 'Lab 2',
-        capacity: 30,
-        enrolled: 28,
-        teacher: 'Dr. Bose',
-        badgeColor: const Color(0xFF2563EB),
-      );
+    testWidgets(
+      'Dashboard renders scheduled batches correctly when available',
+      (tester) async {
+        final sampleBatch = BatchModel(
+          id: 'b1',
+          name: 'Grade 12 Physics',
+          subject: 'Physics',
+          time: '10:00 AM',
+          room: 'Lab 2',
+          capacity: 30,
+          enrolled: 28,
+          teacher: 'Dr. Bose',
+          badgeColor: const Color(0xFF2563EB),
+        );
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            studentsCountProvider.overrideWith((ref) => 28),
-            batchesCountProvider.overrideWith((ref) => 1),
-            presentStudentsCountProvider.overrideWith((ref) => 26),
-            totalFeePaidProvider.overrideWith((ref) => 35000.0),
-            totalFeeDueProvider.overrideWith((ref) => 1200.0),
-            batchesProvider.overrideWith(() => FakeBatchesNotifier([sampleBatch])),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: const DashboardScreen(),
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentsCountProvider.overrideWith((ref) => 28),
+              batchesCountProvider.overrideWith((ref) => 1),
+              presentStudentsCountProvider.overrideWith((ref) => 26),
+              totalFeePaidProvider.overrideWith((ref) => 35000.0),
+              totalFeeDueProvider.overrideWith((ref) => 1200.0),
+              batchesProvider.overrideWith(
+                () => FakeBatchesNotifier([sampleBatch]),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: const DashboardScreen(),
+            ),
           ),
-        ),
-      );
-      await tester.pump();
+        );
+        await tester.pump();
 
-      expect(find.text("Today's Batch Schedule"), findsOneWidget);
-      expect(find.text('Grade 12 Physics'), findsOneWidget);
-      expect(find.text('Physics • 10:00 AM • Lab 2'), findsOneWidget);
-      expect(find.text('28/30'), findsOneWidget);
-    });
+        expect(find.text("Today's Batch Schedule"), findsOneWidget);
+        expect(find.text('Grade 12 Physics'), findsOneWidget);
+        expect(find.text('Physics • 10:00 AM • Lab 2'), findsOneWidget);
+        expect(find.text('28/30'), findsOneWidget);
+      },
+    );
 
-    testWidgets('Dashboard renders pending action items and empty schedule card', (tester) async {
-      tester.view.physicalSize = const Size(400, 1000);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() => tester.view.resetPhysicalSize());
+    testWidgets(
+      'Dashboard renders pending action items and empty schedule card',
+      (tester) async {
+        tester.view.physicalSize = const Size(400, 1000);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            studentsCountProvider.overrideWith((ref) => 0),
-            batchesCountProvider.overrideWith((ref) => 0),
-            presentStudentsCountProvider.overrideWith((ref) => 0),
-            totalFeePaidProvider.overrideWith((ref) => 0.0),
-            totalFeeDueProvider.overrideWith((ref) => 3000.0),
-            batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.darkTheme,
-            home: const DashboardScreen(),
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentsCountProvider.overrideWith((ref) => 0),
+              batchesCountProvider.overrideWith((ref) => 0),
+              presentStudentsCountProvider.overrideWith((ref) => 0),
+              totalFeePaidProvider.overrideWith((ref) => 0.0),
+              totalFeeDueProvider.overrideWith((ref) => 3000.0),
+              batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const DashboardScreen(),
+            ),
           ),
-        ),
-      );
-      await tester.pump();
+        );
+        await tester.pump();
 
-      expect(find.text("Today's Batch Schedule"), findsOneWidget);
-      expect(find.text('No Batches Scheduled'), findsOneWidget);
-      expect(find.text('Action Items & Sync'), findsOneWidget);
-      expect(find.text('Pending Fee Dues'), findsOneWidget);
-      expect(find.text('₹3000'), findsOneWidget);
-    });
+        expect(find.text("Today's Batch Schedule"), findsOneWidget);
+        expect(find.text('No Batches Scheduled'), findsOneWidget);
+        expect(find.text('Action Items & Sync'), findsOneWidget);
+        expect(find.text('Pending Fee Dues'), findsOneWidget);
+        expect(find.text('₹3000'), findsOneWidget);
+      },
+    );
   });
 
   group('Material 3 Navigation Shell (AppShell) Verification', () {
-    testWidgets('AppShell renders Mobile NavigationBar with 5 core tabs', (tester) async {
+    testWidgets('AppShell renders Mobile NavigationBar with 5 core tabs', (
+      tester,
+    ) async {
       tester.view.physicalSize = const Size(400, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
@@ -271,6 +298,7 @@ void main() {
             presentStudentsCountProvider.overrideWith((ref) => 18),
             totalFeePaidProvider.overrideWith((ref) => 25000.0),
             totalFeeDueProvider.overrideWith((ref) => 5000.0),
+            studentsProvider.overrideWith(() => FakeStudentsNotifier([])),
             batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
           ],
           child: MaterialApp(
@@ -280,7 +308,11 @@ void main() {
               breakpoints: [
                 const Breakpoint(start: 0, end: 480, name: MOBILE),
                 const Breakpoint(start: 481, end: 800, name: TABLET),
-                const Breakpoint(start: 801, end: double.infinity, name: DESKTOP),
+                const Breakpoint(
+                  start: 801,
+                  end: double.infinity,
+                  name: DESKTOP,
+                ),
               ],
             ),
             home: AppShell(state: appState),
@@ -292,75 +324,133 @@ void main() {
       // NavigationBar with 5 items
       final navBarFinder = find.byType(NavigationBar);
       expect(navBarFinder, findsOneWidget);
-      expect(find.descendant(of: navBarFinder, matching: find.text('Home')), findsOneWidget);
-      expect(find.descendant(of: navBarFinder, matching: find.text('Students')), findsOneWidget);
-      expect(find.descendant(of: navBarFinder, matching: find.text('Batches')), findsOneWidget);
-      expect(find.descendant(of: navBarFinder, matching: find.text('Attendance')), findsOneWidget);
-      expect(find.descendant(of: navBarFinder, matching: find.text('Fees')), findsOneWidget);
+      expect(
+        find.descendant(of: navBarFinder, matching: find.text('Home')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: navBarFinder, matching: find.text('Students')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: navBarFinder, matching: find.text('Batches')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: navBarFinder, matching: find.text('Attendance')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: navBarFinder, matching: find.text('Fees')),
+        findsOneWidget,
+      );
 
-      // Verify switching tab to Students shows Students placeholder
-      await tester.tap(find.descendant(of: navBarFinder, matching: find.text('Students')));
-      await tester.pump();
+      // Verify switching tab to Students works cleanly via tap & settles PageView
+      await tester.tap(
+        find.descendant(of: navBarFinder, matching: find.text('Students')),
+      );
+      await tester.pumpAndSettle();
 
       expect(find.byType(StudentsScreen), findsOneWidget);
-    });
-
-    testWidgets('AppShell NavigationDrawer opens with 6 secondary modules', (tester) async {
-      tester.view.physicalSize = const Size(400, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() => tester.view.resetPhysicalSize());
-
-      final appState = AppState();
-
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            studentsCountProvider.overrideWith((ref) => 15),
-            batchesCountProvider.overrideWith((ref) => 2),
-            presentStudentsCountProvider.overrideWith((ref) => 14),
-            totalFeePaidProvider.overrideWith((ref) => 18000.0),
-            totalFeeDueProvider.overrideWith((ref) => 2000.0),
-            studentsProvider.overrideWith(() => FakeStudentsNotifier([])),
-            batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            builder: (context, child) => ResponsiveBreakpoints.builder(
-              child: child!,
-              breakpoints: [
-                const Breakpoint(start: 0, end: 480, name: MOBILE),
-                const Breakpoint(start: 481, end: 800, name: TABLET),
-                const Breakpoint(start: 801, end: double.infinity, name: DESKTOP),
-              ],
-            ),
-            home: AppShell(state: appState),
-          ),
-        ),
+      expect(
+        tester.widget<NavigationBar>(navBarFinder).selectedIndex,
+        equals(1),
       );
-      await tester.pump();
 
-      // Open drawer via menu button
-      await tester.tap(find.byIcon(Icons.menu));
+      // Verify horizontal swipe back to Home synchronizes NavigationBar selection
+      await tester.dragFrom(const Offset(50, 320), const Offset(320, 0));
       await tester.pumpAndSettle();
 
-      expect(find.byType(NavigationDrawer), findsOneWidget);
-
-      // 6 Secondary modules from reference image
-      expect(find.text('Academics'), findsOneWidget);
-      expect(find.text('Notices'), findsOneWidget);
-      expect(find.text('Reports'), findsOneWidget);
-      expect(find.text('Staff'), findsOneWidget);
-      expect(find.text('Scheduling'), findsOneWidget);
-      expect(find.text('Settings'), findsOneWidget);
-
-      // Select 'Reports'
-      await tester.tap(find.text('Reports'));
-      await tester.pumpAndSettle();
-
-      expect(find.byType(ReportsScreen), findsOneWidget);
+      expect(find.byType(DashboardScreen), findsOneWidget);
+      expect(
+        tester.widget<NavigationBar>(navBarFinder).selectedIndex,
+        equals(0),
+      );
     });
 
-    testWidgets('AppShell renders NavigationRail on Desktop breakpoint', (tester) async {
+    testWidgets(
+      'AppShell NavigationDrawer has gradient clickable header -> ProfilePage, Title Case groups, and Theme switch',
+      (tester) async {
+        tester.view.physicalSize = const Size(400, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        final appState = AppState();
+        appState.loginInstitute(
+          id: 'inst_drawer',
+          name: 'Zenith Academy',
+          email: 'zenith@edu.org',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentsCountProvider.overrideWith((ref) => 15),
+              batchesCountProvider.overrideWith((ref) => 2),
+              presentStudentsCountProvider.overrideWith((ref) => 14),
+              totalFeePaidProvider.overrideWith((ref) => 18000.0),
+              totalFeeDueProvider.overrideWith((ref) => 2000.0),
+              studentsProvider.overrideWith(() => FakeStudentsNotifier([])),
+              batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              builder: (context, child) => ResponsiveBreakpoints.builder(
+                child: child!,
+                breakpoints: [
+                  const Breakpoint(start: 0, end: 480, name: MOBILE),
+                  const Breakpoint(start: 481, end: 800, name: TABLET),
+                  const Breakpoint(
+                    start: 801,
+                    end: double.infinity,
+                    name: DESKTOP,
+                  ),
+                ],
+              ),
+              home: AppShell(state: appState),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // Open drawer via menu button
+        await tester.tap(find.byIcon(Icons.menu));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(NavigationDrawer), findsOneWidget);
+        expect(find.text('ACADEMIC MODULES'), findsNothing);
+        expect(find.text('Operations'), findsOneWidget);
+        expect(find.text('Preferences'), findsOneWidget);
+        expect(find.text('Theme'), findsOneWidget);
+
+        // First letter avatar 'Z', institute name & email in drawer
+        expect(find.text('Z'), findsOneWidget);
+        expect(find.text('Zenith Academy'), findsWidgets);
+        expect(find.text('zenith@edu.org'), findsOneWidget);
+
+        // Toggle Theme Switch inside drawer
+        expect(appState.isDarkMode, isFalse);
+        await tester.tap(find.byType(Switch));
+        await tester.pump();
+        expect(appState.isDarkMode, isTrue);
+
+        // Select 'Reports'
+        await tester.tap(find.text('Reports'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ReportsScreen), findsOneWidget);
+
+        // Re-open drawer and tap Institute Header -> navigates to ProfilePage
+        await tester.tap(find.byIcon(Icons.menu));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('zenith@edu.org'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ProfilePage), findsOneWidget);
+      },
+    );
+
+    testWidgets('AppShell renders NavigationRail on Desktop breakpoint', (
+      tester,
+    ) async {
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
@@ -385,7 +475,11 @@ void main() {
               breakpoints: [
                 const Breakpoint(start: 0, end: 480, name: MOBILE),
                 const Breakpoint(start: 481, end: 800, name: TABLET),
-                const Breakpoint(start: 801, end: double.infinity, name: DESKTOP),
+                const Breakpoint(
+                  start: 801,
+                  end: double.infinity,
+                  name: DESKTOP,
+                ),
               ],
             ),
             home: AppShell(state: appState),

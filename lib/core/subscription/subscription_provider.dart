@@ -27,6 +27,15 @@ class SubscriptionNotifier extends StateNotifier<SubscriptionModel> {
   void refresh() {
     state = SubscriptionService.instance.current;
   }
+
+  void reset() {
+    SubscriptionService.instance.reset();
+    state = const SubscriptionModel(
+      instituteId: '',
+      plan: PlanTier.free,
+      status: 'unsubscribed',
+    );
+  }
 }
 
 final subscriptionProvider =
@@ -36,7 +45,14 @@ final subscriptionProvider =
 
 final subscriptionPlansProvider =
     FutureProvider<List<Map<String, dynamic>>>((ref) async {
-  return await SubscriptionService.instance.apiClient.fetchPlans();
+  return await SubscriptionService.instance.fetchPlans();
+});
+
+final subscriptionHistoryProvider =
+    FutureProvider.autoDispose<List<SubscriptionHistoryEntry>>((ref) async {
+  final sub = ref.watch(subscriptionProvider);
+  if (sub.instituteId.isEmpty) return const [];
+  return await SubscriptionService.instance.fetchSubscriptionHistory(sub.instituteId);
 });
 
 final featureEntitlementProvider =
@@ -44,4 +60,3 @@ final featureEntitlementProvider =
   final sub = ref.watch(subscriptionProvider);
   return sub.canAccess(feature);
 });
-

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
 
@@ -71,11 +72,9 @@ class _StudyMaterialFormSheetState extends ConsumerState<StudyMaterialFormSheet>
     if (!_formKey.currentState!.validate()) return;
 
     if (_selectedBatch == null || _selectedBatch!.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select a batch for this study material'),
-          backgroundColor: AppColors.error,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        'Please select a batch for this study material.',
       );
       return;
     }
@@ -123,20 +122,22 @@ class _StudyMaterialFormSheetState extends ConsumerState<StudyMaterialFormSheet>
       }
 
       if (mounted) {
+        final hostContext = Navigator.of(context).context;
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isEditing ? 'Study material updated successfully' : 'Study material added successfully'),
-          ),
-        );
+        if (hostContext.mounted) {
+          await AppDialogs.showSuccess(
+            hostContext,
+            isEditing
+                ? 'Study material updated successfully.'
+                : 'Study material added successfully.',
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save study material: $e'),
-            backgroundColor: AppColors.error,
-          ),
+        await AppDialogs.showError(
+          context,
+          'Failed to save study material: $e',
         );
       }
     } finally {

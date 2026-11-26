@@ -5,6 +5,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
+import '../../../core/ui/app_dialogs.dart';
 import 'timetable_form_sheet.dart';
 import 'holiday_form_sheet.dart';
 
@@ -86,60 +87,42 @@ class _SchedulingScreenState extends ConsumerState<SchedulingScreen> with Single
   }
 
   Future<void> _confirmDeleteSlot(BuildContext context, TimetableSlotModel slot) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Remove Class Slot?'),
-        content: Text('Remove "${slot.subject}" for ${slot.batchName} on ${slot.dayOfWeek}?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.error),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
+    final confirmed = await AppDialogs.showConfirm(
+      context,
+      title: 'Remove Class Slot?',
+      message: 'Remove "${slot.subject}" for ${slot.batchName} on ${slot.dayOfWeek}?',
+      confirmLabel: 'Remove',
+      isDestructive: true,
     );
 
-    if (confirmed == true) {
+    if (confirmed) {
       await ref.read(timetableProvider.notifier).deleteSlot(slot.id);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Class slot removed')),
+        await AppDialogs.showSuccess(
+          context,
+          'Class slot removed.',
+          title: 'Slot Removed',
         );
       }
     }
   }
 
   Future<void> _confirmDeleteHoliday(BuildContext context, String id, String name) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Remove Holiday?'),
-        content: Text('Remove "$name" from the academic calendar?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.error),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
+    final confirmed = await AppDialogs.showConfirm(
+      context,
+      title: 'Remove Holiday?',
+      message: 'Remove "$name" from the academic calendar?',
+      confirmLabel: 'Remove',
+      isDestructive: true,
     );
 
-    if (confirmed == true) {
+    if (confirmed) {
       await ref.read(holidaysProvider.notifier).deleteHoliday(id);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Holiday removed')),
+        await AppDialogs.showSuccess(
+          context,
+          'Holiday removed.',
+          title: 'Holiday Removed',
         );
       }
     }

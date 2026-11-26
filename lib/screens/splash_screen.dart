@@ -2,12 +2,15 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart' show Firebase;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../core/security/app_logger.dart';
 import '../core/subscription/subscription_service.dart';
+import '../core/subscription/subscription_provider.dart';
+import '../services/firebase_service.dart';
 
-class SplashScreen extends StatefulWidget {
+class SplashScreen extends ConsumerStatefulWidget {
   final AppState state;
   final VoidCallback onFinished;
 
@@ -18,10 +21,10 @@ class SplashScreen extends StatefulWidget {
   });
 
   @override
-  State<SplashScreen> createState() => _SplashScreenState();
+  ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
+class _SplashScreenState extends ConsumerState<SplashScreen> with SingleTickerProviderStateMixin {
   late AnimationController _animController;
   late Animation<double> _scaleAnimation;
   late Animation<double> _fadeAnimation;
@@ -50,7 +53,6 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     final startTime = DateTime.now();
     await _checkActiveSession();
     final elapsed = DateTime.now().difference(startTime);
-    // Ensure smooth minimum display of 500ms
     const minDisplay = Duration(milliseconds: 500);
     if (elapsed < minDisplay) {
       await Future.delayed(minDisplay - elapsed);
@@ -65,23 +67,42 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
       if (Firebase.apps.isEmpty) return;
       final user = FirebaseAuth.instance.currentUser;
       if (user != null) {
-        final name = (user.displayName != null && user.displayName!.isNotEmpty)
+        String name = (user.displayName != null && user.displayName!.isNotEmpty)
             ? user.displayName!
             : (user.email?.split('@').first ?? 'RyuBreed Institute');
+        String email = user.email ?? '';
+
+        try {
+          final profile = await FirebaseService.instance
+              .getInstituteProfile(user.uid)
+              .timeout(const Duration(seconds: 4));
+          if (profile != null) {
+            final cloudName = profile['name']?.toString().trim();
+            final cloudEmail = profile['email']?.toString().trim();
+            if (cloudName != null && cloudName.isNotEmpty) name = cloudName;
+            if (cloudEmail != null && cloudEmail.isNotEmpty) email = cloudEmail;
+          }
+        } catch (_) {}
 
         PlanTier plan = PlanTier.free;
+        String? licenseKey;
         try {
           final sub = await SubscriptionService.instance
               .fetchAndVerifyLicense(user.uid)
               .timeout(const Duration(seconds: 4));
           plan = sub.plan;
+          licenseKey = sub.licenseKey;
+          if (mounted) {
+            ref.read(subscriptionProvider.notifier).refresh();
+          }
         } catch (_) {}
 
         widget.state.loginInstitute(
           id: user.uid,
           name: name,
-          email: user.email ?? '',
+          email: email,
           plan: plan,
+          licenseKey: licenseKey,
         );
       }
     } catch (e) {
@@ -105,7 +126,6 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
         backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
         body: Stack(
           children: [
-            // Content
             Center(
               child: AnimatedBuilder(
                 animation: _animController,
@@ -117,90 +137,58 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          // Brand Icon
                           Container(
-                            width: 80,
-                            height: 80,
+                            width: 100,
+                            height: 100,
                             decoration: BoxDecoration(
-                              color: AppColors.accent,
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.15),
-                                width: 1,
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFF2563EB), Color(0xFF4F46E5)],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
                               ),
+                              borderRadius: BorderRadius.circular(28),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFF2563EB).withValues(alpha: 0.35),
+                                  blurRadius: 24,
+                                  offset: const Offset(0, 10),
+                                ),
+                              ],
                             ),
                             child: const Center(
-                              child: Text(
-                                'R',
-                                style: TextStyle(
-                                  fontSize: 40,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                  letterSpacing: -0.5,
-                                ),
+                              child: Icon(
+                                Icons.school_rounded,
+                                color: Colors.white,
+                                size: 48,
                               ),
                             ),
                           ),
-
                           const SizedBox(height: 24),
-
-                          // Brand Title
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'RyuBreed',
-                                style: TextStyle(
-                                  fontSize: 32,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: -0.8,
-                                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: AppColors.accent,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: const Text(
-                                  'ACADEMIA',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: 1.5,
-                                    color: AppColors.accentDarkText,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-
-                          const SizedBox(height: 8),
-
                           Text(
-                            'Next-Gen Institute Intelligence Engine',
+                            'RyuBreed Academia',
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.5,
+                              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Institute Management Suite',
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
                               color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                              letterSpacing: 0.2,
                             ),
                           ),
-
-                          const SizedBox(height: 48),
-
-                          // Loading Pill Bar
-                          SizedBox(
-                            width: 140,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: LinearProgressIndicator(
-                                backgroundColor: isDark ? AppColors.darkSurfaceHover : AppColors.lightSurfaceHover,
-                                valueColor: const AlwaysStoppedAnimation<Color>(AppColors.accent),
-                                minHeight: 4,
-                              ),
+                          const SizedBox(height: 36),
+                          const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: AppColors.accent,
                             ),
                           ),
                         ],
@@ -208,22 +196,6 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                     ),
                   );
                 },
-              ),
-            ),
-
-            // Bottom Footer
-            Positioned(
-              bottom: 24,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Text(
-                  'Powered by RyuBreed Technologies • Tap to skip',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                  ),
-                ),
               ),
             ),
           ],

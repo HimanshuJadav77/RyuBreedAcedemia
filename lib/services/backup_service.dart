@@ -71,6 +71,13 @@ class BackupService {
     'fcm',
   ];
 
+  /// Canonical settings base keys used by StaffRepository and SchedulingRepository.
+  static const List<String> instituteScopedSettingsKeys = [
+    'staff_directory',
+    'institute_timetable',
+    'institute_holidays',
+  ];
+
   /// Exports the complete local SQLite database state for the given institute into a structured JSON map.
   Future<Map<String, dynamic>> exportFullBackup({
     required String instituteId,
@@ -106,6 +113,28 @@ class BackupService {
         final rows = await db.query('Settings', where: 'key = ?', whereArgs: [key], limit: 1);
         if (rows.isNotEmpty && rows.first['value'] != null) {
           exportedSettings[key] = rows.first['value'];
+        }
+      } catch (_) {}
+    }
+
+    for (final baseKey in instituteScopedSettingsKeys) {
+      try {
+        final scopedKey = instituteId.isNotEmpty ? '${baseKey}_$instituteId' : baseKey;
+        var rows = await db.query('Settings', where: 'key = ?', whereArgs: [scopedKey], limit: 1);
+        if ((rows.isEmpty || rows.first['value'] == null) && instituteId.isNotEmpty) {
+          final ownerRows = await db.query(
+            'Settings',
+            where: 'key = ?',
+            whereArgs: ['${baseKey}_legacy_owner'],
+            limit: 1,
+          );
+          final owner = ownerRows.isNotEmpty ? ownerRows.first['value']?.toString() : null;
+          if (owner == null || owner.isEmpty || owner == instituteId) {
+            rows = await db.query('Settings', where: 'key = ?', whereArgs: [baseKey], limit: 1);
+          }
+        }
+        if (rows.isNotEmpty && rows.first['value'] != null) {
+          exportedSettings[baseKey] = rows.first['value'];
         }
       } catch (_) {}
     }
@@ -230,6 +259,7 @@ class BackupService {
         // 2. Restore settings keys (Staff, Timetable, Holidays)
         final rawSettings = backupData['settings'];
         if (rawSettings != null && rawSettings is Map) {
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
           for (final key in settingsKeysToPreserve) {
             final val = rawSettings[key];
             if (val != null) {
@@ -238,10 +268,51 @@ class BackupService {
                 {
                   'key': key,
                   'value': val.toString(),
-                  'lastUpdated': DateTime.now().millisecondsSinceEpoch,
+                  'lastUpdated': nowMs,
                 },
                 conflictAlgorithm: ConflictAlgorithm.replace,
               );
+            }
+          }
+
+          final sourceInstId = (backupData['institute'] is Map)
+              ? (backupData['institute']['id']?.toString() ?? '')
+              : '';
+          for (final baseKey in instituteScopedSettingsKeys) {
+            final val = rawSettings[baseKey] ??
+                (instituteId.isNotEmpty ? rawSettings['${baseKey}_$instituteId'] : null) ??
+                (sourceInstId.isNotEmpty ? rawSettings['${baseKey}_$sourceInstId'] : null);
+            if (val != null) {
+              final targetKey = instituteId.isNotEmpty ? '${baseKey}_$instituteId' : baseKey;
+              await txn.insert(
+                'Settings',
+                {
+                  'key': targetKey,
+                  'value': val.toString(),
+                  'lastUpdated': nowMs,
+                },
+                conflictAlgorithm: ConflictAlgorithm.replace,
+              );
+              if (instituteId.isNotEmpty) {
+                await txn.insert(
+                  'Settings',
+                  {
+                    'key': '${baseKey}_dirty_$instituteId',
+                    'value': '1',
+                    'lastUpdated': nowMs,
+                  },
+                  conflictAlgorithm: ConflictAlgorithm.replace,
+                );
+                await txn.insert(
+                  'Settings',
+                  {
+                    'key': '${baseKey}_${instituteId}_lastModified',
+                    'value': nowMs.toString(),
+                    'lastUpdated': nowMs,
+                  },
+                  conflictAlgorithm: ConflictAlgorithm.replace,
+                );
+              }
             }
           }
         }

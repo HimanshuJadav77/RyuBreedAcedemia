@@ -1,3 +1,4 @@
+import 'package:sqflite/sqflite.dart';
 import '../database/sqlite_service.dart';
 import '../state/app_state.dart';
 import 'base_repository.dart';
@@ -37,10 +38,12 @@ class AttendanceRepository implements BaseRepository<AttendanceRecordModel> {
 
   @override
   Future<int> delete(String id, {String? instituteId}) async {
-    if (instituteId != null && instituteId.isNotEmpty) {
-      return await dbService.recordLocalDeletion(tableName, primaryKey, id, instituteId);
-    }
-    return await dbService.delete(tableName, primaryKey, id);
+    return await dbService.deleteWithSyncTombstone(
+      tableName,
+      primaryKey,
+      id,
+      instituteId: instituteId,
+    );
   }
 
   /// Bulk upsert attendance records for a batch on a given date in a single transaction
@@ -49,37 +52,76 @@ class AttendanceRepository implements BaseRepository<AttendanceRecordModel> {
     required String instituteId,
   }) async {
     final db = await dbService.database;
+    final scopeId = instituteId.isNotEmpty
+        ? instituteId
+        : (dbService.activeInstituteId ?? '');
     await db.transaction((txn) async {
       final now = DateTime.now().millisecondsSinceEpoch;
       for (final r in records) {
+        // Record tombstones for any replaced rows that had a different primary key
+        final existingRows = await txn.query(
+          tableName,
+          columns: ['id'],
+          where: scopeId.isNotEmpty
+              ? 'studentId = ? AND date = ? AND instituteId = ?'
+              : 'studentId = ? AND date = ?',
+          whereArgs: scopeId.isNotEmpty
+              ? [r.studentId, r.date, scopeId]
+              : [r.studentId, r.date],
+        );
+        for (final row in existingRows) {
+          final oldId = row['id']?.toString();
+          if (oldId != null && oldId.isNotEmpty && oldId != r.id && scopeId.isNotEmpty) {
+            await txn.insert('DeletedRecords', {
+              'tableName': tableName,
+              'recordId': oldId,
+              'instituteId': scopeId,
+              'deletedAt': now,
+            });
+          }
+        }
+
         // Prevent duplicate attendance records for the same student on the same date
         await txn.delete(
           tableName,
-          where: 'studentId = ? AND date = ?',
-          whereArgs: [r.studentId, r.date],
+          where: scopeId.isNotEmpty
+              ? 'studentId = ? AND date = ? AND instituteId = ?'
+              : 'studentId = ? AND date = ?',
+          whereArgs: scopeId.isNotEmpty
+              ? [r.studentId, r.date, scopeId]
+              : [r.studentId, r.date],
         );
 
         final data = _toMap(r);
-        data['instituteId'] = instituteId;
+        if (scopeId.isNotEmpty) {
+          data['instituteId'] = scopeId;
+        }
         data['lastModified'] = now;
         data['syncStatus'] = 0;
-        await txn.insert(tableName, data);
+        await txn.insert(tableName, data, conflictAlgorithm: ConflictAlgorithm.replace);
 
-        // Recalculate student attendance percentage across all attendance records
+        // Recalculate student attendance percentage across all attendance records for this institute
         final studentRecords = await txn.query(
           tableName,
-          where: 'studentId = ?',
-          whereArgs: [r.studentId],
+          where: scopeId.isNotEmpty ? 'studentId = ? AND instituteId = ?' : 'studentId = ?',
+          whereArgs: scopeId.isNotEmpty ? [r.studentId, scopeId] : [r.studentId],
         );
         final totalCount = studentRecords.length;
         final presentCount = studentRecords.where((row) => row['status'] == 'Present').length;
         final newPct = totalCount > 0 ? (presentCount / totalCount * 100.0) : 100.0;
 
         // Update the student's attendanceToday and attendancePct in Students table
-        await txn.rawUpdate(
-          'UPDATE Students SET attendanceToday = ?, attendancePct = ?, lastModified = ?, syncStatus = 0 WHERE id = ?',
-          [r.status, newPct, now, r.studentId],
-        );
+        if (scopeId.isNotEmpty) {
+          await txn.rawUpdate(
+            'UPDATE Students SET attendanceToday = ?, attendancePct = ?, lastModified = ?, syncStatus = 0 WHERE id = ? AND instituteId = ?',
+            [r.status, newPct, now, r.studentId, scopeId],
+          );
+        } else {
+          await txn.rawUpdate(
+            'UPDATE Students SET attendanceToday = ?, attendancePct = ?, lastModified = ?, syncStatus = 0 WHERE id = ?',
+            [r.status, newPct, now, r.studentId],
+          );
+        }
       }
     });
   }

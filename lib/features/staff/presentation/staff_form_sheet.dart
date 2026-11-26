@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
-import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
 
@@ -71,7 +71,6 @@ class _StaffFormSheetState extends ConsumerState<StaffFormSheet> {
     if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
 
-    final appState = ref.read(appStateProvider);
     final staffList = ref.read(staffProvider).value ?? [];
 
     // Subscription Limit Check when creating new staff
@@ -84,18 +83,7 @@ class _StaffFormSheetState extends ConsumerState<StaffFormSheet> {
           FeatureKey.cloudSync,
           customMessage: sub.isValid
               ? 'Your current plan (${sub.plan.title}) allows up to ${sub.maxStaff} staff members. Upgrade to add more staff.'
-              : 'Your subscription or trial has expired. Subscribe to add new staff members.',
-        );
-        return;
-      }
-
-      final maxStaffAllowed = appState.maxStaff;
-      if (staffList.length >= maxStaffAllowed) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Staff limit reached (${staffList.length}/$maxStaffAllowed). Upgrade your plan to add more staff.'),
-            backgroundColor: AppColors.error,
-          ),
+              : 'Free / local mode allows ${PlanTier.free.maxStaff} staff member. Upgrade to add more staff.',
         );
         return;
       }
@@ -118,7 +106,6 @@ class _StaffFormSheetState extends ConsumerState<StaffFormSheet> {
           batchIds: List.from(_selectedBatchIds),
         );
         await ref.read(staffProvider.notifier).updateStaff(updated);
-        await appState.updateStaff(updated);
       } else {
         final newStaff = StaffModel(
           id: 'st_${DateTime.now().millisecondsSinceEpoch}',
@@ -131,25 +118,23 @@ class _StaffFormSheetState extends ConsumerState<StaffFormSheet> {
           createdAt: DateTime.now(),
         );
         await ref.read(staffProvider.notifier).addStaff(newStaff);
-        await appState.addStaff(newStaff);
       }
 
       if (mounted) {
+        final hostContext = Navigator.of(context).context;
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isEditing ? 'Staff updated successfully' : 'Staff member enrolled successfully'),
-          ),
-        );
+        if (hostContext.mounted) {
+          await AppDialogs.showSuccess(
+            hostContext,
+            isEditing
+                ? 'Staff updated successfully.'
+                : 'Staff member enrolled successfully.',
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save staff member: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        await AppDialogs.showError(context, 'Failed to save staff member: $e');
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);

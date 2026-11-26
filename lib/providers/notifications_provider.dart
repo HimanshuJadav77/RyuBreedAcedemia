@@ -17,11 +17,29 @@ class NotificationsNotifier extends AsyncNotifier<List<NotificationModel>> {
       scheduledAt: e['scheduledAt'] != null ? DateTime.fromMillisecondsSinceEpoch(e['scheduledAt'] as int) : null,
       isRead: (e['isRead'] ?? 0) == 1,
       createdAt: DateTime.fromMillisecondsSinceEpoch(e['createdAt'] ?? 0),
-      readBy: e['readBy'] != null
-          ? Map<String, DateTime>.from(
-              (e['readBy'] as Map).map((k, v) => MapEntry(k, DateTime.fromMillisecondsSinceEpoch(v as int))))
-          : {},
+      readBy: _parseReadBy(e['readBy']),
     )).toList();
+  }
+
+  static Map<String, DateTime> _parseReadBy(dynamic raw) {
+    if (raw == null) return {};
+    try {
+      final map = raw is String
+          ? (raw.trim().isEmpty ? <String, dynamic>{} : jsonDecode(raw) as Map<String, dynamic>)
+          : raw is Map
+              ? raw
+              : null;
+      if (map == null) return {};
+      final result = <String, DateTime>{};
+      map.forEach((k, v) {
+        if (v is num) {
+          result[k.toString()] = DateTime.fromMillisecondsSinceEpoch(v.toInt());
+        }
+      });
+      return result;
+    } catch (_) {
+      return {};
+    }
   }
 
   Future<void> refresh() async {
@@ -68,11 +86,16 @@ class NotificationsNotifier extends AsyncNotifier<List<NotificationModel>> {
     }, 'id', notification.id);
   }
 
-  Future<void> deleteNotification(String id) async {
+  Future<void> deleteNotification(String id, {String? instituteId}) async {
     final current = state.valueOrNull ?? [];
     current.removeWhere((n) => n.id == id);
     state = AsyncValue.data(List.from(current));
-    await SQLiteService().delete('Notifications', 'id', id);
+    await SQLiteService().deleteWithSyncTombstone(
+      'Notifications',
+      'id',
+      id,
+      instituteId: instituteId,
+    );
   }
 
   Future<void> markAsRead(String notificationId, String studentId) async {

@@ -2,19 +2,14 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:intl/intl.dart';
 import '../database/sqlite_service.dart';
 import '../core/subscription/subscription_service.dart';
 import '../core/subscription/subscription_model.dart';
 import '../core/security/app_logger.dart';
 
-enum SyncStatus {
-  success,
-  partial,
-  alreadyUpToDate,
-  offline,
-  error,
-}
+enum SyncStatus { success, partial, alreadyUpToDate, offline, error }
 
 /// Detailed outcome for a single table synchronization (push and pull).
 class TableSyncOutcome {
@@ -58,8 +53,10 @@ class SyncResult {
     this.tombstoneError,
   });
 
-  bool get isSuccess => status == SyncStatus.success || status == SyncStatus.alreadyUpToDate;
-  bool get hasFailures => status == SyncStatus.error || status == SyncStatus.partial;
+  bool get isSuccess =>
+      status == SyncStatus.success || status == SyncStatus.alreadyUpToDate;
+  bool get hasFailures =>
+      status == SyncStatus.error || status == SyncStatus.partial;
 }
 
 /// Bidirectional Synchronization Engine for RyuBreed Academia.
@@ -81,7 +78,8 @@ class SyncManager {
   bool _bypassAuthForTesting = false;
 
   SQLiteService get _dbService => _customDb ?? SQLiteService();
-  FirebaseFirestore get _firestore => _customFirestore ?? FirebaseFirestore.instance;
+  FirebaseFirestore get _firestore =>
+      _customFirestore ?? FirebaseFirestore.instance;
 
   @visibleForTesting
   void setDependenciesForTesting({
@@ -94,8 +92,109 @@ class SyncManager {
     _bypassAuthForTesting = bypassAuthForTesting;
   }
 
+  static const List<String> _syncedSettingsKeys = [
+    'staff_directory',
+    'institute_timetable',
+    'institute_holidays',
+  ];
+
+  Future<bool> _hasDirtySettings(String instituteId) async {
+    for (final baseKey in _syncedSettingsKeys) {
+      final dirty = await _dbService.getSetting(
+        '${baseKey}_dirty_$instituteId',
+      );
+      if (dirty == '1') return true;
+    }
+    return false;
+  }
+
+  Future<void> _pushSyncedSettings(String instituteId) async {
+    for (final baseKey in _syncedSettingsKeys) {
+      try {
+        final dirty = await _dbService.getSetting(
+          '${baseKey}_dirty_$instituteId',
+        );
+        if (dirty != '1') continue;
+        final scopedKey = '${baseKey}_$instituteId';
+        final val =
+            await _dbService.getSetting(scopedKey) ??
+            await _dbService.getSetting(baseKey);
+        if (val == null) continue;
+        final tsStr = await _dbService.getSetting(
+          '${baseKey}_${instituteId}_lastModified',
+        );
+        final localTs =
+            int.tryParse(tsStr ?? '') ?? DateTime.now().millisecondsSinceEpoch;
+        await _firestore
+            .collection('institutes')
+            .doc(instituteId)
+            .collection('settings')
+            .doc(baseKey)
+            .set({
+              'value': val,
+              'lastModified': localTs,
+              'instituteId': instituteId,
+            }, SetOptions(merge: true))
+            .timeout(const Duration(seconds: 12));
+        await _dbService.setSetting('${baseKey}_dirty_$instituteId', '0');
+      } catch (e) {
+        AppLogger.warning(
+          'Notice pushing setting $baseKey for $instituteId: $e',
+        );
+      }
+    }
+  }
+
+  Future<void> _pullSyncedSettings(String instituteId) async {
+    for (final baseKey in _syncedSettingsKeys) {
+      try {
+        final doc = await _firestore
+            .collection('institutes')
+            .doc(instituteId)
+            .collection('settings')
+            .doc(baseKey)
+            .get()
+            .timeout(const Duration(seconds: 12));
+        if (!doc.exists) continue;
+        final data = doc.data();
+        if (data == null || data['value'] == null) continue;
+        final remoteVal = data['value'].toString();
+        final rawTs = data['lastModified'] ?? data['lastUpdated'];
+        final remoteTs = rawTs is Timestamp
+            ? rawTs.millisecondsSinceEpoch
+            : (rawTs is num ? rawTs.toInt() : 0);
+        final isDirty =
+            (await _dbService.getSetting('${baseKey}_dirty_$instituteId')) ==
+            '1';
+        final localTsStr = await _dbService.getSetting(
+          '${baseKey}_${instituteId}_lastModified',
+        );
+        final localTs = int.tryParse(localTsStr ?? '0') ?? 0;
+        if (!isDirty || remoteTs > localTs) {
+          await _dbService.setSetting('${baseKey}_$instituteId', remoteVal);
+          await _dbService.setSetting(
+            '${baseKey}_${instituteId}_lastModified',
+            remoteTs.toString(),
+          );
+          await _dbService.setSetting('${baseKey}_dirty_$instituteId', '0');
+        }
+      } catch (e) {
+        AppLogger.warning(
+          'Notice pulling setting $baseKey for $instituteId: $e',
+        );
+      }
+    }
+  }
+
+  static const String autoBackupSettingKey = 'auto_cloud_backup_enabled';
+
   bool _isSyncing = false;
   Timer? _nightlySyncTimer;
+  Timer? _autoBackupDebounceTimer;
+  StreamSubscription<String>? _localDataSub;
+  String? _autoBackupInstituteId;
+  void Function(SyncResult result)? _onAutoSyncCompleted;
+  Duration _autoBackupDebounce = const Duration(seconds: 6);
 
   bool get isSyncing => _isSyncing;
 
@@ -109,9 +208,17 @@ class SyncManager {
     {'table': 'Students', 'collection': 'students', 'pk': 'id'},
     {'table': 'FeeStructures', 'collection': 'feeStructures', 'pk': 'id'},
     {'table': 'FeePayments', 'collection': 'feePayments', 'pk': 'id'},
-    {'table': 'AttendanceRecords', 'collection': 'attendanceRecords', 'pk': 'id'},
+    {
+      'table': 'AttendanceRecords',
+      'collection': 'attendanceRecords',
+      'pk': 'id',
+    },
     {'table': 'Homework', 'collection': 'homeworks', 'pk': 'id'},
-    {'table': 'HomeworkSubmissions', 'collection': 'homeworkSubmissions', 'pk': 'id'},
+    {
+      'table': 'HomeworkSubmissions',
+      'collection': 'homeworkSubmissions',
+      'pk': 'id',
+    },
     {'table': 'Tests', 'collection': 'tests', 'pk': 'id'},
     {'table': 'Notices', 'collection': 'notices', 'pk': 'id'},
     {'table': 'StudyMaterials', 'collection': 'studyMaterials', 'pk': 'id'},
@@ -129,7 +236,8 @@ class SyncManager {
     final sanitized = Map<String, dynamic>.from(raw);
     for (final entry in sanitized.entries.toList()) {
       if (entry.value is Timestamp) {
-        sanitized[entry.key] = (entry.value as Timestamp).millisecondsSinceEpoch;
+        sanitized[entry.key] =
+            (entry.value as Timestamp).millisecondsSinceEpoch;
       }
     }
     return sanitized;
@@ -139,10 +247,16 @@ class SyncManager {
   /// True ONLY if last successful sync was performed today AND zero unsynced records exist.
   Future<bool> shouldSkipDailySync(String instituteId) async {
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final lastSyncDate = await _dbService.getSetting('last_successful_sync_date_$instituteId');
-    final unsyncedCount = await _dbService.getUnsyncedCountAllTables(allSyncableTables);
+    final lastSyncDate = await _dbService.getSetting(
+      'last_successful_sync_date_$instituteId',
+    );
+    final unsyncedCount = await _dbService.getUnsyncedCountAllTables(
+      allSyncableTables,
+      instituteId: instituteId,
+    );
+    final dirtySettings = await _hasDirtySettings(instituteId);
 
-    if (lastSyncDate == today && unsyncedCount == 0) {
+    if (lastSyncDate == today && unsyncedCount == 0 && !dirtySettings) {
       return true;
     }
     return false;
@@ -150,7 +264,10 @@ class SyncManager {
 
   /// Full bidirectional synchronization entry point.
   /// Set [force] to true to bypass daily sync skip check.
-  Future<SyncResult> performSync(String instituteId, {bool force = false}) async {
+  Future<SyncResult> performSync(
+    String instituteId, {
+    bool force = false,
+  }) async {
     if (instituteId.isEmpty) {
       return const SyncResult(
         status: SyncStatus.error,
@@ -172,7 +289,9 @@ class SyncManager {
     if (!force) {
       final canSkip = await shouldSkipDailySync(instituteId);
       if (canSkip) {
-        AppLogger.info('Daily sync skipped: Already synced today with 0 pending local changes.');
+        AppLogger.info(
+          'Daily sync skipped: Already synced today with 0 pending local changes.',
+        );
         return const SyncResult(
           status: SyncStatus.alreadyUpToDate,
           message: 'Already up to date. No pending changes.',
@@ -182,12 +301,16 @@ class SyncManager {
 
     // Auth check: verify valid Firebase session before attempting remote network calls
     if (!_bypassAuthForTesting) {
-      final currentUser = FirebaseAuth.instance.currentUser;
+      final currentUser =
+          Firebase.apps.isNotEmpty ? FirebaseAuth.instance.currentUser : null;
       if (currentUser == null) {
-        AppLogger.info('Sync notice: No active Firebase Auth session. Local SQLite is active.');
+        AppLogger.info(
+          'Sync notice: No active Firebase Auth session. Local SQLite is active.',
+        );
         return const SyncResult(
           status: SyncStatus.offline,
-          message: 'Cloud sync requires an active login session. Changes saved locally in SQLite.',
+          message:
+              'Cloud sync requires an active login session. Changes saved locally in SQLite.',
         );
       }
     }
@@ -195,10 +318,13 @@ class SyncManager {
     // Entitlement check: Cloud sync requires active subscription or trial
     final sub = SubscriptionService.instance.current;
     if (!sub.canAccess(FeatureKey.cloudSync)) {
-      AppLogger.info('Sync notice: Cloud sync is disabled (unsubscribed / expired). SQLite local storage is active.');
+      AppLogger.info(
+        'Sync notice: Cloud sync is disabled (unsubscribed / expired). SQLite local storage is active.',
+      );
       return const SyncResult(
         status: SyncStatus.offline,
-        message: 'Cloud sync requires an active Core or Smart subscription or 7-day trial. Local changes remain safely in SQLite.',
+        message:
+            'Cloud sync requires an active Core or Smart subscription or 7-day trial. Local changes remain safely in SQLite.',
       );
     }
 
@@ -224,9 +350,12 @@ class SyncManager {
             .get()
             .timeout(const Duration(seconds: 12));
       } catch (probeError) {
-        AppLogger.info('Cloud probe notice (Firestore unreachable, operating in local mode): $probeError');
+        AppLogger.info(
+          'Cloud probe notice (Firestore unreachable, operating in local mode): $probeError',
+        );
         final err = probeError.toString();
-        final isNotFound = err.contains('NOT_FOUND') ||
+        final isNotFound =
+            err.contains('NOT_FOUND') ||
             err.contains('does not exist') ||
             err.contains('not-found');
         return SyncResult(
@@ -254,7 +383,10 @@ class SyncManager {
           if (unsynced.isNotEmpty) {
             // Process in batches of at most 400 to respect Firestore batch limits (max 500)
             for (var i = 0; i < unsynced.length; i += 400) {
-              final chunk = unsynced.sublist(i, (i + 400 > unsynced.length) ? unsynced.length : i + 400);
+              final chunk = unsynced.sublist(
+                i,
+                (i + 400 > unsynced.length) ? unsynced.length : i + 400,
+              );
               final batch = _firestore.batch();
 
               for (final row in chunk) {
@@ -270,7 +402,9 @@ class SyncManager {
                 final dataToPush = Map<String, dynamic>.from(row);
                 dataToPush.remove('syncStatus');
                 dataToPush['instituteId'] = instituteId;
-                dataToPush['lastModified'] = row['lastModified'] ?? DateTime.now().millisecondsSinceEpoch;
+                dataToPush['lastModified'] =
+                    row['lastModified'] ??
+                    DateTime.now().millisecondsSinceEpoch;
 
                 batch.set(docRef, dataToPush, SetOptions(merge: true));
               }
@@ -292,7 +426,9 @@ class SyncManager {
           pushSuccess = false;
           hasAnyPushFailure = true;
           pushError = tablePushErr.toString();
-          AppLogger.error('Sync failure: Table $table failed to push to cloud: $tablePushErr');
+          AppLogger.error(
+            'Sync failure: Table $table failed to push to cloud: $tablePushErr',
+          );
         }
 
         tableOutcomes[table] = TableSyncOutcome(
@@ -318,7 +454,9 @@ class SyncManager {
           for (var i = 0; i < deletedRecords.length; i += 400) {
             final chunk = deletedRecords.sublist(
               i,
-              (i + 400 > deletedRecords.length) ? deletedRecords.length : i + 400,
+              (i + 400 > deletedRecords.length)
+                  ? deletedRecords.length
+                  : i + 400,
             );
             final deleteBatch = _firestore.batch();
             final processedIds = <int>[];
@@ -359,7 +497,10 @@ class SyncManager {
             // Delete ONLY the successfully committed chunk of tombstones from SQLite
             final db = await _dbService.database;
             if (processedIds.isNotEmpty) {
-              final placeholders = List.filled(processedIds.length, '?').join(',');
+              final placeholders = List.filled(
+                processedIds.length,
+                '?',
+              ).join(',');
               await db.delete(
                 'DeletedRecords',
                 where: 'id IN ($placeholders)',
@@ -371,14 +512,19 @@ class SyncManager {
       } catch (delErr) {
         tombstonesSuccess = false;
         tombstoneError = delErr.toString();
-        AppLogger.error('Sync failure: Failed to commit tombstone deletion batch: $delErr');
+        AppLogger.error(
+          'Sync failure: Failed to commit tombstone deletion batch: $delErr',
+        );
       }
 
       // -------------------------------------------------------------
       // PHASE 2: DOWNLOAD REMOTE CHANGES FROM FIRESTORE TO SQLITE
       // -------------------------------------------------------------
-      final lastSyncTsStr = await _dbService.getSetting('last_sync_timestamp_$instituteId');
+      final lastSyncTsStr = await _dbService.getSetting(
+        'last_sync_timestamp_$instituteId',
+      );
       final lastSyncTs = int.tryParse(lastSyncTsStr ?? '0') ?? 0;
+      final remoteDeletedKeys = <String>{};
 
       for (final mapping in syncTableMappings) {
         final table = mapping['table']!;
@@ -397,10 +543,15 @@ class SyncManager {
 
           // Prevent checkpoint gaps & timestamp collisions: query with isGreaterThanOrEqualTo
           if (lastSyncTs > 0) {
-            query = query.where('lastModified', isGreaterThanOrEqualTo: lastSyncTs);
+            query = query.where(
+              'lastModified',
+              isGreaterThanOrEqualTo: lastSyncTs,
+            );
           }
 
-          final querySnapshot = await query.get().timeout(const Duration(seconds: 15));
+          final querySnapshot = await query.get().timeout(
+            const Duration(seconds: 15),
+          );
 
           for (final doc in querySnapshot.docs) {
             try {
@@ -411,21 +562,47 @@ class SyncManager {
 
               // If remote marks document as deleted, check for conflicts before removing locally
               if (data['isDeleted'] == true) {
-                final remoteDeletedAt = (data['lastModified'] as num?)?.toInt() ?? (data['deletedAt'] as num?)?.toInt() ?? 0;
-                final existing = await _dbService.queryAll(table, where: '$pk = ?', whereArgs: [doc.id]);
+                final remoteDeletedAt =
+                    (data['lastModified'] as num?)?.toInt() ??
+                    (data['deletedAt'] as num?)?.toInt() ??
+                    0;
+                final existing = await _dbService.queryAll(
+                  table,
+                  where: '$pk = ?',
+                  whereArgs: [doc.id],
+                );
                 if (existing.isNotEmpty) {
                   final localRow = existing.first;
-                  final localStatus = (localRow['syncStatus'] as num?)?.toInt() ?? 0;
-                  final localModified = (localRow['lastModified'] as num?)?.toInt() ?? 0;
+                  final localStatus =
+                      (localRow['syncStatus'] as num?)?.toInt() ?? 0;
+                  final localModified =
+                      (localRow['lastModified'] as num?)?.toInt() ?? 0;
                   if (localStatus == 0 && localModified > remoteDeletedAt) {
                     // Local edit happened strictly AFTER remote deletion: local edit wins
-                    AppLogger.info('Conflict: Local edit on ${doc.id} in $table is newer than remote deletion ($localModified > $remoteDeletedAt). Preserving local edit.');
+                    AppLogger.info(
+                      'Conflict: Local edit on ${doc.id} in $table is newer than remote deletion ($localModified > $remoteDeletedAt). Preserving local edit.',
+                    );
                     continue;
                   }
                 }
                 await _dbService.delete(table, pk, doc.id);
+                remoteDeletedKeys.add('$table:${doc.id}');
                 pulledCount++;
                 tablePulled++;
+                continue;
+              }
+
+              // Do not insert child records whose parent was tombstoned remotely in this sync
+              if ((table == 'HomeworkSubmissions' &&
+                      remoteDeletedKeys.contains(
+                        'Homework:${data['homeworkId']}',
+                      )) ||
+                  ((table == 'FeePayments' ||
+                          table == 'AttendanceRecords' ||
+                          table == 'HomeworkSubmissions') &&
+                      remoteDeletedKeys.contains(
+                        'Students:${data['studentId']}',
+                      ))) {
                 continue;
               }
 
@@ -436,7 +613,9 @@ class SyncManager {
                 whereArgs: [table, doc.id, instituteId],
               );
               if (pendingLocalDel.isNotEmpty) {
-                AppLogger.info('Skipping resurrect of $table record ${doc.id} due to pending local deletion.');
+                AppLogger.info(
+                  'Skipping resurrect of $table record ${doc.id} due to pending local deletion.',
+                );
                 continue;
               }
 
@@ -449,14 +628,18 @@ class SyncManager {
               pulledCount++;
               tablePulled++;
             } catch (docErr) {
-              AppLogger.warning('Notice: Error updating local record ${doc.id} in $table: $docErr');
+              AppLogger.warning(
+                'Notice: Error updating local record ${doc.id} in $table: $docErr',
+              );
             }
           }
         } catch (colErr) {
           pullSuccess = false;
           hasAnyPullFailure = true;
           pullError = colErr.toString();
-          AppLogger.error('Sync failure: Failed to download collection $collection: $colErr');
+          AppLogger.error(
+            'Sync failure: Failed to download collection $collection: $colErr',
+          );
         }
 
         final existingOutcome = tableOutcomes[table];
@@ -471,22 +654,37 @@ class SyncManager {
         );
       }
 
+      // Sync institute-scoped Settings documents (Staff Directory, Timetable, Holidays)
+      await _pushSyncedSettings(instituteId);
+      await _pullSyncedSettings(instituteId);
+
       // -------------------------------------------------------------
       // PHASE 3: RECORD SYNC STATE WITH CHECKPOINT INTEGRITY
       // -------------------------------------------------------------
-      final hasFailures = hasAnyPushFailure || !tombstonesSuccess || hasAnyPullFailure;
+      final hasFailures =
+          hasAnyPushFailure || !tombstonesSuccess || hasAnyPullFailure;
 
       if (!hasFailures) {
         // Advance checkpoint ONLY when all operations have completed successfully
         final now = DateTime.now();
         final today = DateFormat('yyyy-MM-dd').format(now);
-        await _dbService.setSetting('last_successful_sync_date_$instituteId', today);
-        await _dbService.setSetting('last_sync_timestamp_$instituteId', syncStartTimeMs.toString());
-        await _logSync(true, 'Bidirectional sync complete: uploaded $pushedCount, downloaded $pulledCount.');
+        await _dbService.setSetting(
+          'last_successful_sync_date_$instituteId',
+          today,
+        );
+        await _dbService.setSetting(
+          'last_sync_timestamp_$instituteId',
+          syncStartTimeMs.toString(),
+        );
+        await _logSync(
+          true,
+          'Bidirectional sync complete: uploaded $pushedCount, downloaded $pulledCount.',
+        );
 
         return SyncResult(
           status: SyncStatus.success,
-          message: 'Sync complete. (Uploaded: $pushedCount, Downloaded: $pulledCount)',
+          message:
+              'Sync complete. (Uploaded: $pushedCount, Downloaded: $pulledCount)',
           recordsPushed: pushedCount,
           recordsPulled: pulledCount,
           tableOutcomes: tableOutcomes,
@@ -500,7 +698,9 @@ class SyncManager {
             .toList();
         final failureDetails = StringBuffer('Sync partially failed.');
         if (failedTables.isNotEmpty) {
-          failureDetails.write(' Tables with errors: ${failedTables.join(', ')}.');
+          failureDetails.write(
+            ' Tables with errors: ${failedTables.join(', ')}.',
+          );
         }
         if (!tombstonesSuccess) {
           failureDetails.write(' Tombstones failed: $tombstoneError.');
@@ -524,16 +724,19 @@ class SyncManager {
       await _logSync(false, e.toString());
 
       final errStr = e.toString();
-      final isDatabaseNotFound = (e is FirebaseException && e.code == 'not-found') ||
+      final isDatabaseNotFound =
+          (e is FirebaseException && e.code == 'not-found') ||
           errStr.contains('NOT_FOUND') ||
           errStr.contains('does not exist') ||
           errStr.contains('Cloud Datastore or Cloud Firestore');
-      final isNetworkError = errStr.contains('network') || errStr.contains('unavailable');
+      final isNetworkError =
+          errStr.contains('network') || errStr.contains('unavailable');
 
       if (isDatabaseNotFound) {
         return SyncResult(
           status: SyncStatus.offline,
-          message: 'Cloud database not initialized for project. Local SQLite storage is active and secure.',
+          message:
+              'Cloud database not initialized for project. Local SQLite storage is active and secure.',
           recordsPushed: pushedCount,
           recordsPulled: pulledCount,
           tableOutcomes: tableOutcomes,
@@ -580,23 +783,36 @@ class SyncManager {
     }
 
     if (!_bypassAuthForTesting) {
-      final currentUser = FirebaseAuth.instance.currentUser;
+      final currentUser =
+          Firebase.apps.isNotEmpty ? FirebaseAuth.instance.currentUser : null;
       if (currentUser == null) {
-        AppLogger.info('Cloud restore skipped: No active Firebase Auth session. Operating in local mode.');
+        AppLogger.info(
+          'Cloud restore skipped: No active Firebase Auth session. Operating in local mode.',
+        );
         return const SyncResult(
           status: SyncStatus.offline,
           message: 'No active cloud session. Local database active.',
         );
       }
+      // Retry pending trial & refresh authoritative subscription state before restoring
+      await SubscriptionService.instance.checkAndRetryPendingTrial(instituteId);
+      if (!SubscriptionService.instance.current.canAccess(
+        FeatureKey.cloudSync,
+      )) {
+        await SubscriptionService.instance.fetchAndVerifyLicense(instituteId);
+      }
     }
 
     _isSyncing = true;
-    AppLogger.info('Fetching all existing data from cloud for institute: $instituteId');
+    AppLogger.info(
+      'Fetching all existing data from cloud for institute: $instituteId',
+    );
     await _dbService.ensureInstituteExists(instituteId);
     int pulledCount = 0;
     int permissionDeniedCount = 0;
     final collectionOutcomes = <String, TableSyncOutcome>{};
     final failedCollections = <String>[];
+    final remoteDeletedKeys = <String>{};
     final restoreStartTimeMs = DateTime.now().millisecondsSinceEpoch;
 
     try {
@@ -608,9 +824,12 @@ class SyncManager {
             .get()
             .timeout(const Duration(seconds: 12));
       } catch (probeError) {
-        AppLogger.info('Cloud restore probe notice (Firestore unreachable, using local data): $probeError');
+        AppLogger.info(
+          'Cloud restore probe notice (Firestore unreachable, using local data): $probeError',
+        );
         final err = probeError.toString();
-        final isNotFound = err.contains('NOT_FOUND') ||
+        final isNotFound =
+            err.contains('NOT_FOUND') ||
             err.contains('does not exist') ||
             err.contains('not-found');
         return SyncResult(
@@ -640,16 +859,36 @@ class SyncManager {
           for (final doc in querySnapshot.docs) {
             try {
               final rawData = doc.data() as Map<String, dynamic>?;
-              if (rawData == null || rawData['isDeleted'] == true) continue;
+              if (rawData == null) continue;
+              if (rawData['isDeleted'] == true) {
+                remoteDeletedKeys.add('$table:${doc.id}');
+                await _dbService.delete(table, pk, doc.id);
+                continue;
+              }
 
               final data = _sanitizeRemoteData(rawData);
+              if ((table == 'HomeworkSubmissions' &&
+                      remoteDeletedKeys.contains(
+                        'Homework:${data['homeworkId']}',
+                      )) ||
+                  ((table == 'FeePayments' ||
+                          table == 'AttendanceRecords' ||
+                          table == 'HomeworkSubmissions') &&
+                      remoteDeletedKeys.contains(
+                        'Students:${data['studentId']}',
+                      ))) {
+                continue;
+              }
+
               data[pk] = doc.id;
               data['instituteId'] = instituteId;
               await _dbService.insertOrUpdateFromRemote(table, data, pk);
               pulledCount++;
               colPulled++;
             } catch (docErr) {
-              AppLogger.warning('Notice: Error restoring doc ${doc.id} in $table: $docErr');
+              AppLogger.warning(
+                'Notice: Error restoring doc ${doc.id} in $table: $docErr',
+              );
             }
           }
         } catch (colErr) {
@@ -657,10 +896,13 @@ class SyncManager {
           colError = colErr.toString();
           failedCollections.add(collection);
           final errStr = colErr.toString();
-          if (errStr.contains('permission-denied') || errStr.contains('PERMISSION_DENIED')) {
+          if (errStr.contains('permission-denied') ||
+              errStr.contains('PERMISSION_DENIED')) {
             permissionDeniedCount++;
           }
-          AppLogger.error('Cloud restore failure: Collection $collection failed: $colErr');
+          AppLogger.error(
+            'Cloud restore failure: Collection $collection failed: $colErr',
+          );
         }
 
         collectionOutcomes[table] = TableSyncOutcome(
@@ -680,23 +922,49 @@ class SyncManager {
             .timeout(const Duration(seconds: 10));
         final profileData = profileDoc.data();
         if (profileData != null) {
-          if (profileData['name'] != null && profileData['name'].toString().isNotEmpty) {
-            await _dbService.setSetting('institute_name_$instituteId', profileData['name'].toString());
+          if (profileData['name'] != null &&
+              profileData['name'].toString().isNotEmpty) {
+            await _dbService.setSetting(
+              'institute_name_$instituteId',
+              profileData['name'].toString(),
+            );
           }
           if (profileData['planTier'] != null) {
-            await _dbService.setSetting('sub_tier_$instituteId', profileData['planTier'].toString());
+            await _dbService.setSetting(
+              'sub_tier_$instituteId',
+              profileData['planTier'].toString(),
+            );
           }
         }
       } catch (_) {}
 
+      await _pullSyncedSettings(instituteId);
+
       if (failedCollections.isNotEmpty) {
         // DO NOT advance checkpoints if ANY required collection failed!
-        await _logSync(false, 'Incomplete cloud restore: Collections ${failedCollections.join(', ')} failed.');
+        await _logSync(
+          false,
+          'Incomplete cloud restore: Collections ${failedCollections.join(', ')} failed.',
+        );
         final isAllDenied = permissionDeniedCount == syncTableMappings.length;
+        String deniedMessage =
+            'Cloud access restricted. Verify you are logged into the institute account that owns these records and that your subscription is active.';
+        if (isAllDenied && !_bypassAuthForTesting) {
+          final currentUid = FirebaseAuth.instance.currentUser?.uid;
+          if (currentUid != null && currentUid != instituteId) {
+            deniedMessage =
+                'Cloud access restricted: signed-in account does not match institute $instituteId.';
+          } else if (!SubscriptionService.instance.current.canAccess(
+            FeatureKey.cloudSync,
+          )) {
+            deniedMessage =
+                'Cloud access restricted: an active Core/Smart subscription or 7-day trial is required to restore cloud records. Start your trial or upgrade in Settings, then retry restore.';
+          }
+        }
         return SyncResult(
           status: isAllDenied ? SyncStatus.error : SyncStatus.partial,
           message: isAllDenied
-              ? 'Cloud access restricted. Verify you are logged into the institute account that owns these records and that your subscription is active.'
+              ? deniedMessage
               : 'Cloud restore incomplete. Collections failed: ${failedCollections.join(', ')}. Checkpoint not advanced to permit retry.',
           recordsPulled: pulledCount,
           tableOutcomes: collectionOutcomes,
@@ -706,9 +974,18 @@ class SyncManager {
       // ONLY advance checkpoints when ALL 13 collections succeeded
       final now = DateTime.now();
       final today = DateFormat('yyyy-MM-dd').format(now);
-      await _dbService.setSetting('last_successful_sync_date_$instituteId', today);
-      await _dbService.setSetting('last_sync_timestamp_$instituteId', restoreStartTimeMs.toString());
-      await _logSync(true, 'Initial cloud data restore complete. Pulled $pulledCount records across all 13 collections.');
+      await _dbService.setSetting(
+        'last_successful_sync_date_$instituteId',
+        today,
+      );
+      await _dbService.setSetting(
+        'last_sync_timestamp_$instituteId',
+        restoreStartTimeMs.toString(),
+      );
+      await _logSync(
+        true,
+        'Initial cloud data restore complete. Pulled $pulledCount records across all 13 collections.',
+      );
 
       return SyncResult(
         status: SyncStatus.success,
@@ -721,7 +998,8 @@ class SyncManager {
     } catch (e) {
       AppLogger.error('Cloud data restore error: $e');
       final errStr = e.toString();
-      final isDatabaseNotFound = (e is FirebaseException && e.code == 'not-found') ||
+      final isDatabaseNotFound =
+          (e is FirebaseException && e.code == 'not-found') ||
           errStr.contains('NOT_FOUND') ||
           errStr.contains('does not exist') ||
           errStr.contains('Cloud Datastore or Cloud Firestore');
@@ -729,7 +1007,8 @@ class SyncManager {
       if (isDatabaseNotFound) {
         return const SyncResult(
           status: SyncStatus.offline,
-          message: 'Cloud database not initialized for project. Local SQLite is active.',
+          message:
+              'Cloud database not initialized for project. Local SQLite is active.',
         );
       }
 
@@ -748,11 +1027,99 @@ class SyncManager {
   Future<SyncResult?> checkAndSyncOnResume(String instituteId) async {
     if (instituteId.isEmpty) return null;
     await SubscriptionService.instance.checkAndRetryPendingTrial(instituteId);
-    final unsynced = await _dbService.getUnsyncedCountAllTables(allSyncableTables);
-    if (unsynced > 0) {
+    final unsynced = await _dbService.getUnsyncedCountAllTables(
+      allSyncableTables,
+      instituteId: instituteId,
+    );
+    final dirtySettings = await _hasDirtySettings(instituteId);
+    if (unsynced > 0 || dirtySettings) {
       return await performSync(instituteId);
     }
     return null;
+  }
+
+  Future<bool> isAutoBackupEnabled() async {
+    try {
+      final raw = await _dbService.getSetting(autoBackupSettingKey);
+      return raw == null || raw != 'false';
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> setAutoBackupEnabled(bool enabled) async {
+    await _dbService.setSetting(
+      autoBackupSettingKey,
+      enabled ? 'true' : 'false',
+    );
+    if (!enabled) {
+      _autoBackupDebounceTimer?.cancel();
+      _autoBackupDebounceTimer = null;
+    }
+  }
+
+  bool _canScheduleAutoBackup(String instituteId) {
+    if (instituteId.isEmpty || instituteId.startsWith('mock-')) {
+      return false;
+    }
+    if (_bypassAuthForTesting) return true;
+    if (Firebase.apps.isEmpty) return false;
+    return FirebaseAuth.instance.currentUser != null;
+  }
+
+  /// Subscribes to local SQLite mutations for [instituteId] and triggers a
+  /// debounced automatic cloud backup when records change.
+  void startAutoSyncListener(
+    String instituteId, {
+    void Function(SyncResult result)? onAutoSyncCompleted,
+    Duration debounce = const Duration(seconds: 6),
+  }) {
+    _autoBackupInstituteId = instituteId;
+    _onAutoSyncCompleted = onAutoSyncCompleted;
+    _autoBackupDebounce = debounce;
+    _localDataSub?.cancel();
+    _localDataSub = _dbService.onLocalDataChanged.listen((_) {
+      scheduleAutoBackup(instituteId);
+    });
+  }
+
+  void stopAutoSyncListener() {
+    _localDataSub?.cancel();
+    _localDataSub = null;
+    _autoBackupDebounceTimer?.cancel();
+    _autoBackupDebounceTimer = null;
+    _autoBackupInstituteId = null;
+    _onAutoSyncCompleted = null;
+  }
+
+  void scheduleAutoBackup([String? instituteIdOverride]) {
+    final targetId = instituteIdOverride ?? _autoBackupInstituteId ?? '';
+    if (!_canScheduleAutoBackup(targetId)) return;
+
+    _autoBackupDebounceTimer?.cancel();
+    _autoBackupDebounceTimer = Timer(_autoBackupDebounce, () {
+      runAutoBackupNow(targetId);
+    });
+  }
+
+  /// Executes an automatic background backup immediately when enabled,
+  /// authenticated, and covered by an active cloud-sync subscription.
+  Future<SyncResult?> runAutoBackupNow(String instituteId) async {
+    if (!_canScheduleAutoBackup(instituteId)) return null;
+    if (_isSyncing) return null;
+    if (!await isAutoBackupEnabled()) return null;
+    if (!SubscriptionService.instance.canAccess(FeatureKey.cloudSync)) {
+      return null;
+    }
+
+    try {
+      final result = await performSync(instituteId);
+      _onAutoSyncCompleted?.call(result);
+      return result;
+    } catch (e) {
+      AppLogger.info('Automatic background backup skipped: $e');
+      return null;
+    }
   }
 
   void setupNightlySync({required String instituteId}) {
@@ -761,6 +1128,7 @@ class SyncManager {
 
   void dispose() {
     _nightlySyncTimer?.cancel();
+    stopAutoSyncListener();
   }
 
   Future<void> _logSync(bool success, String details) async {

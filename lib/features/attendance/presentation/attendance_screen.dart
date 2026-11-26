@@ -8,6 +8,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../batches/presentation/batch_form_sheet.dart';
 import '../../students/presentation/student_form_sheet.dart';
 import 'absence_notification_sheet.dart';
@@ -80,7 +81,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
             : 'General Batch');
 
     final record = AttendanceRecordModel(
-      id: 'ATT_${student.id}_${_dateKey}_${DateTime.now().millisecondsSinceEpoch}',
+      id: 'ATT_${student.id}_$_dateKey',
       studentId: student.id,
       studentName: student.name,
       batch: studentBatch,
@@ -99,11 +100,9 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
       ref.invalidate(studentsProvider);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save status for ${student.name}: $e'),
-            backgroundColor: AppColors.error,
-          ),
+        await AppDialogs.showError(
+          context,
+          'Failed to save status for ${student.name}: $e',
         );
       }
     }
@@ -118,27 +117,15 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
       final batchLabel = (_selectedBatch == null || _selectedBatch == 'All Batches')
           ? 'all enrolled students'
           : 'all students in $_selectedBatch';
-      final confirm = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Mark All Present?'),
-          content: Text(
-            'This will mark all ${batchStudents.length} $batchLabel as Present for ${DateFormat("dd MMM yyyy").format(_selectedDate)}.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Confirm'),
-            ),
-          ],
-        ),
+      final confirm = await AppDialogs.showConfirm(
+        context,
+        title: 'Mark All Present?',
+        message:
+            'Mark all ${batchStudents.length} $batchLabel as Present for ${DateFormat("dd MMM yyyy").format(_selectedDate)}?',
+        confirmLabel: 'Confirm',
       );
 
-      if (confirm != true) return;
+      if (!confirm || !mounted) return;
     }
 
     setState(() {
@@ -158,7 +145,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
               : 'General Batch');
 
       return AttendanceRecordModel(
-        id: 'ATT_${s.id}_${_dateKey}_${now.millisecondsSinceEpoch}',
+        id: 'ATT_${s.id}_$_dateKey',
         studentId: s.id,
         studentName: s.name,
         batch: studentBatch,
@@ -177,20 +164,17 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
       ref.invalidate(studentsProvider);
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Marked all ${batchStudents.length} students as Present'),
-            behavior: SnackBarBehavior.floating,
-          ),
+        await AppDialogs.showSuccess(
+          context,
+          'Marked all ${batchStudents.length} students as Present.',
+          title: 'Attendance Saved',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save attendance: $e'),
-            backgroundColor: AppColors.error,
-          ),
+        await AppDialogs.showError(
+          context,
+          'Failed to save attendance: $e',
         );
       }
     } finally {

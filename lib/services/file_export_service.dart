@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
@@ -5,13 +6,33 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../core/security/app_logger.dart';
 
-/// Cross-platform file saver and exporter.
+enum FileExportOutcome { saved, shared, cancelled }
+
+class FileSaveResult {
+  final FileExportOutcome outcome;
+  final String? path;
+
+  const FileSaveResult({required this.outcome, this.path});
+
+  bool get isSuccess => outcome != FileExportOutcome.cancelled;
+  bool get isCancelled => outcome == FileExportOutcome.cancelled;
+}
+
+/// Cross-platform file saver, importer, and exporter.
 /// Automatically handles:
-/// - Mobile (Android/iOS): Saves to app temp storage, attempts save to Downloads on Android, opens system share sheet.
 /// - Desktop (Windows/macOS/Linux): Opens native Save File dialog via file_selector.
-/// - Web: Initiates direct browser download.
+/// - Mobile (Android/iOS): Attempts folder/file location selection via file_selector first,
+///   with clean save/share fallback when the OS does not expose a native save picker.
+/// - Web: Initiates save location / direct browser download.
 class FileExportService {
   FileExportService._();
+
+  @visibleForTesting
+  static Future<FileSaveResult> Function(String jsonContent, String filename)?
+      saveJsonOverrideForTesting;
+
+  @visibleForTesting
+  static Future<String?> Function()? pickJsonOverrideForTesting;
 
   static Future<bool> saveOrShareFile({
     required List<int> bytes,
@@ -87,5 +108,113 @@ class FileExportService {
       debugPrintStack(stackTrace: stack);
       rethrow;
     }
+  }
+
+  /// Exports JSON content while allowing the user to pick the save location.
+  static Future<FileSaveResult> saveJsonWithLocationPicker({
+    required String jsonContent,
+    required String suggestedFilename,
+  }) async {
+    if (saveJsonOverrideForTesting != null) {
+      return saveJsonOverrideForTesting!(jsonContent, suggestedFilename);
+    }
+
+    final bytes = Uint8List.fromList(utf8.encode(jsonContent));
+    const jsonGroup = XTypeGroup(
+      label: 'JSON Backup',
+      extensions: ['json'],
+      mimeTypes: ['application/json'],
+    );
+
+    if (kIsWeb) {
+      final location = await getSaveLocation(
+        suggestedName: suggestedFilename,
+        acceptedTypeGroups: [jsonGroup],
+      );
+      if (location == null) {
+        // Browsers generally download via saveTo(filename)
+        final xFile = XFile.fromData(
+          bytes,
+          name: suggestedFilename,
+          mimeType: 'application/json',
+        );
+        await xFile.saveTo(suggestedFilename);
+        return FileSaveResult(outcome: FileExportOutcome.saved, path: suggestedFilename);
+      }
+      final xFile = XFile.fromData(
+        bytes,
+        name: suggestedFilename,
+        mimeType: 'application/json',
+      );
+      await xFile.saveTo(location.path);
+      return FileSaveResult(outcome: FileExportOutcome.saved, path: location.path);
+    }
+
+    // Try native Save File dialog first (Desktop + platforms supporting getSaveLocation)
+    try {
+      final saveLocation = await getSaveLocation(
+        suggestedName: suggestedFilename,
+        acceptedTypeGroups: [jsonGroup],
+      );
+      if (saveLocation == null) {
+        return const FileSaveResult(outcome: FileExportOutcome.cancelled);
+      }
+      final file = File(saveLocation.path);
+      await file.writeAsBytes(bytes, flush: true);
+      return FileSaveResult(outcome: FileExportOutcome.saved, path: saveLocation.path);
+    } on UnimplementedError {
+      // Mobile platforms that only expose folder selection instead of Save File dialog
+    } catch (e) {
+      AppLogger.info('getSaveLocation fallback triggered: $e');
+    }
+
+    // Attempt directory picker so user can still choose save folder (Android SAF / iOS)
+    try {
+      final dirPath = await getDirectoryPath(confirmButtonText: 'Save Here');
+      if (dirPath == null || dirPath.isEmpty) {
+        return const FileSaveResult(outcome: FileExportOutcome.cancelled);
+      }
+      final separator = Platform.pathSeparator;
+      final cleanDir = dirPath.endsWith(separator)
+          ? dirPath.substring(0, dirPath.length - 1)
+          : dirPath;
+      final targetPath = '$cleanDir$separator$suggestedFilename';
+      await File(targetPath).writeAsBytes(bytes, flush: true);
+      return FileSaveResult(outcome: FileExportOutcome.saved, path: targetPath);
+    } on UnimplementedError {
+      // Fallback to share sheet if directory picker is unsupported on this OS version
+    } catch (e) {
+      AppLogger.info('getDirectoryPath fallback triggered: $e');
+    }
+
+    final shared = await saveOrShareFile(
+      bytes: bytes,
+      filename: suggestedFilename,
+      mimeType: 'application/json',
+      shareSubject: 'RyuBreed Academia Database Backup',
+    );
+    return FileSaveResult(
+      outcome: shared ? FileExportOutcome.shared : FileExportOutcome.cancelled,
+    );
+  }
+
+  /// Opens a file picker for selecting a JSON backup file and returns its text content.
+  /// Returns `null` if the user cancels the picker.
+  static Future<String?> pickJsonFileContent() async {
+    if (pickJsonOverrideForTesting != null) {
+      return pickJsonOverrideForTesting!();
+    }
+
+    const typeGroups = [
+      XTypeGroup(
+        label: 'JSON Backup Files',
+        extensions: ['json', 'txt'],
+        mimeTypes: ['application/json', 'text/plain'],
+      ),
+    ];
+
+    final file = await openFile(acceptedTypeGroups: typeGroups);
+    if (file == null) return null;
+    return await file.readAsString();
   }
 }

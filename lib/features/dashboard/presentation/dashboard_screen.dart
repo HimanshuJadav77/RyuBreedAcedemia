@@ -5,6 +5,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
+import '../../../core/ui/swipe_conflict_blocker.dart';
 
 /// Clean Material 3 Dashboard Screen.
 /// Connects directly to verified Riverpod providers and SQLite state.
@@ -48,9 +49,9 @@ class DashboardScreen extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
           children: [
-            // Welcome & Operational Subtitle
+            // Overview Heading
             Text(
-              'Operational Overview',
+              'Overview',
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w700,
@@ -58,15 +59,7 @@ class DashboardScreen extends ConsumerWidget {
                 letterSpacing: -0.3,
               ),
             ),
-            const SizedBox(height: 4),
-            Text(
-              'Real-time classroom activity and institute statistics',
-              style: TextStyle(
-                fontSize: 13,
-                color: textSecondary,
-              ),
-            ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
 
             // 4 Compact Operational Metric Cards (2x2 Grid)
             _buildMetricGrid(
@@ -86,9 +79,9 @@ class DashboardScreen extends ConsumerWidget {
 
             const SizedBox(height: 24),
 
-            // Quick Actions Section
+            // Actions Section
             Text(
-              'Quick Actions',
+              'Actions',
               style: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w600,
@@ -313,6 +306,8 @@ class DashboardScreen extends ConsumerWidget {
       borderColor: borderColor,
       textPrimary: textPrimary,
       textSecondary: textSecondary,
+      isDark: isDark,
+      useGradientTint: true,
       onTap: () => onNavigateTab?.call(1),
     );
 
@@ -325,6 +320,7 @@ class DashboardScreen extends ConsumerWidget {
       borderColor: borderColor,
       textPrimary: textPrimary,
       textSecondary: textSecondary,
+      isDark: isDark,
       onTap: () => onNavigateTab?.call(2),
     );
 
@@ -337,6 +333,7 @@ class DashboardScreen extends ConsumerWidget {
       borderColor: borderColor,
       textPrimary: textPrimary,
       textSecondary: textSecondary,
+      isDark: isDark,
       onTap: () => onNavigateTab?.call(3),
     );
 
@@ -349,6 +346,8 @@ class DashboardScreen extends ConsumerWidget {
       borderColor: borderColor,
       textPrimary: textPrimary,
       textSecondary: textSecondary,
+      isDark: isDark,
+      useGradientTint: true,
       onTap: () => onNavigateTab?.call(4),
     );
 
@@ -396,18 +395,23 @@ class DashboardScreen extends ConsumerWidget {
     required Color borderColor,
     required Color textPrimary,
     required Color textSecondary,
+    required bool isDark,
+    bool useGradientTint = false,
     required VoidCallback onTap,
   }) {
+    final decoration = useGradientTint
+        ? AppTheme.softGradientCardDecoration(isDark, borderRadius: 12)
+        : BoxDecoration(
+            color: surfaceColor,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: borderColor, width: 1),
+          );
+
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
-      child: Card(
-        color: surfaceColor,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: borderColor, width: 1),
-        ),
+      child: Container(
+        decoration: decoration,
         child: Padding(
           padding: const EdgeInsets.all(14.0),
           child: Column(
@@ -465,39 +469,41 @@ class DashboardScreen extends ConsumerWidget {
   }
 
   Widget _buildQuickActionsRow(BuildContext context, bool isDark, Color borderColor) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      physics: const BouncingScrollPhysics(),
-      child: Row(
-        children: [
-          _buildActionChip(
-            label: 'Mark Attendance',
-            icon: Icons.checklist_rounded,
-            onTap: () => onNavigateTab?.call(3),
-            borderColor: borderColor,
-          ),
-          const SizedBox(width: 8),
-          _buildActionChip(
-            label: 'Collect Fee',
-            icon: Icons.currency_rupee_rounded,
-            onTap: () => onNavigateTab?.call(4),
-            borderColor: borderColor,
-          ),
-          const SizedBox(width: 8),
-          _buildActionChip(
-            label: 'Add Student',
-            icon: Icons.person_add_outlined,
-            onTap: () => onNavigateTab?.call(1),
-            borderColor: borderColor,
-          ),
-          const SizedBox(width: 8),
-          _buildActionChip(
-            label: 'Add Batch',
-            icon: Icons.create_new_folder_outlined,
-            onTap: () => onNavigateTab?.call(2),
-            borderColor: borderColor,
-          ),
-        ],
+    return HorizontalScrollShield(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        child: Row(
+          children: [
+            _buildActionChip(
+              label: 'Mark Attendance',
+              icon: Icons.checklist_rounded,
+              onTap: () => onNavigateTab?.call(3),
+              borderColor: borderColor,
+            ),
+            const SizedBox(width: 8),
+            _buildActionChip(
+              label: 'Collect Fee',
+              icon: Icons.currency_rupee_rounded,
+              onTap: () => onNavigateTab?.call(4),
+              borderColor: borderColor,
+            ),
+            const SizedBox(width: 8),
+            _buildActionChip(
+              label: 'Add Student',
+              icon: Icons.person_add_outlined,
+              onTap: () => onNavigateTab?.call(1),
+              borderColor: borderColor,
+            ),
+            const SizedBox(width: 8),
+            _buildActionChip(
+              label: 'Add Batch',
+              icon: Icons.create_new_folder_outlined,
+              onTap: () => onNavigateTab?.call(2),
+              borderColor: borderColor,
+            ),
+          ],
+        ),
       ),
     );
   }

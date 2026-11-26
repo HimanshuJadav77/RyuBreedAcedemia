@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
 
@@ -98,11 +99,9 @@ class _TestFormSheetState extends ConsumerState<TestFormSheet> {
     if (!_formKey.currentState!.validate()) return;
 
     if (_selectedBatch == null || _selectedBatch!.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select a batch for this test'),
-          backgroundColor: AppColors.error,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        'Please select a batch for this test.',
       );
       return;
     }
@@ -154,21 +153,20 @@ class _TestFormSheetState extends ConsumerState<TestFormSheet> {
       }
 
       if (mounted) {
+        final hostContext = Navigator.of(context).context;
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isEditing ? 'Test updated successfully' : 'Test scheduled successfully'),
-          ),
-        );
+        if (hostContext.mounted) {
+          await AppDialogs.showSuccess(
+            hostContext,
+            isEditing
+                ? 'Test updated successfully.'
+                : 'Test scheduled successfully.',
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save test: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        await AppDialogs.showError(context, 'Failed to save test: $e');
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);

@@ -114,6 +114,6 @@ class NoticeRepository implements INoticeRepository {
 
   @override
   Future<int> deleteNotice(String id) async {
-    return await _dbService.delete('Notices', 'id', id);
+    return await _dbService.deleteWithSyncTombstone('Notices', 'id', id);
   }
 }

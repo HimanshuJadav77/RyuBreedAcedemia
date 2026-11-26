@@ -1,7 +1,13 @@
+import 'dart:math' as math;
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:responsive_framework/responsive_framework.dart';
+import '../../core/ui/swipe_conflict_blocker.dart';
+import '../../features/profile/presentation/edit_institute_dialog.dart';
+import '../../features/profile/presentation/profile_page.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
 import 'screen_factory.dart';
@@ -11,10 +17,10 @@ import '../../routes/app_routes.dart';
 
 /// Clean Material 3 Root Navigation Shell.
 /// Features:
-/// - Standard Bottom NavigationBar (Home, Students, Batches, Attendance, Fees)
+/// - Floating Material 3 Bottom NavigationBar (Home, Students, Batches, Attendance, Fees)
+/// - Synchronized horizontal swipe navigation preserving page state and avoiding gesture conflicts
 /// - Responsive NavigationRail for Tablet and Desktop
-/// - Standard NavigationDrawer for secondary modules (Academics, Notices, Reports, Staff, Scheduling, Settings)
-/// - AMOLED pure-black dark theme and pure-white light theme
+/// - Standard NavigationDrawer with clickable gradient Institute Header, Title Case groups, and Theme switch
 class AppShell extends ConsumerStatefulWidget {
   final AppState state;
   final int initialIndex;
@@ -31,35 +37,62 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  
+
   // 0: Home (Dashboard), 1: Students, 2: Batches, 3: Attendance, 4: Fees
   // 5+: Drawer modules (Academics, Notices, Reports, Staff, Scheduling, Settings)
   late int _selectedNavIndex = widget.initialIndex;
+  PageController? _pageController;
+  bool _isProgrammaticPageChange = false;
+  bool _pointerHorizontalLock = false;
+  int _activeHorizontalChildren = 0;
+
+  bool get _isHorizontalSwipeLocked =>
+      _pointerHorizontalLock || _activeHorizontalChildren > 0;
 
   @override
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialIndex != widget.initialIndex && _selectedNavIndex != widget.initialIndex) {
+    if (oldWidget.initialIndex != widget.initialIndex &&
+        _selectedNavIndex != widget.initialIndex) {
       setState(() {
         _selectedNavIndex = widget.initialIndex;
       });
+      if (_selectedNavIndex < 5) {
+        _jumpOrRecreatePageController(_selectedNavIndex);
+      }
     }
   }
 
   @override
   void initState() {
     super.initState();
+    _pageController = PageController(
+      initialPage: _selectedNavIndex < 5 ? _selectedNavIndex : 0,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _triggerDailyAutoSync();
     });
+  }
+
+  @override
+  void dispose() {
+    _pageController?.dispose();
+    super.dispose();
+  }
+
+  void _jumpOrRecreatePageController(int page) {
+    if (_pageController != null && _pageController!.hasClients) {
+      _pageController!.jumpToPage(page);
+    } else {
+      _pageController?.dispose();
+      _pageController = PageController(initialPage: page);
+    }
   }
 
   Future<void> _triggerDailyAutoSync() async {
     final instituteId = widget.state.instituteId;
     if (instituteId.isEmpty) return;
 
-    // Daily auto-sync runs once a day. If already synced today and 0 changes pending,
-    // shouldSkipDailySync() skips with 0 network calls.
     final result = await SyncManager().performSync(instituteId, force: false);
     if (result.recordsPulled > 0 && mounted) {
       ref.invalidate(studentsProvider);
@@ -73,14 +106,108 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
   }
 
-  void _navigateToIndex(int index) {
-    setState(() => _selectedNavIndex = index);
+  void _syncRouterToIndex(int index) {
     try {
       GoRouter.maybeOf(context)?.go(AppRoutes.indexToRoute(index));
     } catch (_) {}
   }
 
+  void _navigateToIndex(int index) {
+    final wasInBottomTabs = _selectedNavIndex < 5;
+    setState(() {
+      _selectedNavIndex = index;
+      _pointerHorizontalLock = false;
+      _activeHorizontalChildren = 0;
+    });
+
+    if (index < 5) {
+      if (wasInBottomTabs &&
+          _pageController != null &&
+          _pageController!.hasClients) {
+        _isProgrammaticPageChange = true;
+        _pageController!
+            .animateToPage(
+              index,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+            )
+            .whenComplete(() {
+              _isProgrammaticPageChange = false;
+            });
+      } else {
+        _jumpOrRecreatePageController(index);
+      }
+    }
+
+    _syncRouterToIndex(index);
+  }
+
+  void _openProfilePage() {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push(AppRoutes.profile);
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ProfilePage()),
+    );
+  }
+
   Widget _buildAnimatedBodyContent() {
+    if (_selectedNavIndex < 5) {
+      return NotificationListener<HorizontalScrollLockNotification>(
+        onNotification: (notification) {
+          if (_pointerHorizontalLock != notification.locked && mounted) {
+            setState(() => _pointerHorizontalLock = notification.locked);
+          }
+          return true;
+        },
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            if (notification.depth > 0 &&
+                notification.metrics.axis == Axis.horizontal) {
+              if (notification is ScrollStartNotification) {
+                final nextCount = _activeHorizontalChildren + 1;
+                final changedLock = _activeHorizontalChildren == 0;
+                _activeHorizontalChildren = nextCount;
+                if (changedLock && mounted) {
+                  setState(() {});
+                }
+              } else if (notification is ScrollEndNotification) {
+                final nextCount = math.max(0, _activeHorizontalChildren - 1);
+                final changedLock = nextCount == 0 && _activeHorizontalChildren > 0;
+                _activeHorizontalChildren = nextCount;
+                if (changedLock && mounted) {
+                  setState(() {});
+                }
+              }
+            }
+            return false;
+          },
+          child: PageView.builder(
+            controller: _pageController,
+            itemCount: 5,
+            physics: _isHorizontalSwipeLocked
+                ? const NeverScrollableScrollPhysics()
+                : const PageScrollPhysics(),
+            onPageChanged: (page) {
+              if (_isProgrammaticPageChange) return;
+              if (_selectedNavIndex != page) {
+                setState(() => _selectedNavIndex = page);
+                _syncRouterToIndex(page);
+              }
+            },
+            itemBuilder: (context, index) {
+              return _KeepAlivePage(
+                key: ValueKey<String>('bottom_nav_page_$index'),
+                child: buildScreenContent(index, _navigateToIndex),
+              );
+            },
+          ),
+        ),
+      );
+    }
+
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 220),
       switchInCurve: Curves.easeOutCubic,
@@ -201,45 +328,66 @@ class _AppShellState extends ConsumerState<AppShell> {
       );
     }
 
-    // Mobile Layout with Standard Material 3 NavigationBar
+    // Mobile Layout with Floating Rounded Material 3 NavigationBar
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
       drawer: _buildNavigationDrawer(context, state, isDark),
       appBar: _buildAppBar(context, screenTitle, state, isDark),
       body: _buildAnimatedBodyContent(),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedNavIndex < 5 ? _selectedNavIndex : 0,
-        onDestinationSelected: _navigateToIndex,
-        backgroundColor: surfaceColor,
-        indicatorColor: AppColors.accent.withValues(alpha: 0.15),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home, color: AppColors.accent),
-            label: 'Home',
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          child: Material(
+            elevation: isDark ? 8 : 6,
+            shadowColor:
+                Colors.black.withValues(alpha: isDark ? 0.55 : 0.14),
+            color: surfaceColor,
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+              side: BorderSide(color: borderColor),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: NavigationBar(
+              height: 68,
+              selectedIndex: _selectedNavIndex < 5 ? _selectedNavIndex : 0,
+              onDestinationSelected: _navigateToIndex,
+              backgroundColor: surfaceColor,
+              indicatorColor: AppColors.accent.withValues(alpha: 0.15),
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home, color: AppColors.accent),
+                  label: 'Home',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.people_outline),
+                  selectedIcon: Icon(Icons.people, color: AppColors.accent),
+                  label: 'Students',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.menu_book_outlined),
+                  selectedIcon: Icon(Icons.menu_book, color: AppColors.accent),
+                  label: 'Batches',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.event_available_outlined),
+                  selectedIcon:
+                      Icon(Icons.event_available, color: AppColors.accent),
+                  label: 'Attendance',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.account_balance_wallet_outlined),
+                  selectedIcon: Icon(Icons.account_balance_wallet,
+                      color: AppColors.accent),
+                  label: 'Fees',
+                ),
+              ],
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people, color: AppColors.accent),
-            label: 'Students',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.menu_book_outlined),
-            selectedIcon: Icon(Icons.menu_book, color: AppColors.accent),
-            label: 'Batches',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.event_available_outlined),
-            selectedIcon: Icon(Icons.event_available, color: AppColors.accent),
-            label: 'Attendance',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(Icons.account_balance_wallet, color: AppColors.accent),
-            label: 'Fees',
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -272,15 +420,28 @@ class _AppShellState extends ConsumerState<AppShell> {
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w400,
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                color: isDark
+                    ? AppColors.darkTextSecondary
+                    : AppColors.lightTextSecondary,
               ),
             ),
         ],
       ),
       actions: [
+        if (_selectedNavIndex == 10)
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: TextButton.icon(
+              onPressed: () => showEditInstituteProfileDialog(context, state),
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Edit'),
+            ),
+          ),
         IconButton(
           icon: Icon(
-            state.isDarkMode ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+            state.isDarkMode
+                ? Icons.light_mode_outlined
+                : Icons.dark_mode_outlined,
           ),
           tooltip: state.isDarkMode ? 'Light Mode' : 'Dark Mode',
           onPressed: () => state.toggleTheme(),
@@ -295,10 +456,37 @@ class _AppShellState extends ConsumerState<AppShell> {
     AppState state,
     bool isDark,
   ) {
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textPrimary =
+        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final selectedIconColor = isDark ? Colors.white : AppColors.accent;
-    final unselectedIconColor = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final unselectedIconColor =
+        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final groupTitleStyle = TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w700,
+      color: isDark ? const Color(0xFF93C5FD) : AppColors.accent,
+    );
+
+    final instituteName = state.instituteName.isNotEmpty
+        ? state.instituteName
+        : 'RyuBreed Academia';
+    final initialLetter = instituteName.trim().isNotEmpty
+        ? instituteName.trim()[0].toUpperCase()
+        : 'R';
+
+    User? currentUser;
+    try {
+      if (Firebase.apps.isNotEmpty) {
+        currentUser = FirebaseAuth.instance.currentUser;
+      }
+    } catch (_) {}
+    final isMockUser = state.instituteId.startsWith('mock-');
+    final isEmailVerified =
+        currentUser == null || currentUser.emailVerified || isMockUser;
+    final displayEmail = state.instituteEmail.isNotEmpty
+        ? state.instituteEmail
+        : (currentUser?.email ?? 'academia@ryubreed.com');
 
     return NavigationDrawer(
       backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
@@ -309,64 +497,110 @@ class _AppShellState extends ConsumerState<AppShell> {
         _navigateToIndex(index + 5);
       },
       children: [
-        // Drawer Header with Institute Info
+        // Clickable Blue-Purple Gradient Institute Header -> Profile Page
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: AppColors.accent,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Center(
-                  child: Text(
-                    'R',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                    ),
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+          child: Semantics(
+            button: true,
+            label: 'Open Institute Profile for $instituteName',
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(16),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () {
+                  Navigator.pop(context);
+                  _openProfilePage();
+                },
+                child: Ink(
+                  decoration: AppTheme.primaryGradientDecoration(
+                    borderRadius: 16,
+                  ),
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          initialLetter,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              instituteName,
+                              style: const TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 3),
+                            Row(
+                              children: [
+                                if (isEmailVerified) ...[
+                                  const Icon(
+                                    Icons.verified_rounded,
+                                    size: 13,
+                                    color: Colors.white,
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    displayEmail,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color:
+                                          Colors.white.withValues(alpha: 0.9),
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: Colors.white.withValues(alpha: 0.85),
+                        size: 20,
+                      ),
+                    ],
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
-              Text(
-                state.instituteName.isNotEmpty ? state.instituteName : 'RyuBreed Academia',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: textPrimary,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                state.instituteEmail.isNotEmpty ? state.instituteEmail : 'academia@ryubreed.com',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: textSecondary,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const Divider(indent: 16, endIndent: 16),
-
-        // Academic modules drawer section
-        Padding(
-          padding: const EdgeInsets.fromLTRB(28, 16, 16, 8),
-          child: Text(
-            'ACADEMIC MODULES',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.8,
-              color: isDark ? const Color(0xFF60A5FA) : AppColors.accent,
             ),
           ),
+        ),
+
+        // Academics group
+        Padding(
+          padding: const EdgeInsets.fromLTRB(28, 12, 16, 6),
+          child: Text('Academics', style: groupTitleStyle),
         ),
         NavigationDrawerDestination(
           icon: Icon(Icons.school_outlined, color: unselectedIconColor),
@@ -383,6 +617,14 @@ class _AppShellState extends ConsumerState<AppShell> {
           selectedIcon: Icon(Icons.bar_chart, color: selectedIconColor),
           label: const Text('Reports'),
         ),
+
+        const Divider(indent: 16, endIndent: 16, height: 18),
+
+        // Operations group
+        Padding(
+          padding: const EdgeInsets.fromLTRB(28, 6, 16, 6),
+          child: Text('Operations', style: groupTitleStyle),
+        ),
         NavigationDrawerDestination(
           icon: Icon(Icons.badge_outlined, color: unselectedIconColor),
           selectedIcon: Icon(Icons.badge, color: selectedIconColor),
@@ -393,10 +635,74 @@ class _AppShellState extends ConsumerState<AppShell> {
           selectedIcon: Icon(Icons.calendar_month, color: selectedIconColor),
           label: const Text('Scheduling'),
         ),
+
+        const Divider(indent: 16, endIndent: 16, height: 18),
+
+        // Preferences group
+        Padding(
+          padding: const EdgeInsets.fromLTRB(28, 6, 16, 6),
+          child: Text('Preferences', style: groupTitleStyle),
+        ),
         NavigationDrawerDestination(
           icon: Icon(Icons.settings_outlined, color: unselectedIconColor),
           selectedIcon: Icon(Icons.settings, color: selectedIconColor),
           label: const Text('Settings'),
+        ),
+
+        // Bordered Theme switch with Light/Dark icons and Theme title
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? AppColors.darkSurfaceElevated
+                  : AppColors.lightSurface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: borderColor, width: 1.2),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  state.isDarkMode
+                      ? Icons.dark_mode_outlined
+                      : Icons.light_mode_outlined,
+                  size: 20,
+                  color: AppColors.accent,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Theme',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: textPrimary,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.light_mode_outlined,
+                  size: 16,
+                  color: !state.isDarkMode
+                      ? AppColors.accent
+                      : unselectedIconColor,
+                ),
+                const SizedBox(width: 4),
+                Switch.adaptive(
+                  value: state.isDarkMode,
+                  onChanged: (_) => state.toggleTheme(),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.dark_mode_outlined,
+                  size: 16,
+                  color:
+                      state.isDarkMode ? AppColors.accent : unselectedIconColor,
+                ),
+              ],
+            ),
+          ),
         ),
       ],
     );
@@ -433,5 +739,27 @@ class _AppShellState extends ConsumerState<AppShell> {
       default:
         return 'Ryubreed Academia';
     }
+  }
+}
+
+/// Preserves scroll position and state for visited bottom-navigation pages inside [PageView].
+class _KeepAlivePage extends StatefulWidget {
+  final Widget child;
+
+  const _KeepAlivePage({super.key, required this.child});
+
+  @override
+  State<_KeepAlivePage> createState() => _KeepAlivePageState();
+}
+
+class _KeepAlivePageState extends State<_KeepAlivePage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

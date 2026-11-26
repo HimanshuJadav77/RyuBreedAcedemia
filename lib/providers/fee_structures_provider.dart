@@ -67,7 +67,7 @@ class FeeStructuresNotifier extends AsyncNotifier<List<FeeStructureModel>> {
     final current = state.valueOrNull ?? [];
     current.removeWhere((f) => f.id == id);
     state = AsyncValue.data(List.from(current));
-    await SQLiteService().delete('FeeStructures', 'id', id);
+    await SQLiteService().deleteWithSyncTombstone('FeeStructures', 'id', id);
   }
 }
 
@@ -89,10 +89,11 @@ class FeePaymentsNotifier extends AsyncNotifier<List<FeePaymentModel>> {
           : DateTime.now(),
       notes: DataCipher.decrypt(e['notes'] as String?) ?? '',
       receiptUrl: e['receiptUrl'] ?? '',
-      status: FeePaymentStatus.values.firstWhere(
-        (s) => s.name == (e['status'] ?? 'pending'),
-        orElse: () => FeePaymentStatus.pending,
-      ),
+      status: switch ((e['status'] as String? ?? 'pending').trim().toLowerCase()) {
+        'success' || 'completed' => FeePaymentStatus.success,
+        'failed' => FeePaymentStatus.failed,
+        _ => FeePaymentStatus.pending,
+      },
       gatewayTxnId: DataCipher.decrypt(e['gatewayTxnId'] as String?),
       razorpayOrderId: e['razorpayOrderId'],
       razorpayPaymentId: DataCipher.decrypt(e['razorpayPaymentId'] as String?),
@@ -154,12 +155,12 @@ class FeePaymentsNotifier extends AsyncNotifier<List<FeePaymentModel>> {
       'paymentMethod': payment.paymentMethod,
       'receiptNo': payment.receiptNo,
       'paymentDate': payment.paymentDate.millisecondsSinceEpoch,
-      'notes': payment.notes,
+      'notes': DataCipher.encrypt(payment.notes),
       'receiptUrl': payment.receiptUrl,
       'status': payment.status.name,
-      'gatewayTxnId': payment.gatewayTxnId ?? '',
+      'gatewayTxnId': DataCipher.encrypt(payment.gatewayTxnId ?? ''),
       'razorpayOrderId': payment.razorpayOrderId ?? '',
-      'razorpayPaymentId': payment.razorpayPaymentId ?? '',
+      'razorpayPaymentId': DataCipher.encrypt(payment.razorpayPaymentId ?? ''),
       'syncStatus': 0,
       'lastModified': DateTime.now().millisecondsSinceEpoch,
     }, 'id', payment.id);
@@ -169,7 +170,7 @@ class FeePaymentsNotifier extends AsyncNotifier<List<FeePaymentModel>> {
     final current = state.valueOrNull ?? [];
     current.removeWhere((p) => p.id == id);
     state = AsyncValue.data(List.from(current));
-    await SQLiteService().delete('FeePayments', 'id', id);
+    await SQLiteService().deleteWithSyncTombstone('FeePayments', 'id', id);
   }
 }
 

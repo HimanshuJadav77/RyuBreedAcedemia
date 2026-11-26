@@ -7,6 +7,8 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
+import '../../../core/ui/swipe_conflict_blocker.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../../services/file_export_service.dart';
 import 'student_form_sheet.dart';
 import 'student_details_screen.dart';
@@ -15,7 +17,6 @@ import 'student_excel_import_sheet.dart';
 import '../services/student_excel_service.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
-
 
 /// Clean Material 3 Students Management Screen.
 /// Provides searching, filtering by batch, detailed student profiles,
@@ -37,76 +38,78 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
     super.dispose();
   }
 
-  void _confirmDelete(BuildContext context, StudentModel student) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Student'),
-        content: Text('Are you sure you want to remove ${student.name}?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final appState = ref.read(appStateProvider);
-              await ref.read(studentsProvider.notifier).deleteStudent(
-                student.id,
-                instituteId: appState.instituteId,
-              );
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Removed ${student.name}')),
-                );
-              }
-            },
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+  Future<void> _confirmDelete(
+    BuildContext context,
+    StudentModel student,
+  ) async {
+    final confirmed = await AppDialogs.showConfirm(
+      context,
+      title: 'Delete Student',
+      message: 'Are you sure you want to remove ${student.name}?',
+      confirmLabel: 'Delete',
+      isDestructive: true,
     );
+
+    if (confirmed) {
+      final appState = ref.read(appStateProvider);
+      await ref
+          .read(studentsProvider.notifier)
+          .deleteStudent(student.id, instituteId: appState.instituteId);
+      if (student.isActive && student.batch.trim().isNotEmpty) {
+        final batches = ref.read(batchesProvider).valueOrNull ?? [];
+        final matchingBatch = batches
+            .where(
+              (b) => b.name.toLowerCase() == student.batch.trim().toLowerCase(),
+            )
+            .firstOrNull;
+        if (matchingBatch != null) {
+          await ref
+              .read(batchesProvider.notifier)
+              .decrementEnrolled(matchingBatch.id);
+        }
+        ref.invalidate(batchesProvider);
+      }
+      if (context.mounted) {
+        await AppDialogs.showSuccess(
+          context,
+          'Removed ${student.name}.',
+          title: 'Student Removed',
+        );
+      }
+    }
   }
 
   Future<void> _handleExportExcel(List<StudentModel> students) async {
     if (students.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No students available to export.')),
-      );
+      await AppDialogs.showWarning(context, 'No students available to export.');
       return;
     }
 
     try {
       final bytes = StudentExcelService.exportStudentsToExcel(students);
-      final filename = 'students_roster_${DateTime.now().toIso8601String().split('T').first}.xlsx';
+      final filename =
+          'students_roster_${DateTime.now().toIso8601String().split('T').first}.xlsx';
 
       final saved = await FileExportService.saveOrShareFile(
         bytes: bytes,
         filename: filename,
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        mimeType:
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         shareSubject: 'Students Roster',
       );
 
       if (!saved) return;
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Exported ${students.length} students to Excel successfully!'),
-            backgroundColor: const Color(0xFF16A34A),
-          ),
+        await AppDialogs.showSuccess(
+          context,
+          'Exported ${students.length} students to Excel successfully.',
+          title: 'Export Complete',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to export students: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        await AppDialogs.showError(context, 'Failed to export students: $e');
       }
     }
   }
@@ -114,15 +117,24 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
+    final surfaceColor = isDark
+        ? AppColors.darkSurface
+        : AppColors.lightSurfaceElevated;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
 
     final studentsAsync = ref.watch(studentsProvider);
     final batchesAsync = ref.watch(batchesProvider);
 
-    final availableBatches = (batchesAsync.value ?? []).map((b) => b.name).toSet().toList();
+    final availableBatches = (batchesAsync.value ?? [])
+        .map((b) => b.name)
+        .toSet()
+        .toList();
 
     return Scaffold(
       body: Column(
@@ -136,7 +148,11 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
               decoration: InputDecoration(
                 hintText: 'Search by name, roll no, phone...',
                 hintStyle: TextStyle(fontSize: 13, color: textSecondary),
-                prefixIcon: const Icon(Icons.search, size: 20, color: AppColors.accent),
+                prefixIcon: const Icon(
+                  Icons.search,
+                  size: 20,
+                  color: AppColors.accent,
+                ),
                 suffixIcon: _searchController.text.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.clear, size: 18),
@@ -147,8 +163,13 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                       )
                     : null,
                 filled: true,
-                fillColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                fillColor: isDark
+                    ? AppColors.darkSurface
+                    : AppColors.lightSurface,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide(color: borderColor),
@@ -159,64 +180,87 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: AppColors.accent, width: 1.5),
+                  borderSide: const BorderSide(
+                    color: AppColors.accent,
+                    width: 1.5,
+                  ),
                 ),
               ),
             ),
           ),
 
           // Horizontal Batch Filter Chips
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: Row(
-              children: [
-                FilterChip(
-                  label: const Text('All'),
-                  selected: _selectedBatchFilter == 'All',
-                  onSelected: (selected) {
-                    if (selected) setState(() => _selectedBatchFilter = 'All');
-                  },
-                  selectedColor: AppColors.accent.withValues(alpha: 0.15),
-                  checkmarkColor: AppColors.accent,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  side: BorderSide(color: borderColor),
-                ),
-                const SizedBox(width: 8),
-                ...availableBatches.map((b) {
-                  final isSelected = _selectedBatchFilter == b;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8.0),
-                    child: FilterChip(
-                      label: Text(b),
-                      selected: isSelected,
-                      onSelected: (selected) {
-                        setState(() => _selectedBatchFilter = selected ? b : 'All');
-                      },
-                      selectedColor: AppColors.accent.withValues(alpha: 0.15),
-                      checkmarkColor: AppColors.accent,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      side: BorderSide(color: borderColor),
+          HorizontalScrollShield(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Row(
+                children: [
+                  FilterChip(
+                    label: const Text('All'),
+                    selected: _selectedBatchFilter == 'All',
+                    onSelected: (selected) {
+                      if (selected) {
+                        setState(() => _selectedBatchFilter = 'All');
+                      }
+                    },
+                    selectedColor: AppColors.accent.withValues(alpha: 0.15),
+                    checkmarkColor: AppColors.accent,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                  );
-                }),
-                FilterChip(
-                  label: const Text('Inactive / Suspended'),
-                  selected: _selectedBatchFilter == 'Inactive',
-                  onSelected: (selected) {
-                    setState(() => _selectedBatchFilter = selected ? 'Inactive' : 'All');
-                  },
-                  selectedColor: AppColors.error.withValues(alpha: 0.15),
-                  checkmarkColor: AppColors.error,
-                  labelStyle: TextStyle(
-                    fontSize: 12,
-                    color: _selectedBatchFilter == 'Inactive' ? AppColors.error : textSecondary,
-                    fontWeight: _selectedBatchFilter == 'Inactive' ? FontWeight.w600 : FontWeight.normal,
+                    side: BorderSide(color: borderColor),
                   ),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  side: BorderSide(color: borderColor),
-                ),
-              ],
+                  const SizedBox(width: 8),
+                  ...availableBatches.map((b) {
+                    final isSelected = _selectedBatchFilter == b;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8.0),
+                      child: FilterChip(
+                        label: Text(b),
+                        selected: isSelected,
+                        onSelected: (selected) {
+                          setState(
+                            () => _selectedBatchFilter = selected ? b : 'All',
+                          );
+                        },
+                        selectedColor: AppColors.accent.withValues(alpha: 0.15),
+                        checkmarkColor: AppColors.accent,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        side: BorderSide(color: borderColor),
+                      ),
+                    );
+                  }),
+                  FilterChip(
+                    label: const Text('Inactive / Suspended'),
+                    selected: _selectedBatchFilter == 'Inactive',
+                    onSelected: (selected) {
+                      setState(
+                        () => _selectedBatchFilter = selected
+                            ? 'Inactive'
+                            : 'All',
+                      );
+                    },
+                    selectedColor: AppColors.error.withValues(alpha: 0.15),
+                    checkmarkColor: AppColors.error,
+                    labelStyle: TextStyle(
+                      fontSize: 12,
+                      color: _selectedBatchFilter == 'Inactive'
+                          ? AppColors.error
+                          : textSecondary,
+                      fontWeight: _selectedBatchFilter == 'Inactive'
+                          ? FontWeight.w600
+                          : FontWeight.normal,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    side: BorderSide(color: borderColor),
+                  ),
+                ],
+              ),
             ),
           ),
 
@@ -233,13 +277,16 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                         SubscriptionGuardModal.show(
                           context,
                           FeatureKey.cloudSync,
-                          customMessage: 'Your subscription or trial has ended. Renew to enroll new students.',
+                          customMessage:
+                              'Your subscription or trial has ended. Renew to enroll new students.',
                         );
                         return;
                       }
                       MultiStudentFormSheet.show(
                         context,
-                        initialBatch: _selectedBatchFilter != 'All' && _selectedBatchFilter != 'Inactive'
+                        initialBatch:
+                            _selectedBatchFilter != 'All' &&
+                                _selectedBatchFilter != 'Inactive'
                             ? _selectedBatchFilter
                             : null,
                       );
@@ -247,13 +294,18 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                     icon: const Icon(Icons.group_add_outlined, size: 16),
                     label: const Text(
                       'Add Multiple',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.accent,
                       side: const BorderSide(color: AppColors.accent),
                       padding: const EdgeInsets.symmetric(vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                     ),
                   ),
                 ),
@@ -266,21 +318,32 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                         SubscriptionGuardModal.show(
                           context,
                           FeatureKey.cloudSync,
-                          customMessage: 'Your subscription or trial has ended. Renew to import students from Excel.',
+                          customMessage:
+                              'Your subscription or trial has ended. Renew to import students from Excel.',
                         );
                         return;
                       }
                       StudentExcelImportSheet.show(context);
                     },
-                    icon: const Icon(Icons.upload_file_outlined, size: 16, color: Color(0xFF16A34A)),
+                    icon: const Icon(
+                      Icons.upload_file_outlined,
+                      size: 16,
+                      color: Color(0xFF16A34A),
+                    ),
                     label: const Text(
                       'Import Excel',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF16A34A)),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF16A34A),
+                      ),
                     ),
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: Color(0xFF16A34A)),
                       padding: const EdgeInsets.symmetric(vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                     ),
                   ),
                 ),
@@ -291,10 +354,16 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                     final allStudents = studentsAsync.valueOrNull ?? [];
                     _handleExportExcel(allStudents);
                   },
-                  icon: const Icon(Icons.download_rounded, size: 18, color: AppColors.accent),
+                  icon: const Icon(
+                    Icons.download_rounded,
+                    size: 18,
+                    color: AppColors.accent,
+                  ),
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: AppColors.accent),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                 ),
               ],
@@ -304,7 +373,8 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
           // Main Students List Content
           Expanded(
             child: studentsAsync.when(
-              loading: () => const LoadingView(message: 'Loading enrolled students...'),
+              loading: () =>
+                  const LoadingView(message: 'Loading enrolled students...'),
               error: (err, _) => ErrorView(
                 message: 'Failed to load students: $err',
                 onRetry: () => ref.refresh(studentsProvider),
@@ -316,7 +386,9 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                     if (s.isActive) return false;
                   } else {
                     if (!s.isActive) return false;
-                    final matchesFilter = _selectedBatchFilter == 'All' || s.batch == _selectedBatchFilter;
+                    final matchesFilter =
+                        _selectedBatchFilter == 'All' ||
+                        s.batch == _selectedBatchFilter;
                     if (!matchesFilter) return false;
                   }
 
@@ -332,12 +404,14 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                     icon: Icons.people_outline,
                     title: _selectedBatchFilter == 'Inactive'
                         ? 'No Inactive Students'
-                        : (students.isEmpty ? 'No Students Enrolled' : 'No Matching Students'),
+                        : (students.isEmpty
+                              ? 'No Students Enrolled'
+                              : 'No Matching Students'),
                     subtitle: _selectedBatchFilter == 'Inactive'
                         ? 'There are no suspended or inactive students.'
                         : (students.isEmpty
-                            ? 'Enroll your first student into a classroom batch.'
-                            : 'No student found matching "$query".'),
+                              ? 'Enroll your first student into a classroom batch.'
+                              : 'No student found matching "$query".'),
                     actionLabel: students.isEmpty ? 'Enroll Student' : null,
                     onAction: students.isEmpty
                         ? () => StudentFormSheet.show(context)
@@ -361,11 +435,16 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                           side: BorderSide(color: borderColor),
                         ),
                         child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 4,
+                          ),
                           onTap: () => StudentDetailsScreen.push(context, s),
                           leading: CircleAvatar(
                             radius: 20,
-                            backgroundColor: AppColors.accent.withValues(alpha: 0.12),
+                            backgroundColor: AppColors.accent.withValues(
+                              alpha: 0.12,
+                            ),
                             child: Text(
                               s.name.isNotEmpty ? s.name[0].toUpperCase() : 'S',
                               style: const TextStyle(
@@ -389,9 +468,14 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                                 ),
                               ),
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
                                 decoration: BoxDecoration(
-                                  color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+                                  color: isDark
+                                      ? const Color(0xFF1E293B)
+                                      : const Color(0xFFF1F5F9),
                                   borderRadius: BorderRadius.circular(6),
                                   border: Border.all(color: borderColor),
                                 ),
@@ -415,34 +499,50 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                               children: [
                                 Text(
                                   s.batch,
-                                  style: TextStyle(fontSize: 12, color: textSecondary),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: textSecondary,
+                                  ),
                                 ),
                                 Text(
                                   '• ${s.attendancePct.toInt()}% Attn',
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w500,
-                                    color: s.attendancePct >= 75 ? AppColors.success : AppColors.warning,
+                                    color: s.attendancePct >= 75
+                                        ? AppColors.success
+                                        : AppColors.warning,
                                   ),
                                 ),
                                 Text(
-                                  s.feeDue > 0 ? '• Due: ₹${s.feeDue.toInt()}' : '• Paid',
+                                  s.feeDue > 0
+                                      ? '• Due: ₹${s.feeDue.toInt()}'
+                                      : '• Paid',
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w500,
-                                    color: s.feeDue > 0 ? AppColors.error : AppColors.success,
+                                    color: s.feeDue > 0
+                                        ? AppColors.error
+                                        : AppColors.success,
                                   ),
                                 ),
                               ],
                             ),
                           ),
                           trailing: PopupMenuButton<String>(
-                            icon: Icon(Icons.more_vert, size: 20, color: textSecondary),
+                            icon: Icon(
+                              Icons.more_vert,
+                              size: 20,
+                              color: textSecondary,
+                            ),
                             onSelected: (action) {
                               if (action == 'view') {
                                 StudentDetailsScreen.push(context, s);
                               } else if (action == 'edit') {
-                                StudentFormSheet.show(context, studentToEdit: s);
+                                StudentFormSheet.show(
+                                  context,
+                                  studentToEdit: s,
+                                );
                               } else if (action == 'delete') {
                                 _confirmDelete(context, s);
                               }
@@ -472,9 +572,16 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                                 value: 'delete',
                                 child: Row(
                                   children: [
-                                    Icon(Icons.delete_outline, size: 18, color: AppColors.error),
+                                    Icon(
+                                      Icons.delete_outline,
+                                      size: 18,
+                                      color: AppColors.error,
+                                    ),
                                     SizedBox(width: 10),
-                                    Text('Delete Student', style: TextStyle(color: AppColors.error)),
+                                    Text(
+                                      'Delete Student',
+                                      style: TextStyle(color: AppColors.error),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -494,7 +601,8 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
         heroTag: null,
         onPressed: () {
           final sub = ref.read(subscriptionProvider);
-          final studentCount = ref.read(studentsProvider).valueOrNull?.length ?? 0;
+          final studentCount =
+              ref.read(studentsProvider).valueOrNull?.length ?? 0;
           if (!sub.canAddStudent(studentCount)) {
             SubscriptionGuardModal.show(
               context,

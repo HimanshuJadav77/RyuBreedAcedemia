@@ -25,6 +25,17 @@ class DataCipher {
   static const int _ivLength = 16; // 128 bits for CTR
   static const int _macLength = 32; // 256 bits HMAC-SHA256
   static const String _defaultSalt = 'ryubreed_sec_v2_salt_2026';
+  static String? _activeInstituteSecret;
+
+  /// Configures an institute-scoped encryption key material for fields encrypted
+  /// during an active session while preserving backward-compatible legacy reads.
+  static void configureInstituteKey(String? instituteId) {
+    if (instituteId == null || instituteId.trim().isEmpty) {
+      _activeInstituteSecret = null;
+    } else {
+      _activeInstituteSecret = 'ryubreed_inst_${instituteId.trim()}_sec_v2_2026';
+    }
+  }
 
   /// Encrypts a sensitive string field at rest using AES-256-CTR + HMAC-SHA256.
   /// Returns null for null/empty input. Returns input as-is if already encrypted.
@@ -35,7 +46,7 @@ class DataCipher {
     // Legacy format - don't re-encrypt, return as-is for migration
     if (plainText.startsWith(_legacyPrefix)) return plainText;
 
-    final pass = password ?? _defaultSalt;
+    final pass = password ?? _activeInstituteSecret ?? _defaultSalt;
     final salt = _generateRandomBytes(16);
     final iv = _generateRandomBytes(_ivLength);
     final keyPair = _deriveKeyPair(pass, salt);
@@ -62,11 +73,19 @@ class DataCipher {
     
     // Handle new AES-CTR+HMAC format
     if (cipherText.startsWith(_prefix)) {
+      if (password == null && _activeInstituteSecret != null) {
+        final scoped = _decryptAesCtrHmac(cipherText, _activeInstituteSecret);
+        if (scoped != null) return scoped;
+      }
       return _decryptAesCtrHmac(cipherText, password);
     }
     
     // Handle legacy XOR format (read-only migration path)
     if (cipherText.startsWith(_legacyPrefix)) {
+      if (password == null && _activeInstituteSecret != null) {
+        final scoped = _decryptLegacy(cipherText, _activeInstituteSecret);
+        if (scoped != null) return scoped;
+      }
       return _decryptLegacy(cipherText, password);
     }
     

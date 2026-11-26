@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/firebase_service.dart';
 import '../state/app_state.dart';
@@ -10,18 +12,21 @@ import 'package:go_router/go_router.dart';
 import '../routes/app_routes.dart';
 import 'forgot_password_screen.dart';
 import '../core/security/app_logger.dart';
+import '../core/ui/app_dialogs.dart';
 import '../core/subscription/subscription_service.dart';
+import '../core/subscription/subscription_provider.dart';
+import '../providers/app_providers.dart';
 
-class LoginScreen extends StatefulWidget {
+class LoginScreen extends ConsumerStatefulWidget {
   final AppState state;
 
   const LoginScreen({super.key, required this.state});
 
   @override
-  State<LoginScreen> createState() => _LoginScreenState();
+  ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStateMixin {
+class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
 
   // Sign In Controllers
@@ -120,12 +125,12 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       String planTierStr = '';
       User? authUser;
 
-      if (email == 'free@ryubreed.com') {
+      if (!kReleaseMode && email == 'free@ryubreed.com') {
         uid = 'mock-free-id';
         instituteName = 'Mock Free Institute';
         planTierStr = 'free';
         await Future.delayed(const Duration(milliseconds: 500));
-      } else if (email == 'pro@ryubreed.com') {
+      } else if (!kReleaseMode && email == 'pro@ryubreed.com') {
         uid = 'mock-pro-id';
         instituteName = 'Mock Pro Institute';
         planTierStr = 'smart199';
@@ -154,6 +159,15 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
               ? localPart[0].toUpperCase() + localPart.substring(1)
               : 'RyuBreed Institute';
         }
+        try {
+          final profile = await FirebaseService.instance
+              .getInstituteProfile(uid)
+              .timeout(const Duration(seconds: 4));
+          final cloudName = profile?['name']?.toString().trim();
+          if (cloudName != null && cloudName.isNotEmpty) {
+            instituteName = cloudName;
+          }
+        } catch (_) {}
       }
       await _persistCredentials(email);
 
@@ -170,6 +184,9 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
               .timeout(const Duration(seconds: 4));
           plan = sub.plan;
           licenseKey = sub.licenseKey;
+          if (mounted) {
+            ref.read(subscriptionProvider.notifier).refresh();
+          }
         } catch (e) {
           AppLogger.info('Login license check notice: $e');
         }
@@ -188,11 +205,23 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       if (_restoreCloudDataOnLogin && uid.isNotEmpty && !uid.startsWith('mock-')) {
         try {
           final syncResult = await SyncManager().pullInitialDataFromCloud(uid);
-          AppLogger.info('Login cloud restore fetched ${syncResult.recordsPulled} records for $uid.');
+          AppLogger.info('Login cloud restore (${syncResult.status.name}): fetched ${syncResult.recordsPulled} records for $uid.');
           await widget.state.loadDataFromLocalSQLite();
+          if (mounted) {
+            invalidateAllAcademicProviders(ref);
+            if (syncResult.status != SyncStatus.success && syncResult.message.isNotEmpty) {
+              await AppDialogs.showWarning(
+                context,
+                syncResult.message,
+                title: 'Cloud Restore Notice',
+              );
+            }
+          }
         } catch (e) {
           AppLogger.info('Initial cloud restore notice: $e');
         }
+      } else if (mounted) {
+        invalidateAllAcademicProviders(ref);
       }
 
       final isMock = uid.startsWith('mock-');
@@ -201,33 +230,13 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       if (mounted) {
         final displayName = instituteName.isNotEmpty ? instituteName : 'Institute';
         if (needsVerification) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Signed in as $displayName. Please verify your email to access your institute dashboard.',
-              ),
-              backgroundColor: AppColors.warning,
-              behavior: SnackBarBehavior.floating,
-              duration: const Duration(seconds: 4),
-            ),
+          await AppDialogs.showWarning(
+            context,
+            'Signed in as $displayName. Please verify your email to continue.',
+            title: 'Verify Email',
           );
-          context.go(AppRoutes.verifyEmail);
+          if (mounted) context.go(AppRoutes.verifyEmail);
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Row(
-                children: [
-                  const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text('Signed in successfully as $displayName')),
-                ],
-              ),
-              backgroundColor: const Color(0xFF16A34A),
-              behavior: SnackBarBehavior.floating,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              duration: const Duration(seconds: 2),
-            ),
-          );
           context.go(AppRoutes.dashboard);
         }
       }
@@ -324,22 +333,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       }
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Row(
-              children: [
-                const Icon(Icons.mark_email_read_rounded, color: Colors.white, size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text('Welcome, $name! Verification email sent to $email.'),
-                ),
-              ],
-            ),
-            backgroundColor: const Color(0xFF16A34A),
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            duration: const Duration(seconds: 4),
-          ),
+        await AppDialogs.showSuccess(
+          context,
+          'Welcome, $name! A verification link has been sent to $email.',
+          title: 'Account Created',
         );
       }
 
@@ -350,6 +347,8 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         email: email,
         plan: PlanTier.free,
       );
+      ref.read(subscriptionProvider.notifier).reset();
+      invalidateAllAcademicProviders(ref);
 
       if (mounted) {
         context.go(AppRoutes.verifyEmail);
@@ -994,6 +993,16 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
             ),
           ),
           const SizedBox(height: 12),
+          Center(
+            child: TextButton.icon(
+              onPressed: _isLoading ? null : () => context.go(AppRoutes.portalLogin),
+              icon: const Icon(Icons.family_restroom_rounded, size: 17),
+              label: const Text(
+                'Student or Parent? Open Portal',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
         ],
       );
   }

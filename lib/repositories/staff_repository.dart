@@ -20,16 +20,49 @@ class StaffRepository implements IStaffRepository {
   StaffRepository({SQLiteService? dbService})
     : _dbService = dbService ?? SQLiteService();
 
-  static const String _settingKey = 'staff_directory';
+  static const String _legacySettingKey = 'staff_directory';
+  static const String _legacyOwnerKey = 'staff_directory_legacy_owner';
+
+  String get _settingKey {
+    final instId = _dbService.activeInstituteId;
+    if (instId != null && instId.isNotEmpty) {
+      return '${_legacySettingKey}_$instId';
+    }
+    return _legacySettingKey;
+  }
 
   @override
   Future<List<StaffModel>> getAllStaff() async {
     try {
-      final rows = await _dbService.queryAll(
+      final instId = _dbService.activeInstituteId;
+      var rows = await _dbService.queryAll(
         'Settings',
         where: 'key = ?',
         whereArgs: [_settingKey],
       );
+      if ((rows.isEmpty || rows.first['value'] == null) &&
+          instId != null &&
+          instId.isNotEmpty) {
+        final owner = await _dbService.getSetting(_legacyOwnerKey);
+        if (owner == null || owner.isEmpty || owner == instId) {
+          final legacyRows = await _dbService.queryAll(
+            'Settings',
+            where: 'key = ?',
+            whereArgs: [_legacySettingKey],
+          );
+          if (legacyRows.isNotEmpty && legacyRows.first['value'] != null) {
+            final legacyVal = legacyRows.first['value'] as String;
+            await _dbService.setSetting(_settingKey, legacyVal);
+            await _dbService.setSetting(_legacyOwnerKey, instId);
+            await _dbService.setSetting('${_legacySettingKey}_dirty_$instId', '1');
+            await _dbService.setSetting(
+              '${_legacySettingKey}_${instId}_lastModified',
+              DateTime.now().millisecondsSinceEpoch.toString(),
+            );
+            rows = legacyRows;
+          }
+        }
+      }
       if (rows.isNotEmpty && rows.first['value'] != null) {
         final decoded = jsonDecode(rows.first['value'] as String) as List;
         return decoded
@@ -84,6 +117,15 @@ class StaffRepository implements IStaffRepository {
       );
 
       await _dbService.setSetting(_settingKey, serialized);
+      final instId = _dbService.activeInstituteId;
+      if (instId != null && instId.isNotEmpty) {
+        await _dbService.setSetting(_legacyOwnerKey, instId);
+        await _dbService.setSetting('${_legacySettingKey}_dirty_$instId', '1');
+        await _dbService.setSetting(
+          '${_legacySettingKey}_${instId}_lastModified',
+          DateTime.now().millisecondsSinceEpoch.toString(),
+        );
+      }
     } catch (e) {
       AppLogger.warning('Error writing staff directory to SQLite: $e');
       rethrow;

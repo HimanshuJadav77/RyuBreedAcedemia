@@ -4,6 +4,7 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
 
@@ -106,12 +107,9 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
 
   Future<void> _removeEntry(int index) async {
     if (_entries.length <= 1) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('At least one student entry must remain.'),
-          backgroundColor: AppColors.warning,
-          behavior: SnackBarBehavior.floating,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        'At least one student entry must remain.',
       );
       return;
     }
@@ -207,46 +205,34 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
 
     if (hasValidationErrors) {
       setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please correct the highlighted errors before saving.'),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        'Please correct the highlighted errors before saving.',
       );
       return;
     }
 
-    // 4. Check Subscription & Quota Limits
+    // 4. Check Subscription & Quota Limits (Free tier supports up to 25 students)
     final sub = ref.read(subscriptionProvider);
     final currentCount = existingStudents.length;
+    final effectiveMaxStudents = sub.isValid ? sub.maxStudents : PlanTier.free.maxStudents;
 
-    if (!sub.isValid) {
+    if (currentCount + _entries.length > effectiveMaxStudents) {
       SubscriptionGuardModal.show(
         context,
         FeatureKey.cloudSync,
-        customMessage: 'Your subscription or trial has expired. Subscribe to enroll students.',
-      );
-      return;
-    }
-
-    if (currentCount + _entries.length > sub.maxStudents) {
-      SubscriptionGuardModal.show(
-        context,
-        FeatureKey.cloudSync,
-        customMessage: 'Enrolling ${_entries.length} students would exceed your plan limit of ${sub.maxStudents} students (currently enrolled: $currentCount).',
+        customMessage:
+            'Enrolling ${_entries.length} students would exceed your ${sub.isValid ? sub.plan.title : "Local Only"} limit of $effectiveMaxStudents students (currently enrolled: $currentCount).',
       );
       return;
     }
 
     final appState = ref.read(appStateProvider);
     if (appState.isFreeTier && !appState.canAddStudent) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(appState.freeTierLimitMessage),
-          backgroundColor: AppColors.warning,
-          behavior: SnackBarBehavior.floating,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        appState.freeTierLimitMessage,
+        title: 'Plan Limit Reached',
       );
       return;
     }
@@ -302,23 +288,20 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
       }
 
       if (mounted) {
+        final hostContext = Navigator.of(context).context;
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Successfully enrolled ${newStudents.length} students!'),
-            backgroundColor: const Color(0xFF16A34A),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        if (hostContext.mounted) {
+          await AppDialogs.showSuccess(
+            hostContext,
+            'Successfully enrolled ${newStudents.length} students.',
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to enroll students: $e'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-          ),
+        await AppDialogs.showError(
+          context,
+          'Failed to enroll students: $e',
         );
       }
     } finally {

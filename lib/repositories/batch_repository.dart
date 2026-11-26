@@ -38,10 +38,12 @@ class BatchRepository implements BaseRepository<BatchModel> {
 
   @override
   Future<int> delete(String id, {String? instituteId}) async {
-    if (instituteId != null && instituteId.isNotEmpty) {
-      return await dbService.recordLocalDeletion(tableName, primaryKey, id, instituteId);
-    }
-    return await dbService.delete(tableName, primaryKey, id);
+    return await dbService.deleteWithSyncTombstone(
+      tableName,
+      primaryKey,
+      id,
+      instituteId: instituteId,
+    );
   }
 
   Future<void> incrementEnrolled(String batchId) async {

@@ -6,6 +6,7 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../services/student_excel_service.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
@@ -55,21 +56,14 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
       if (!saved) return; // User cancelled
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Sample Excel template saved successfully.'),
-            backgroundColor: Color(0xFF16A34A),
-          ),
+        await AppDialogs.showSuccess(
+          context,
+          'Sample Excel template saved successfully.',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save template: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        await AppDialogs.showError(context, 'Failed to save template: $e');
       }
     }
   }
@@ -91,11 +85,9 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('The selected file is empty. Please choose a valid .xlsx workbook.'),
-              backgroundColor: AppColors.error,
-            ),
+          await AppDialogs.showError(
+            context,
+            'The selected file is empty. Please choose a valid .xlsx workbook.',
           );
         }
         setState(() => _isProcessing = false);
@@ -119,11 +111,9 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
       });
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to read Excel workbook: $e'),
-            backgroundColor: AppColors.error,
-          ),
+        await AppDialogs.showError(
+          context,
+          'Failed to read Excel workbook: $e',
         );
       }
       setState(() => _isProcessing = false);
@@ -135,11 +125,9 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
 
     final selectedRows = _parseResult!.rows.where((r) => r.isSelected && r.isValid).toList();
     if (selectedRows.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No valid rows selected for import.'),
-          backgroundColor: AppColors.warning,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        'No valid rows selected for import.',
       );
       return;
     }
@@ -148,21 +136,14 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
     final appState = ref.read(appStateProvider);
     final currentStudents = ref.read(studentsProvider).valueOrNull ?? appState.students;
     int startingCount = currentStudents.length;
+    final effectiveMaxStudents = sub.isValid ? sub.maxStudents : PlanTier.free.maxStudents;
 
-    if (!sub.isValid) {
+    if (startingCount + selectedRows.length > effectiveMaxStudents) {
       SubscriptionGuardModal.show(
         context,
         FeatureKey.cloudSync,
-        customMessage: 'Your subscription or trial has expired. Subscribe to import students.',
-      );
-      return;
-    }
-
-    if (startingCount + selectedRows.length > sub.maxStudents) {
-      SubscriptionGuardModal.show(
-        context,
-        FeatureKey.cloudSync,
-        customMessage: 'Importing ${selectedRows.length} students would exceed your plan limit of ${sub.maxStudents} students (currently enrolled: $startingCount).',
+        customMessage:
+            'Importing ${selectedRows.length} students would exceed your ${sub.isValid ? sub.plan.title : "Local Only"} limit of $effectiveMaxStudents students (currently enrolled: $startingCount).',
       );
       return;
     }
@@ -204,22 +185,18 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
       }
 
       if (mounted) {
+        final hostContext = Navigator.of(context).context;
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Successfully imported ${newStudents.length} students!'),
-            backgroundColor: const Color(0xFF16A34A),
-          ),
-        );
+        if (hostContext.mounted) {
+          await AppDialogs.showSuccess(
+            hostContext,
+            'Successfully imported ${newStudents.length} students.',
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Import failed: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        await AppDialogs.showError(context, 'Import failed: $e');
       }
     } finally {
       if (mounted) setState(() => _isImporting = false);

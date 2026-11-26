@@ -104,11 +104,12 @@ class StudentsNotifier extends AsyncNotifier<List<StudentModel>> {
     final current = state.valueOrNull ?? [];
     current.removeWhere((s) => s.id == studentId);
     state = AsyncValue.data(List.from(current));
-    if (instituteId != null && instituteId.isNotEmpty) {
-      await SQLiteService().recordLocalDeletion('Students', 'id', studentId, instituteId);
-    } else {
-      await SQLiteService().delete('Students', 'id', studentId);
-    }
+    await SQLiteService().deleteWithSyncTombstone(
+      'Students',
+      'id',
+      studentId,
+      instituteId: instituteId,
+    );
   }
 
   Future<void> updateAttendance(String studentId, String status) async {

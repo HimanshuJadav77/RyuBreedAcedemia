@@ -13,6 +13,18 @@ class SQLiteService {
   Database? _database;
   String? activeInstituteId;
   static bool _factoryInitialized = false;
+  final StreamController<String> _localDataChangedController =
+      StreamController<String>.broadcast();
+
+  /// Broadcast stream emitting the mutated table/key whenever local syncable
+  /// SQLite data changes. Does not emit on remote cloud pulls (`syncStatus = 1`).
+  Stream<String> get onLocalDataChanged => _localDataChangedController.stream;
+
+  void _notifyLocalDataChanged(String source) {
+    if (!_localDataChangedController.isClosed) {
+      _localDataChangedController.add(source);
+    }
+  }
 
   /// Ensures the platform database factory is assigned only once across the application lifecycle.
   static void ensureFactoryInitialized() {
@@ -890,7 +902,11 @@ class SQLiteService {
         if (activeInstituteId != null && activeInstituteId!.isNotEmpty) {
           map['instituteId'] = activeInstituteId;
         } else {
-          final settings = await db.query('Settings', limit: 1);
+          final settings = await db.query(
+            'Settings',
+            where: "value LIKE '%\"id\":%'",
+            limit: 1,
+          );
           if (settings.isNotEmpty) {
             map['instituteId'] = settings.first['key'] as String;
           }
@@ -906,12 +922,24 @@ class SQLiteService {
       map.putIfAbsent('lastUpdated', () => DateTime.now().millisecondsSinceEpoch);
     }
     map = normalizeRowForTable(table, map);
-    return await db.insert(table, map, conflictAlgorithm: ConflictAlgorithm.replace);
+    final result = await db.insert(
+      table,
+      map,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    if (syncableTables.contains(table)) {
+      _notifyLocalDataChanged(table);
+    }
+    return result;
   }
 
   Future<int> delete(String table, String idColumn, String idValue) async {
     final db = await database;
-    return await db.delete(table, where: '$idColumn = ?', whereArgs: [idValue]);
+    final deleted = await db.delete(table, where: '$idColumn = ?', whereArgs: [idValue]);
+    if (deleted > 0 && syncableTables.contains(table)) {
+      _notifyLocalDataChanged(table);
+    }
+    return deleted;
   }
 
   Future<int> update(String table, Map<String, dynamic> data, String idColumn, String idValue) async {
@@ -922,7 +950,11 @@ class SQLiteService {
       map['syncStatus'] = 0;
     }
     map = normalizeRowForTable(table, map);
-    return await db.update(table, map, where: '$idColumn = ?', whereArgs: [idValue]);
+    final updated = await db.update(table, map, where: '$idColumn = ?', whereArgs: [idValue]);
+    if (updated > 0 && syncableTables.contains(table)) {
+      _notifyLocalDataChanged(table);
+    }
+    return updated;
   }
 
   Future<int> markAsSynced(String table, String idColumn, String idValue) async {
@@ -930,14 +962,39 @@ class SQLiteService {
     return await db.update(table, {'syncStatus': 1}, where: '$idColumn = ?', whereArgs: [idValue]);
   }
 
-  Future<List<Map<String, dynamic>>> getUnsyncedRecords(String table) async {
+  Future<List<Map<String, dynamic>>> getUnsyncedRecords(String table, {String? instituteId}) async {
     final db = await database;
+    final scopeId = (instituteId != null && instituteId.isNotEmpty) ? instituteId : activeInstituteId;
+    if (syncableTables.contains(table) && scopeId != null && scopeId.isNotEmpty) {
+      return await db.query(
+        table,
+        where: 'syncStatus = ? AND instituteId = ?',
+        whereArgs: [0, scopeId],
+      );
+    }
     return await db.query(table, where: 'syncStatus = ?', whereArgs: [0]);
   }
 
-  Future<List<Map<String, dynamic>>> queryAll(String table, {String? where, List<dynamic>? whereArgs}) async {
+  Future<List<Map<String, dynamic>>> queryAll(
+    String table, {
+    String? where,
+    List<dynamic>? whereArgs,
+    bool enforceTenantScope = true,
+  }) async {
     final db = await database;
-    return await db.query(table, where: where, whereArgs: whereArgs);
+    String? effectiveWhere = where;
+    List<dynamic>? effectiveArgs = whereArgs;
+    final scopeId = activeInstituteId;
+    if (enforceTenantScope && syncableTables.contains(table) && scopeId != null && scopeId.isNotEmpty) {
+      if (effectiveWhere == null || effectiveWhere.trim().isEmpty) {
+        effectiveWhere = 'instituteId = ?';
+        effectiveArgs = [scopeId];
+      } else if (!effectiveWhere.contains('instituteId')) {
+        effectiveWhere = '($effectiveWhere) AND instituteId = ?';
+        effectiveArgs = [...?effectiveArgs, scopeId];
+      }
+    }
+    return await db.query(table, where: effectiveWhere, whereArgs: effectiveArgs);
   }
 
   final Map<String, Set<String>> _tableColumnsCache = {};
@@ -1023,23 +1080,109 @@ class SQLiteService {
   /// and then removes the row from the local SQLite table.
   Future<int> recordLocalDeletion(String table, String idColumn, String idValue, String instituteId) async {
     final db = await database;
-    await db.insert('DeletedRecords', {
-      'tableName': table,
-      'recordId': idValue,
-      'instituteId': instituteId,
-      'deletedAt': DateTime.now().millisecondsSinceEpoch,
+    final deleted = await db.transaction((txn) async {
+      await txn.insert('DeletedRecords', {
+        'tableName': table,
+        'recordId': idValue,
+        'instituteId': instituteId,
+        'deletedAt': DateTime.now().millisecondsSinceEpoch,
+      });
+      return await txn.delete(table, where: '$idColumn = ?', whereArgs: [idValue]);
     });
-    return await db.delete(table, where: '$idColumn = ?', whereArgs: [idValue]);
+    if (syncableTables.contains(table)) {
+      _notifyLocalDataChanged(table);
+    }
+    return deleted;
+  }
+
+  /// Queries batch and active student counts directly from SQLite,
+  /// scoped to [instituteId] (or [activeInstituteId]) when provided.
+  Future<({int batches, int students})> getInstituteCounts({
+    String? instituteId,
+  }) async {
+    final db = await database;
+    final scopeId =
+        (instituteId != null && instituteId.isNotEmpty) ? instituteId : activeInstituteId;
+
+    int countFromResult(List<Map<String, dynamic>> rows) {
+      if (rows.isEmpty) return 0;
+      return (rows.first['count'] as num?)?.toInt() ?? 0;
+    }
+
+    if (scopeId != null && scopeId.isNotEmpty) {
+      final batchRows = await db.rawQuery(
+        'SELECT COUNT(*) as count FROM Batches WHERE instituteId = ?',
+        [scopeId],
+      );
+      final studentRows = await db.rawQuery(
+        "SELECT COUNT(*) as count FROM Students WHERE instituteId = ? AND LOWER(COALESCE(status, 'active')) = 'active'",
+        [scopeId],
+      );
+      return (
+        batches: countFromResult(batchRows),
+        students: countFromResult(studentRows),
+      );
+    }
+
+    final batchRows = await db.rawQuery('SELECT COUNT(*) as count FROM Batches');
+    final studentRows = await db.rawQuery(
+      "SELECT COUNT(*) as count FROM Students WHERE LOWER(COALESCE(status, 'active')) = 'active'",
+    );
+    return (
+      batches: countFromResult(batchRows),
+      students: countFromResult(studentRows),
+    );
+  }
+
+  /// Deletes a record and records a cloud sync tombstone whenever an institute scope is
+  /// provided, active, or stored on the existing row.
+  Future<int> deleteWithSyncTombstone(
+    String table,
+    String idColumn,
+    String idValue, {
+    String? instituteId,
+  }) async {
+    var scopeId = (instituteId != null && instituteId.isNotEmpty)
+        ? instituteId
+        : activeInstituteId;
+    if (scopeId == null || scopeId.isEmpty) {
+      try {
+        final db = await database;
+        final rows = await db.query(
+          table,
+          columns: ['instituteId'],
+          where: '$idColumn = ?',
+          whereArgs: [idValue],
+          limit: 1,
+        );
+        if (rows.isNotEmpty) {
+          final rowInst = rows.first['instituteId']?.toString();
+          if (rowInst != null && rowInst.isNotEmpty) {
+            scopeId = rowInst;
+          }
+        }
+      } catch (_) {}
+    }
+    if (scopeId != null && scopeId.isNotEmpty) {
+      return await recordLocalDeletion(table, idColumn, idValue, scopeId);
+    }
+    return await delete(table, idColumn, idValue);
   }
 
   /// Returns total count of all unsynced records (syncStatus == 0) across all syncable tables
-  /// plus any pending DeletedRecords.
-  Future<int> getUnsyncedCountAllTables(List<String> syncableTables) async {
+  /// plus any pending DeletedRecords, scoped cleanly by instituteId when active.
+  Future<int> getUnsyncedCountAllTables(List<String> syncableTables, {String? instituteId}) async {
     final db = await database;
+    final scopeId = (instituteId != null && instituteId.isNotEmpty) ? instituteId : activeInstituteId;
     int totalUnsynced = 0;
     for (final table in syncableTables) {
       try {
-        final result = await db.rawQuery('SELECT COUNT(*) as count FROM $table WHERE syncStatus = 0');
+        final result = (scopeId != null && scopeId.isNotEmpty)
+            ? await db.rawQuery(
+                'SELECT COUNT(*) as count FROM $table WHERE syncStatus = 0 AND instituteId = ?',
+                [scopeId],
+              )
+            : await db.rawQuery('SELECT COUNT(*) as count FROM $table WHERE syncStatus = 0');
         if (result.isNotEmpty) {
           totalUnsynced += (result.first['count'] as num?)?.toInt() ?? 0;
         }
@@ -1049,7 +1192,9 @@ class SQLiteService {
     }
 
     try {
-      final delResult = await db.rawQuery('SELECT COUNT(*) as count FROM DeletedRecords');
+      final delResult = (scopeId != null && scopeId.isNotEmpty)
+          ? await db.rawQuery('SELECT COUNT(*) as count FROM DeletedRecords WHERE instituteId = ?', [scopeId])
+          : await db.rawQuery('SELECT COUNT(*) as count FROM DeletedRecords');
       if (delResult.isNotEmpty) {
         totalUnsynced += (delResult.first['count'] as num?)?.toInt() ?? 0;
       }
@@ -1070,14 +1215,32 @@ class SQLiteService {
     return null;
   }
 
-  /// Store or update a setting string in the Settings table
+  /// Store or update a setting string in the Settings table without triggering FK cascades.
   Future<void> setSetting(String key, String value) async {
     final db = await database;
-    await db.insert('Settings', {
-      'key': key,
+    final payload = {
       'value': value,
       'lastUpdated': DateTime.now().millisecondsSinceEpoch,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    };
+    final updated = await db.update(
+      'Settings',
+      payload,
+      where: 'key = ?',
+      whereArgs: [key],
+    );
+    if (updated == 0) {
+      await db.insert(
+        'Settings',
+        {'key': key, ...payload},
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+    if ((key.startsWith('staff_directory_dirty_') ||
+            key.startsWith('institute_timetable_dirty_') ||
+            key.startsWith('institute_holidays_dirty_')) &&
+        value == '1') {
+      _notifyLocalDataChanged(key);
+    }
   }
 
   /// Ensures that a primary institute setting row exists in Settings(key)
@@ -1098,6 +1261,44 @@ class SQLiteService {
         {
           'key': instituteId,
           'value': jsonEncode(valueMap),
+          'lastUpdated': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    } else if ((name != null && name.isNotEmpty) || (email != null && email.isNotEmpty)) {
+      await updateInstituteSetting(instituteId, name: name, email: email);
+    }
+  }
+
+  /// Updates an existing Settings profile entry for [instituteId] without breaking FK references.
+  Future<void> updateInstituteSetting(String instituteId, {String? name, String? email}) async {
+    if (instituteId.isEmpty) return;
+    final db = await database;
+    final existing = await db.query('Settings', where: 'key = ?', whereArgs: [instituteId], limit: 1);
+    Map<String, dynamic> map = {'id': instituteId};
+    if (existing.isNotEmpty && existing.first['value'] is String) {
+      try {
+        map = Map<String, dynamic>.from(jsonDecode(existing.first['value'] as String) as Map);
+      } catch (_) {}
+    }
+    if (name != null && name.isNotEmpty) map['name'] = name;
+    if (email != null && email.isNotEmpty) map['email'] = email;
+    map['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
+    final updated = await db.update(
+      'Settings',
+      {
+        'value': jsonEncode(map),
+        'lastUpdated': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'key = ?',
+      whereArgs: [instituteId],
+    );
+    if (updated == 0) {
+      await db.insert(
+        'Settings',
+        {
+          'key': instituteId,
+          'value': jsonEncode(map),
           'lastUpdated': DateTime.now().millisecondsSinceEpoch,
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,

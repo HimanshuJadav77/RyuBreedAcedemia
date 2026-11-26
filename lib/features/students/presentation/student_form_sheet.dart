@@ -4,6 +4,7 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../batches/presentation/batch_form_sheet.dart';
 import 'multi_student_form_sheet.dart';
 import '../../../core/subscription/subscription_provider.dart';
@@ -86,12 +87,9 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
     if (!_formKey.currentState!.validate()) return;
 
     if (_selectedBatch == null || _selectedBatch!.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select an active classroom batch.'),
-          backgroundColor: AppColors.warning,
-          behavior: SnackBarBehavior.floating,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        'Please select an active classroom batch.',
       );
       return;
     }
@@ -111,12 +109,10 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
 
     final appState = ref.read(appStateProvider);
     if (!isEditing && appState.isFreeTier && !appState.canAddStudent) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(appState.freeTierLimitMessage),
-          backgroundColor: AppColors.warning,
-          behavior: SnackBarBehavior.floating,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        appState.freeTierLimitMessage,
+        title: 'Plan Limit Reached',
       );
       return;
     }
@@ -158,10 +154,14 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
         }
 
         if (mounted) {
+          final hostContext = Navigator.of(context).context;
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Student updated successfully')),
-          );
+          if (hostContext.mounted) {
+            await AppDialogs.showSuccess(
+              hostContext,
+              'Student updated successfully.',
+            );
+          }
         }
       } else {
         final currentStudents = ref.read(studentsProvider).value ?? appState.students;
@@ -188,21 +188,30 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
         await notifier.addStudent(newStudent);
         appState.addStudentLocally(newStudent);
 
+        if (newStudent.status.trim().toLowerCase() == 'active') {
+          final batches = ref.read(batchesProvider).value ?? [];
+          final matchingBatch = batches
+              .where((x) => x.name.toLowerCase() == batchName.toLowerCase())
+              .firstOrNull;
+          if (matchingBatch != null) {
+            await ref.read(batchesProvider.notifier).incrementEnrolled(matchingBatch.id);
+          }
+        }
+
         if (mounted) {
+          final hostContext = Navigator.of(context).context;
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Student enrolled successfully')),
-          );
+          if (hostContext.mounted) {
+            await AppDialogs.showSuccess(
+              hostContext,
+              'Student enrolled successfully.',
+            );
+          }
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save student: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        await AppDialogs.showError(context, 'Failed to save student: $e');
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);

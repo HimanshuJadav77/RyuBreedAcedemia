@@ -25,15 +25,65 @@ class SchedulingRepository implements ISchedulingRepository {
 
   SchedulingRepository({SQLiteService? dbService}) : _dbService = dbService ?? SQLiteService();
 
-  static const String _timetableKey = 'institute_timetable';
-  static const String _holidaysKey = 'institute_holidays';
+  static const String _legacyTimetableKey = 'institute_timetable';
+  static const String _legacyHolidaysKey = 'institute_holidays';
+
+  String _scopedKey(String baseKey) {
+    final instId = _dbService.activeInstituteId;
+    if (instId != null && instId.isNotEmpty) {
+      return '${baseKey}_$instId';
+    }
+    return baseKey;
+  }
+
+  Future<String?> _readScopedSetting(String baseKey) async {
+    final key = _scopedKey(baseKey);
+    final rows = await _dbService.queryAll('Settings', where: 'key = ?', whereArgs: [key]);
+    if (rows.isNotEmpty && rows.first['value'] != null) {
+      return rows.first['value'] as String;
+    }
+    final instId = _dbService.activeInstituteId;
+    if (instId != null && instId.isNotEmpty) {
+      final ownerKey = '${baseKey}_legacy_owner';
+      final owner = await _dbService.getSetting(ownerKey);
+      if (owner == null || owner.isEmpty || owner == instId) {
+        final legacyRows = await _dbService.queryAll('Settings', where: 'key = ?', whereArgs: [baseKey]);
+        if (legacyRows.isNotEmpty && legacyRows.first['value'] != null) {
+          final legacyVal = legacyRows.first['value'] as String;
+          await _dbService.setSetting(key, legacyVal);
+          await _dbService.setSetting(ownerKey, instId);
+          await _dbService.setSetting('${baseKey}_dirty_$instId', '1');
+          await _dbService.setSetting(
+            '${baseKey}_${instId}_lastModified',
+            DateTime.now().millisecondsSinceEpoch.toString(),
+          );
+          return legacyVal;
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<void> _writeScopedSetting(String baseKey, String serialized) async {
+    final key = _scopedKey(baseKey);
+    await _dbService.setSetting(key, serialized);
+    final instId = _dbService.activeInstituteId;
+    if (instId != null && instId.isNotEmpty) {
+      await _dbService.setSetting('${baseKey}_legacy_owner', instId);
+      await _dbService.setSetting('${baseKey}_dirty_$instId', '1');
+      await _dbService.setSetting(
+        '${baseKey}_${instId}_lastModified',
+        DateTime.now().millisecondsSinceEpoch.toString(),
+      );
+    }
+  }
 
   @override
   Future<List<TimetableSlotModel>> getTimetableSlots() async {
     try {
-      final rows = await _dbService.queryAll('Settings', where: 'key = ?', whereArgs: [_timetableKey]);
-      if (rows.isNotEmpty && rows.first['value'] != null) {
-        final decoded = jsonDecode(rows.first['value'] as String) as List;
+      final raw = await _readScopedSetting(_legacyTimetableKey);
+      if (raw != null) {
+        final decoded = jsonDecode(raw) as List;
         return decoded.map((e) => TimetableSlotModel.fromJson(e as Map<String, dynamic>)).toList();
       }
     } catch (e) {
@@ -46,7 +96,7 @@ class SchedulingRepository implements ISchedulingRepository {
   Future<void> saveTimetableSlots(List<TimetableSlotModel> slots) async {
     try {
       final encoded = jsonEncode(slots.map((s) => s.toJson()).toList());
-      await _dbService.setSetting(_timetableKey, encoded);
+      await _writeScopedSetting(_legacyTimetableKey, encoded);
     } catch (e) {
       AppLogger.warning('Error writing timetable to SQLite: $e');
       rethrow;
@@ -81,9 +131,9 @@ class SchedulingRepository implements ISchedulingRepository {
   @override
   Future<List<HolidayModel>> getHolidays() async {
     try {
-      final rows = await _dbService.queryAll('Settings', where: 'key = ?', whereArgs: [_holidaysKey]);
-      if (rows.isNotEmpty && rows.first['value'] != null) {
-        final decoded = jsonDecode(rows.first['value'] as String) as List;
+      final raw = await _readScopedSetting(_legacyHolidaysKey);
+      if (raw != null) {
+        final decoded = jsonDecode(raw) as List;
         return decoded.map((e) => HolidayModel(
           id: e['id'] ?? '',
           name: e['name'] ?? '',
@@ -110,7 +160,7 @@ class SchedulingRepository implements ISchedulingRepository {
         'description': h.description,
         'isRecurring': h.isRecurring,
       }).toList());
-      await _dbService.setSetting(_holidaysKey, encoded);
+      await _writeScopedSetting(_legacyHolidaysKey, encoded);
     } catch (e) {
       AppLogger.warning('Error writing holidays to SQLite: $e');
       rethrow;

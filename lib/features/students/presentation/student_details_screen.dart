@@ -5,6 +5,7 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 import 'student_form_sheet.dart';
 
 /// Material 3 Student Profile and Details Screen.
@@ -25,40 +26,44 @@ class StudentDetailsScreen extends ConsumerWidget {
     );
   }
 
-  void _confirmDelete(BuildContext context, WidgetRef ref) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Student'),
-        content: Text(
+  Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
+    final confirmed = await AppDialogs.showConfirm(
+      context,
+      title: 'Delete Student',
+      message:
           'Are you sure you want to remove ${student.name} from the institute database? This action cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
-            onPressed: () async {
-              Navigator.pop(ctx); // Close dialog
-              final appState = ref.read(appStateProvider);
-              await ref.read(studentsProvider.notifier).deleteStudent(
-                student.id,
-                instituteId: appState.instituteId,
-              );
-              if (context.mounted) {
-                Navigator.pop(context); // Go back to student list
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Removed ${student.name}')),
-                );
-              }
-            },
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Delete',
+      isDestructive: true,
     );
+
+    if (confirmed && context.mounted) {
+      final hostContext = Navigator.of(context).context;
+      final appState = ref.read(appStateProvider);
+      await ref.read(studentsProvider.notifier).deleteStudent(
+        student.id,
+        instituteId: appState.instituteId,
+      );
+      if (student.isActive && student.batch.trim().isNotEmpty) {
+        final batches = ref.read(batchesProvider).valueOrNull ?? [];
+        final matchingBatch = batches
+            .where((b) => b.name.toLowerCase() == student.batch.trim().toLowerCase())
+            .firstOrNull;
+        if (matchingBatch != null) {
+          await ref.read(batchesProvider.notifier).decrementEnrolled(matchingBatch.id);
+        }
+        ref.invalidate(batchesProvider);
+      }
+      if (context.mounted) {
+        Navigator.pop(context); // Go back to student list
+      }
+      if (hostContext.mounted) {
+        await AppDialogs.showSuccess(
+          hostContext,
+          'Removed ${student.name}.',
+          title: 'Student Removed',
+        );
+      }
+    }
   }
 
   @override

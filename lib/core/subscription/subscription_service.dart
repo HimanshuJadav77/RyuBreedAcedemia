@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
 import '../../database/sqlite_service.dart';
 import '../security/app_logger.dart';
 import 'subscription_model.dart';
@@ -60,7 +61,27 @@ class SubscriptionService {
     status: 'unsubscribed',
   );
 
+  List<Map<String, dynamic>> _cachedPlans = const [];
+  List<Map<String, dynamic>> get cachedPlans => _cachedPlans;
+
   SubscriptionModel get current => _current;
+
+  void reset() {
+    _current = const SubscriptionModel(
+      instituteId: '',
+      plan: PlanTier.free,
+      status: 'unsubscribed',
+    );
+    _cachedPlans = const [];
+  }
+
+  Future<List<Map<String, dynamic>>> fetchPlans() async {
+    final plans = await _apiClient.fetchPlans();
+    if (plans.isNotEmpty) {
+      _cachedPlans = List<Map<String, dynamic>>.unmodifiable(plans);
+    }
+    return plans;
+  }
 
   void setCurrentForTesting(SubscriptionModel sub) {
     _current = sub;
@@ -144,17 +165,21 @@ class SubscriptionService {
         }
 
         final now = DateTime.now();
+        final isLifetime = data['isLifetime'] == true;
         final isTemporallyValid =
-            validUntil == null || now.isBefore(validUntil);
+            isLifetime || (validUntil != null && now.toUtc().isBefore(validUntil.toUtc()));
         final isActiveOrTrial = status == 'active' || status == 'trial';
 
+        final expiredTrialUsed = isTrial || data['trialUsed'] == true || status == 'revoked';
         if (!isActiveOrTrial || !isTemporallyValid) {
           _current = SubscriptionModel(
             instituteId: instituteId,
             licenseKey: licenseKey,
             plan: PlanTier.free,
-            status: 'expired',
+            status: status == 'revoked' ? 'revoked' : 'expired',
             isTrial: isTrial,
+            trialUsed: expiredTrialUsed,
+            trialEligible: !expiredTrialUsed,
             paymentId: paymentId,
             activatedAt: activatedAt,
             validUntil: validUntil,
@@ -166,6 +191,8 @@ class SubscriptionService {
             plan: resolvedPlan,
             status: isTrial ? 'trial' : 'active',
             isTrial: isTrial,
+            trialUsed: isTrial || data['trialUsed'] == true,
+            trialEligible: false,
             paymentId: paymentId,
             activatedAt: activatedAt,
             validUntil: validUntil,
@@ -191,12 +218,13 @@ class SubscriptionService {
         final isLifetime = data['isLifetime'] == true;
 
         DateTime? validUntil;
-        if (data['expiryDate'] is Timestamp) {
-          validUntil = (data['expiryDate'] as Timestamp).toDate();
-        } else if (data['expiryDate'] is String) {
-          validUntil = DateTime.tryParse(data['expiryDate'] as String);
-        } else if (data['expiryDate'] is int) {
-          validUntil = DateTime.fromMillisecondsSinceEpoch(data['expiryDate'] as int);
+        final rawExpiry = data['trialEndsAt'] ?? data['expiryDate'];
+        if (rawExpiry is Timestamp) {
+          validUntil = rawExpiry.toDate();
+        } else if (rawExpiry is String) {
+          validUntil = DateTime.tryParse(rawExpiry);
+        } else if (rawExpiry is int) {
+          validUntil = DateTime.fromMillisecondsSinceEpoch(rawExpiry);
         }
 
         PlanTier resolvedPlan = PlanTier.free;
@@ -207,18 +235,38 @@ class SubscriptionService {
         }
 
         final now = DateTime.now();
-        final isTemporallyValid = validUntil == null || now.isBefore(validUntil);
-        final isActive = status == 'active' || isLifetime;
+        final isTemporallyValid =
+            isLifetime || (validUntil != null && now.toUtc().isBefore(validUntil.toUtc()));
+        final isActive = status == 'active' || status == 'trial' || isLifetime;
 
         if (isActive && isTemporallyValid) {
           _current = SubscriptionModel(
             instituteId: instituteId,
             licenseKey: licenseKey,
             plan: resolvedPlan,
-            status: 'active',
-            isTrial: false,
+            status: status == 'trial' ? 'trial' : 'active',
+            isTrial: status == 'trial',
+            trialUsed: status == 'trial' || data['trialUsed'] == true,
+            trialEligible: false,
             validUntil: validUntil,
           );
+          await _cacheSubscriptionLocally(_current);
+          return _current;
+        }
+        if (data['trialUsed'] == true || status == 'revoked' || status == 'expired') {
+          _current = (status == 'expired' || status == 'revoked')
+              ? SubscriptionModel.expired(
+                  instituteId,
+                  status: status,
+                  validUntil: validUntil,
+                  licenseKey: licenseKey,
+                  isTrial: status == 'trial' || data['trialUsed'] == true,
+                )
+              : SubscriptionModel.localOnly(
+                  instituteId,
+                  trialEligible: false,
+                  trialUsed: data['trialUsed'] == true,
+                );
           await _cacheSubscriptionLocally(_current);
           return _current;
         }
@@ -262,7 +310,9 @@ class SubscriptionService {
         await fetchAndVerifyLicense(instituteId);
         return true;
       } else {
-        final msg = result['message']?.toString() ?? 'Trial provisioning failed on Worker';
+        final msg = result['error']?['message']?.toString() ??
+            result['message']?.toString() ??
+            'Trial provisioning failed on Worker';
         await SQLiteService().setSetting('trial_last_error_$instituteId', msg);
       }
     } catch (e) {
@@ -602,6 +652,175 @@ class SubscriptionService {
     if (orderId == null || orderId.trim().isEmpty) return false;
     if (signature == null || signature.trim().isEmpty) return false;
     return paymentId.startsWith('pay_') && orderId.startsWith('order_');
+  }
+
+  DateTime? _parseFlexibleDate(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is DateTime) return raw;
+    if (raw is Timestamp) return raw.toDate();
+    if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
+    if (raw is String) return DateTime.tryParse(raw);
+    return null;
+  }
+
+  String _resolvePlanLabel(String? rawPlanId, {String? explicitName, bool isTrial = false}) {
+    if (explicitName != null && explicitName.trim().isNotEmpty) {
+      return SubscriptionModel.formatPlanTitleCase(explicitName);
+    }
+    final normalized = (rawPlanId ?? '').toLowerCase();
+    if (isTrial && normalized.isEmpty) return '7-Day Free Trial';
+    if (normalized.contains('smart')) return 'Smart Plan';
+    if (normalized.contains('core')) return 'Core Plan';
+    return SubscriptionModel.formatPlanTitleCase(rawPlanId ?? 'Local Only');
+  }
+
+  /// Fetches historical and expired subscription/trial/order records for [instituteId].
+  /// Strictly read-only across rules-permitted paths.
+  Future<List<SubscriptionHistoryEntry>> fetchSubscriptionHistory(
+    String instituteId,
+  ) async {
+    if (instituteId.isEmpty || instituteId.startsWith('mock-')) {
+      return const [];
+    }
+    if (_customFirestore == null && Firebase.apps.isEmpty) {
+      return const [];
+    }
+
+    final entries = <String, SubscriptionHistoryEntry>{};
+
+    // 1. Direct license mirror document (captures expired license/trial even if no history table exists)
+    try {
+      final licenseDoc = await firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('license')
+          .doc('current')
+          .get()
+          .timeout(const Duration(seconds: 8));
+      if (licenseDoc.exists && licenseDoc.data() != null) {
+        final d = licenseDoc.data()!;
+        final planId = (d['planId'] ?? '').toString();
+        final status = (d['status'] ?? 'expired').toString();
+        final isTrial = d['isTrial'] == true;
+        final key = 'license_${licenseDoc.id}';
+        entries[key] = SubscriptionHistoryEntry(
+          id: key,
+          planId: planId,
+          planName: _resolvePlanLabel(
+            planId,
+            explicitName: d['planName'] as String?,
+            isTrial: isTrial,
+          ),
+          status: status,
+          isTrial: isTrial,
+          startedAt: _parseFlexibleDate(d['activatedAt'] ?? d['startedAt']),
+          endedAt: _parseFlexibleDate(d['validUntil'] ?? d['expiresAt']),
+          amountINR: (d['amountINR'] as num?)?.toInt(),
+          licenseKey: d['licenseKey'] as String?,
+          paymentId: d['paymentId'] as String?,
+        );
+      }
+    } catch (e) {
+      AppLogger.info('Subscription history license check notice: $e');
+    }
+
+    // 2. Global /subscriptions records owned by institute
+    try {
+      final subSnap = await firestore
+          .collection('subscriptions')
+          .where('instituteId', isEqualTo: instituteId)
+          .get()
+          .timeout(const Duration(seconds: 8));
+      for (final doc in subSnap.docs) {
+        final d = doc.data();
+        final planId = (d['planId'] ?? d['planTier'] ?? '').toString();
+        final status = (d['status'] ?? 'active').toString();
+        final isTrial = d['isTrial'] == true;
+        entries['sub_${doc.id}'] = SubscriptionHistoryEntry(
+          id: 'sub_${doc.id}',
+          planId: planId,
+          planName: _resolvePlanLabel(
+            planId,
+            explicitName: d['planName'] as String?,
+            isTrial: isTrial,
+          ),
+          status: status,
+          isTrial: isTrial,
+          startedAt: _parseFlexibleDate(d['activatedAt'] ?? d['startAt'] ?? d['createdAt']),
+          endedAt: _parseFlexibleDate(d['validUntil'] ?? d['endAt']),
+          amountINR: (d['amountINR'] as num?)?.toInt() ?? (d['amount'] as num?)?.toInt(),
+          licenseKey: d['licenseKey'] as String?,
+          paymentId: d['paymentId'] as String?,
+        );
+      }
+    } catch (e) {
+      AppLogger.info('Subscription history /subscriptions query notice: $e');
+    }
+
+    // 3. Global /subscription_trials records owned by institute
+    try {
+      final trialSnap = await firestore
+          .collection('subscription_trials')
+          .where('instituteId', isEqualTo: instituteId)
+          .get()
+          .timeout(const Duration(seconds: 8));
+      for (final doc in trialSnap.docs) {
+        final d = doc.data();
+        final endAt = _parseFlexibleDate(d['trialEndsAt'] ?? d['validUntil'] ?? d['endAt']);
+        final expiredByTime = endAt != null && DateTime.now().toUtc().isAfter(endAt.toUtc());
+        final status = (d['status'] as String?) ?? (expiredByTime ? 'expired' : 'trial');
+        entries['trial_${doc.id}'] = SubscriptionHistoryEntry(
+          id: 'trial_${doc.id}',
+          planId: (d['planId'] ?? 'smart199').toString(),
+          planName: '7-Day Free Trial',
+          status: expiredByTime ? 'expired' : status,
+          isTrial: true,
+          startedAt: _parseFlexibleDate(d['trialStartedAt'] ?? d['startedAt'] ?? d['createdAt']),
+          endedAt: endAt,
+          licenseKey: d['licenseKey'] as String?,
+        );
+      }
+    } catch (e) {
+      AppLogger.info('Subscription history trials query notice: $e');
+    }
+
+    // 4. Paid orders fallback (/institutes/{id}/subscription_orders)
+    try {
+      final orderSnap = await firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('subscription_orders')
+          .where('status', isEqualTo: 'paid')
+          .get()
+          .timeout(const Duration(seconds: 8));
+      for (final doc in orderSnap.docs) {
+        final d = doc.data();
+        final planId = (d['planId'] ?? '').toString();
+        final amountPaise = (d['amount'] as num?)?.toInt();
+        entries['order_${doc.id}'] = SubscriptionHistoryEntry(
+          id: 'order_${doc.id}',
+          planId: planId,
+          planName: _resolvePlanLabel(planId),
+          status: (d['status'] ?? 'paid').toString(),
+          isTrial: false,
+          startedAt: _parseFlexibleDate(d['paidAt'] ?? d['createdAt']),
+          endedAt: _parseFlexibleDate(d['validUntil']),
+          amountINR: (d['amountINR'] as num?)?.toInt() ??
+              (amountPaise != null && amountPaise >= 100 ? amountPaise ~/ 100 : null),
+          paymentId: d['paymentId'] as String?,
+        );
+      }
+    } catch (e) {
+      AppLogger.info('Subscription history orders query notice: $e');
+    }
+
+    final list = entries.values.toList();
+    list.sort((a, b) {
+      final bDate = b.endedAt ?? b.startedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final aDate = a.endedAt ?? a.startedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return bDate.compareTo(aDate);
+    });
+    return list;
   }
 
   // --- Convenience Entitlement Checks ---

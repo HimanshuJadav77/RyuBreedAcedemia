@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 
 /// Clean Material 3 Modal Bottom Sheet for Adding and Editing Timetable Slots.
 /// Google Classroom simplicity: Batch dropdown, Day selector, Time pickers, Room, and Teacher.
@@ -168,22 +169,20 @@ class _TimetableFormSheetState extends ConsumerState<TimetableFormSheet> {
       }
 
       if (mounted) {
+        final hostContext = Navigator.of(context).context;
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isEditing ? 'Class slot updated' : 'Class slot added to timetable'),
-            backgroundColor: AppColors.success,
-          ),
-        );
+        if (hostContext.mounted) {
+          await AppDialogs.showSuccess(
+            hostContext,
+            isEditing
+                ? 'Class slot updated.'
+                : 'Class slot added to timetable.',
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error saving class slot: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        await AppDialogs.showError(context, 'Error saving class slot: $e');
       }
     } finally {
       if (mounted) {

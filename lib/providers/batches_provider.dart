@@ -69,11 +69,12 @@ class BatchesNotifier extends AsyncNotifier<List<BatchModel>> {
     final current = state.valueOrNull ?? [];
     current.removeWhere((b) => b.id == batchId);
     state = AsyncValue.data(List.from(current));
-    if (instituteId != null && instituteId.isNotEmpty) {
-      await SQLiteService().recordLocalDeletion('Batches', 'id', batchId, instituteId);
-    } else {
-      await SQLiteService().delete('Batches', 'id', batchId);
-    }
+    await SQLiteService().deleteWithSyncTombstone(
+      'Batches',
+      'id',
+      batchId,
+      instituteId: instituteId,
+    );
   }
 
   Future<void> incrementEnrolled(String batchId) async {

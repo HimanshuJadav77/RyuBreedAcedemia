@@ -70,7 +70,7 @@ class HomeworksNotifier extends AsyncNotifier<List<HomeworkModel>> {
     final current = state.valueOrNull ?? [];
     current.removeWhere((h) => h.id == id);
     state = AsyncValue.data(List.from(current));
-    await SQLiteService().delete('Homework', 'id', id);
+    await SQLiteService().deleteWithSyncTombstone('Homework', 'id', id);
   }
 
   Future<void> toggleHomeworkStatus(String id) async {
@@ -170,7 +170,7 @@ class TestsNotifier extends AsyncNotifier<List<TestModel>> {
     final current = state.valueOrNull ?? [];
     current.removeWhere((t) => t.id == id);
     state = AsyncValue.data(List.from(current));
-    await SQLiteService().delete('Tests', 'id', id);
+    await SQLiteService().deleteWithSyncTombstone('Tests', 'id', id);
   }
 }
 
@@ -315,7 +315,7 @@ class HomeworkSubmissionsNotifier extends AsyncNotifier<List<HomeworkSubmissionM
     final current = state.valueOrNull ?? [];
     current.removeWhere((s) => s.id == id);
     state = AsyncValue.data(List.from(current));
-    await SQLiteService().delete('HomeworkSubmissions', 'id', id);
+    await SQLiteService().deleteWithSyncTombstone('HomeworkSubmissions', 'id', id);
   }
 }
 
@@ -397,7 +397,7 @@ class StudyMaterialsNotifier extends AsyncNotifier<List<StudyMaterialModel>> {
     final current = state.valueOrNull ?? [];
     current.removeWhere((m) => m.id == id);
     state = AsyncValue.data(List.from(current));
-    await SQLiteService().delete('StudyMaterials', 'id', id);
+    await SQLiteService().deleteWithSyncTombstone('StudyMaterials', 'id', id);
   }
 }
 
@@ -473,7 +473,7 @@ class ChaptersNotifier extends AsyncNotifier<List<ChapterModel>> {
     final current = state.valueOrNull ?? [];
     current.removeWhere((c) => c.id == id);
     state = AsyncValue.data(List.from(current));
-    await SQLiteService().delete('Chapters', 'id', id);
+    await SQLiteService().deleteWithSyncTombstone('Chapters', 'id', id);
   }
 }
 
@@ -565,7 +565,7 @@ class LessonPlansNotifier extends AsyncNotifier<List<LessonPlanModel>> {
     final current = state.valueOrNull ?? [];
     current.removeWhere((p) => p.id == id);
     state = AsyncValue.data(List.from(current));
-    await SQLiteService().delete('LessonPlans', 'id', id);
+    await SQLiteService().deleteWithSyncTombstone('LessonPlans', 'id', id);
   }
 }
 

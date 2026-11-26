@@ -35,7 +35,7 @@ Widget buildScreenContent(int index, void Function(int) onNavigateTab) {
     case 9:
       return const SchedulingScreen();
     case 10:
-      return const SettingsScreen();
+      return const SettingsScreen(showAppBar: false);
     default:
       return DashboardScreen(onNavigateTab: onNavigateTab);
   }

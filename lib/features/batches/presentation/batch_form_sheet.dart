@@ -4,6 +4,7 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
 
@@ -120,12 +121,10 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
 
     final appState = ref.read(appStateProvider);
     if (!isEditing && appState.isFreeTier && !appState.canAddBatch) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(appState.freeTierLimitMessage),
-          backgroundColor: AppColors.warning,
-          behavior: SnackBarBehavior.floating,
-        ),
+      await AppDialogs.showWarning(
+        context,
+        appState.freeTierLimitMessage,
+        title: 'Plan Limit Reached',
       );
       return;
     }
@@ -153,10 +152,14 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
         await notifier.updateBatch(updated);
 
         if (mounted) {
+          final hostContext = Navigator.of(context).context;
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Batch updated successfully')),
-          );
+          if (hostContext.mounted) {
+            await AppDialogs.showSuccess(
+              hostContext,
+              'Batch updated successfully.',
+            );
+          }
         }
       } else {
         final newBatch = BatchModel(
@@ -174,20 +177,19 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
         await notifier.addBatch(newBatch);
 
         if (mounted) {
+          final hostContext = Navigator.of(context).context;
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Batch created successfully')),
-          );
+          if (hostContext.mounted) {
+            await AppDialogs.showSuccess(
+              hostContext,
+              'Batch created successfully.',
+            );
+          }
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save batch: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        await AppDialogs.showError(context, 'Failed to save batch: $e');
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);

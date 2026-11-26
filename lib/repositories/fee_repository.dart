@@ -140,8 +140,8 @@ class FeeRepository {
   }
 
   FeePaymentModel _paymentFromMap(Map<String, dynamic> e) {
-    final statusStr = e['status'] as String? ?? 'pending';
-    final statusEnum = statusStr == 'success'
+    final statusStr = (e['status'] as String? ?? 'pending').trim().toLowerCase();
+    final statusEnum = (statusStr == 'success' || statusStr == 'completed')
         ? FeePaymentStatus.success
         : (statusStr == 'failed' ? FeePaymentStatus.failed : FeePaymentStatus.pending);
 

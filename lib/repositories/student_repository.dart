@@ -27,52 +27,83 @@ class StudentRepository implements BaseRepository<StudentModel> {
   }
 
   @override
-  Future<int> insert(StudentModel student) async {
-    return await dbService.insert(tableName, _toMap(student));
+  Future<int> insert(StudentModel student, {String? instituteId}) async {
+    return await dbService.insert(tableName, _toMap(student, instituteId: instituteId));
   }
 
   @override
-  Future<int> update(StudentModel student) async {
-    return await dbService.update(tableName, _toMap(student), primaryKey, student.id);
+  Future<int> update(StudentModel student, {String? instituteId}) async {
+    return await dbService.update(
+      tableName,
+      _toMap(student, instituteId: instituteId),
+      primaryKey,
+      student.id,
+    );
   }
 
   @override
   Future<int> delete(String id, {String? instituteId}) async {
-    if (instituteId != null && instituteId.isNotEmpty) {
-      return await dbService.recordLocalDeletion(tableName, primaryKey, id, instituteId);
-    }
-    return await dbService.delete(tableName, primaryKey, id);
+    return await dbService.deleteWithSyncTombstone(
+      tableName,
+      primaryKey,
+      id,
+      instituteId: instituteId,
+    );
   }
 
   /// Atomic student admission: inserts student and increments batch enrollment in a single SQLite transaction
-  Future<void> admitStudentWithBatchUpdate(StudentModel student, String? batchId) async {
+  /// Atomic student admission: inserts student and increments batch enrollment in single transaction
+  Future<void> admitStudentWithBatchUpdate(
+    StudentModel student,
+    String? batchId, {
+    String? instituteId,
+  }) async {
     final db = await dbService.database;
+    final scopeId = (instituteId != null && instituteId.isNotEmpty)
+        ? instituteId
+        : dbService.activeInstituteId;
     await db.transaction((txn) async {
-      final data = _toMap(student);
-      data['lastModified'] = DateTime.now().millisecondsSinceEpoch;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final data = _toMap(student, instituteId: scopeId);
+      data['lastModified'] = now;
       data['syncStatus'] = 0;
       await txn.insert(tableName, data);
 
-      if (batchId != null && batchId.isNotEmpty) {
-        await txn.rawUpdate(
-          'UPDATE Batches SET enrolled = enrolled + 1, syncStatus = 0, lastModified = ? WHERE id = ?',
-          [DateTime.now().millisecondsSinceEpoch, batchId],
-        );
+      if (batchId != null &&
+          batchId.isNotEmpty &&
+          student.status.trim().toLowerCase() == 'active') {
+        if (scopeId != null && scopeId.isNotEmpty) {
+          await txn.rawUpdate(
+            'UPDATE Batches SET enrolled = enrolled + 1, syncStatus = 0, lastModified = ? WHERE id = ? AND instituteId = ?',
+            [now, batchId, scopeId],
+          );
+        } else {
+          await txn.rawUpdate(
+            'UPDATE Batches SET enrolled = enrolled + 1, syncStatus = 0, lastModified = ? WHERE id = ?',
+            [now, batchId],
+          );
+        }
       }
     });
   }
 
   /// Atomic multi-student admission: inserts all students and updates batch enrollment counts
   /// within a single SQLite transaction to ensure ACID safety.
-  Future<void> admitMultipleStudents(List<StudentModel> students) async {
+  Future<void> admitMultipleStudents(
+    List<StudentModel> students, {
+    String? instituteId,
+  }) async {
     if (students.isEmpty) return;
     final db = await dbService.database;
+    final scopeId = (instituteId != null && instituteId.isNotEmpty)
+        ? instituteId
+        : dbService.activeInstituteId;
     await db.transaction((txn) async {
       final now = DateTime.now().millisecondsSinceEpoch;
       final batchCounts = <String, int>{};
 
       for (final student in students) {
-        final data = _toMap(student);
+        final data = _toMap(student, instituteId: scopeId);
         data['lastModified'] = now;
         data['syncStatus'] = 0;
         await txn.insert(tableName, data);
@@ -84,10 +115,17 @@ class StudentRepository implements BaseRepository<StudentModel> {
       }
 
       for (final entry in batchCounts.entries) {
-        await txn.rawUpdate(
-          'UPDATE Batches SET enrolled = enrolled + ?, syncStatus = 0, lastModified = ? WHERE LOWER(name) = ?',
-          [entry.value, now, entry.key],
-        );
+        if (scopeId != null && scopeId.isNotEmpty) {
+          await txn.rawUpdate(
+            'UPDATE Batches SET enrolled = enrolled + ?, syncStatus = 0, lastModified = ? WHERE LOWER(name) = ? AND instituteId = ?',
+            [entry.value, now, entry.key, scopeId],
+          );
+        } else {
+          await txn.rawUpdate(
+            'UPDATE Batches SET enrolled = enrolled + ?, syncStatus = 0, lastModified = ? WHERE LOWER(name) = ?',
+            [entry.value, now, entry.key],
+          );
+        }
       }
     });
   }
@@ -154,9 +192,13 @@ class StudentRepository implements BaseRepository<StudentModel> {
     );
   }
 
-  Map<String, dynamic> _toMap(StudentModel s) {
+  Map<String, dynamic> _toMap(StudentModel s, {String? instituteId}) {
+    final scopeId = (instituteId != null && instituteId.isNotEmpty)
+        ? instituteId
+        : dbService.activeInstituteId;
     return {
       'id': s.id,
+      if (scopeId != null && scopeId.isNotEmpty) 'instituteId': scopeId,
       'studentId': s.studentId,
       'name': s.name,
       'batch': s.batch,

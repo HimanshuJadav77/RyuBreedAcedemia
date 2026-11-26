@@ -1,31 +1,38 @@
-import 'dart:async';
 import 'dart:convert';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart' show Firebase;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_service.dart';
+import '../../../core/ui/app_dialogs.dart';
+import '../../../database/sqlite_service.dart';
 import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../routes/app_routes.dart';
+import '../../../services/backup_service.dart';
+import '../../../services/file_export_service.dart';
+import '../../../services/firebase_service.dart';
 import '../../../state/app_state.dart';
 import '../../../sync/sync_manager.dart';
 import '../../../theme/app_theme.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import '../../../services/backup_service.dart';
-import '../../../screens/pricing_tier_modal.dart';
-import '../../../core/subscription/subscription_provider.dart';
-import '../../../core/subscription/subscription_service.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
+import '../../profile/presentation/edit_institute_dialog.dart';
+import '../../profile/presentation/profile_page.dart';
+import '../../subscription/presentation/subscription_page.dart';
 
-/// Clean Material 3 Settings & Backups Screen.
-/// Google Classroom simplicity:
-/// - Institute profile & branding
-/// - Subscription tier & license status
-/// - AMOLED Pure-Black dark theme toggle
-/// - Bidirectional cloud sync & offline database backup export
-/// - Account sign out
+/// Clean Material 3 Settings Screen.
+/// - Institute Information summary (SQLite counts, verified email, link to Profile Page, AppBar Edit button)
+/// - Subscription summary container (Title Case active plan + Manage button to Subscription Page)
+/// - Four separated Data & Backup cards (Cloud Sync + auto backup, Restore Data, Export Backup File, Restore Data From File)
+/// - Account section with Sign Out only
 class SettingsScreen extends ConsumerStatefulWidget {
-  const SettingsScreen({super.key});
+  final bool showAppBar;
+
+  const SettingsScreen({super.key, this.showAppBar = true});
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -34,13 +41,16 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _isSyncing = false;
   bool _isRestoringCloud = false;
-  bool _isCheckingEmail = false;
-  bool _isResendingEmail = false;
-  int _emailCooldownSeconds = 0;
-  Timer? _emailCooldownTimer;
+  bool _isExporting = false;
+  bool _isImporting = false;
+  bool _autoBackupEnabled = true;
+
+  int? _sqliteBatchCount;
+  int? _sqliteStudentCount;
 
   User? get _currentUser {
     try {
+      if (Firebase.apps.isEmpty) return null;
       return FirebaseAuth.instance.currentUser;
     } catch (_) {
       return null;
@@ -51,153 +61,51 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _refreshSubscription();
-      _checkEmailSilently();
+      _refreshAll();
     });
   }
 
-  @override
-  void dispose() {
-    _emailCooldownTimer?.cancel();
-    super.dispose();
+  Future<void> _refreshAll() async {
+    await Future.wait([
+      _refreshSubscription(),
+      _loadSqliteCounts(),
+      _loadAutoBackupSetting(),
+    ]);
   }
 
-  Future<void> _checkEmailSilently() async {
-    final user = _currentUser;
-    if (user != null && !user.emailVerified) {
-      try {
-        await user.reload();
-        if (mounted) setState(() {});
-      } catch (_) {}
+  Future<void> _loadAutoBackupSetting() async {
+    final enabled = await SyncManager().isAutoBackupEnabled();
+    if (mounted) {
+      setState(() => _autoBackupEnabled = enabled);
     }
   }
 
-  Future<void> _checkEmailVerificationStatus() async {
-    final user = _currentUser;
-    if (user == null) return;
-
-    setState(() => _isCheckingEmail = true);
+  Future<void> _loadSqliteCounts() async {
+    final state = ref.read(appStateProvider);
     try {
-      await user.reload();
-      final refreshed = _currentUser;
-      if (!mounted) return;
-      setState(() => _isCheckingEmail = false);
-
-      if (refreshed != null && refreshed.emailVerified) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: AppColors.success,
-            content: Row(
-              children: [
-                Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text('Email verified successfully! All cloud services are active.'),
-                ),
-              ],
-            ),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.warning,
-            content: Row(
-              children: [
-                const Icon(Icons.info_outline_rounded, color: Colors.white, size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Email not verified yet. Please click the link sent to ${user.email ?? "your inbox"}.',
-                  ),
-                ),
-              ],
-            ),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isCheckingEmail = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.error,
-            content: Text('Could not refresh verification status: $e'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _resendVerificationEmail() async {
-    if (_emailCooldownSeconds > 0 || _isResendingEmail) return;
-    final user = _currentUser;
-    if (user == null) return;
-
-    setState(() => _isResendingEmail = true);
-    try {
-      await user.sendEmailVerification();
-      if (!mounted) return;
-      setState(() {
-        _isResendingEmail = false;
-        _emailCooldownSeconds = 60;
-      });
-
-      _emailCooldownTimer?.cancel();
-      _emailCooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-        if (!mounted) {
-          timer.cancel();
-          return;
-        }
-        setState(() {
-          if (_emailCooldownSeconds > 0) {
-            _emailCooldownSeconds--;
-          } else {
-            timer.cancel();
-          }
-        });
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.accent,
-          content: Row(
-            children: [
-              const Icon(Icons.mark_email_read_outlined, color: Colors.white, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text('Verification link sent to ${user.email}. Check inbox & spam folder.'),
-              ),
-            ],
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
+      final counts = await SQLiteService().getInstituteCounts(
+        instituteId: state.instituteId,
       );
-    } catch (e) {
       if (mounted) {
-        setState(() => _isResendingEmail = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.error,
-            content: Text('Failed to send verification email: $e'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        setState(() {
+          _sqliteBatchCount = counts.batches;
+          _sqliteStudentCount = counts.students;
+        });
       }
-    }
+    } catch (_) {}
   }
 
   Future<void> _refreshSubscription() async {
     final state = ref.read(appStateProvider);
+    final user = _currentUser;
     final instituteId = state.instituteId.isNotEmpty
         ? state.instituteId
-        : (_currentUser?.uid ?? '');
-    if (instituteId.isNotEmpty) {
+        : (user?.uid ?? '');
+    if (instituteId.isNotEmpty && !instituteId.startsWith('mock-')) {
       try {
-        final sub = await SubscriptionService.instance.fetchAndVerifyLicense(instituteId);
+        final sub = await SubscriptionService.instance.fetchAndVerifyLicense(
+          instituteId,
+        );
         state.setPlan(sub.plan);
         if (sub.licenseKey != null && sub.licenseKey!.isNotEmpty) {
           state.activateSmartLicense(sub.plan.name, sub.licenseKey!);
@@ -207,93 +115,60 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  void _showEditProfileDialog(BuildContext context, AppState state) {
-    final nameCtrl = TextEditingController(text: state.instituteName);
-    final emailCtrl = TextEditingController(text: state.instituteEmail);
-    final formKey = GlobalKey<FormState>();
+  void _openProfilePage() {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push(AppRoutes.profile);
+      return;
+    }
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const ProfilePage()));
+  }
 
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Edit Institute Profile'),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Institute Name *',
-                  prefixIcon: Icon(Icons.school_outlined),
-                ),
-                validator: (val) => val == null || val.trim().isEmpty ? 'Please enter institute name' : null,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: emailCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Institute Email *',
-                  prefixIcon: Icon(Icons.email_outlined),
-                ),
-                validator: (val) => val == null || val.trim().isEmpty ? 'Please enter email' : null,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (formKey.currentState!.validate()) {
-                state.updateInstituteProfile(
-                  name: nameCtrl.text.trim(),
-                  email: emailCtrl.text.trim(),
-                );
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Institute profile updated'),
-                    backgroundColor: AppColors.success,
-                  ),
-                );
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
+  void _openSubscriptionPage() {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push(AppRoutes.subscription).then((_) => _refreshSubscription());
+      return;
+    }
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const SubscriptionPage()))
+        .then((_) => _refreshSubscription());
   }
 
   Future<void> _handleSyncNow(AppState state) async {
-    if (_isSyncing) return;
+    if (_isSyncing || _isRestoringCloud) return;
     setState(() => _isSyncing = true);
-
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      const SnackBar(
-        content: Text('Starting bidirectional cloud sync...'),
-        duration: Duration(seconds: 1),
-      ),
-    );
 
     try {
       final instituteId = state.instituteId.isNotEmpty
           ? state.instituteId
           : (_currentUser?.uid ?? '');
       if (instituteId.isEmpty) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('No active institute found. Please log in before performing cloud sync.'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        if (mounted) {
+          await AppDialogs.showError(
+            context,
+            'No active institute account found. Please sign in before syncing.',
+            title: 'Sign In Required',
+          );
+        }
+        return;
+      }
+
+      if (!SubscriptionService.instance.canAccess(FeatureKey.cloudSync)) {
+        await _refreshSubscription();
+      }
+      if (!SubscriptionService.instance.canAccess(FeatureKey.cloudSync)) {
+        if (mounted) {
+          setState(() => _isSyncing = false);
+          await SubscriptionGuardModal.show(
+            context,
+            FeatureKey.cloudSync,
+            customMessage:
+                'Cloud sync requires an active subscription or 7-day trial.',
+          );
+        }
         return;
       }
 
@@ -301,95 +176,106 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       await state.refreshPendingChangesCount();
       await state.loadDataFromLocalSQLite();
       invalidateAllAcademicProviders(ref);
+      await _loadSqliteCounts();
       await _refreshSubscription();
 
-      final color = result.status == SyncStatus.error
-          ? AppColors.error
-          : (result.status == SyncStatus.offline ? AppColors.warning : AppColors.success);
-
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(result.message),
-          backgroundColor: color,
-          behavior: SnackBarBehavior.floating,
-        ),
+      if (!mounted) return;
+      setState(() => _isSyncing = false);
+      final tone = result.status == SyncStatus.error
+          ? AppDialogTone.error
+          : (result.status == SyncStatus.offline
+                ? AppDialogTone.warning
+                : AppDialogTone.success);
+      await AppDialogs.showInfo(
+        context,
+        title: result.isSuccess ? 'Backup Complete' : 'Cloud Sync',
+        message: result.message,
+        tone: tone,
       );
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Sync error: $e'),
-          backgroundColor: AppColors.error,
-        ),
-      );
-    } finally {
       if (mounted) {
         setState(() => _isSyncing = false);
+        await AppDialogs.showError(context, 'Sync failed: $e');
       }
+    } finally {
+      if (mounted && _isSyncing) setState(() => _isSyncing = false);
     }
   }
 
   Future<void> _handleRestoreCloudData(AppState state) async {
     if (_isRestoringCloud || _isSyncing) return;
-    setState(() => _isRestoringCloud = true);
 
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      const SnackBar(
-        content: Text('Restoring existing records from Firebase...'),
-        duration: Duration(seconds: 2),
-      ),
+    final confirmed = await AppDialogs.showConfirm(
+      context,
+      title: 'Restore Cloud Data?',
+      message:
+          'Download records from cloud and merge them into your local database?',
+      confirmLabel: 'Restore',
     );
+    if (!confirmed || !mounted) return;
+
+    setState(() => _isRestoringCloud = true);
 
     try {
       final instituteId = state.instituteId.isNotEmpty
           ? state.instituteId
           : (_currentUser?.uid ?? '');
       if (instituteId.isEmpty) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('No active institute found. Please log in before restoring cloud data.'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        if (mounted) {
+          await AppDialogs.showError(
+            context,
+            'No active institute account found. Please sign in first.',
+            title: 'Sign In Required',
+          );
+        }
         return;
       }
 
       final result = await SyncManager().pullInitialDataFromCloud(instituteId);
       await state.refreshPendingChangesCount();
       await state.loadDataFromLocalSQLite();
-
-      // Invalidate all providers so restored data appears immediately across the entire app
       invalidateAllAcademicProviders(ref);
+      await _loadSqliteCounts();
       await _refreshSubscription();
 
-      final color = result.status == SyncStatus.error
-          ? AppColors.error
-          : (result.status == SyncStatus.offline ? AppColors.warning : AppColors.success);
+      if (!mounted) return;
+      setState(() => _isRestoringCloud = false);
+      if (result.status == SyncStatus.error &&
+          !SubscriptionService.instance.canAccess(FeatureKey.cloudSync)) {
+        await SubscriptionGuardModal.show(
+          context,
+          FeatureKey.cloudSync,
+          customMessage: result.message,
+        );
+        return;
+      }
 
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(result.message),
-          backgroundColor: color,
-          behavior: SnackBarBehavior.floating,
-        ),
+      final tone = result.status == SyncStatus.error
+          ? AppDialogTone.error
+          : (result.status == SyncStatus.offline
+                ? AppDialogTone.warning
+                : AppDialogTone.success);
+      await AppDialogs.showInfo(
+        context,
+        title: result.isSuccess ? 'Restore Complete' : 'Restore Data',
+        message: result.message,
+        tone: tone,
       );
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Restore error: $e'),
-          backgroundColor: AppColors.error,
-        ),
-      );
-    } finally {
       if (mounted) {
+        setState(() => _isRestoringCloud = false);
+        await AppDialogs.showError(context, 'Restore failed: $e');
+      }
+    } finally {
+      if (mounted && _isRestoringCloud) {
         setState(() => _isRestoringCloud = false);
       }
     }
   }
 
   Future<void> _exportDatabaseBackup(AppState state) async {
-    final messenger = ScaffoldMessenger.of(context);
+    if (_isExporting) return;
+    setState(() => _isExporting = true);
     try {
       final backup = await BackupService.instance.exportFullBackup(
         instituteId: state.instituteId,
@@ -400,90 +286,179 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
       final total = backup['stats']?['totalRecords'] ?? 0;
       final jsonString = const JsonEncoder.withIndent('  ').convert(backup);
-      await Clipboard.setData(ClipboardData(text: jsonString));
+      final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+      final filename = 'ryubreed_backup_$timestamp.json';
 
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Complete database snapshot ($total records) copied to clipboard!'),
-          backgroundColor: AppColors.success,
-          behavior: SnackBarBehavior.floating,
-        ),
+      final saveResult = await FileExportService.saveJsonWithLocationPicker(
+        jsonContent: jsonString,
+        suggestedFilename: filename,
+      );
+
+      if (!mounted) return;
+      setState(() => _isExporting = false);
+      if (saveResult.isCancelled) {
+        return;
+      }
+
+      final locationNote =
+          saveResult.path != null && saveResult.path!.isNotEmpty
+          ? '\nSaved to: ${saveResult.path}'
+          : '';
+      await AppDialogs.showSuccess(
+        context,
+        'Exported $total records as a JSON backup file.$locationNote',
+        title: 'Backup Exported',
       );
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Export error: $e'),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      if (mounted) {
+        setState(() => _isExporting = false);
+        await AppDialogs.showError(context, 'Export failed: $e');
+      }
+    } finally {
+      if (mounted && _isExporting) setState(() => _isExporting = false);
     }
   }
 
   Future<void> _handleImportDatabaseBackup(AppState state) async {
+    if (_isImporting) return;
     final textController = TextEditingController();
+    String? selectedFilename;
+    bool isPickingFile = false;
+
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Import Database Backup'),
-        content: SizedBox(
-          width: 480,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Paste your exported backup JSON below to restore records. Existing records with identical IDs will be safely merged/updated.',
-                style: TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: textController,
-                maxLines: 8,
-                decoration: const InputDecoration(
-                  hintText: 'Paste backup JSON here...',
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.all(12),
-                ),
-                style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-              ),
-              const SizedBox(height: 8),
-              TextButton.icon(
-                onPressed: () async {
-                  final data = await Clipboard.getData(Clipboard.kTextPlain);
-                  if (data?.text != null) {
-                    textController.text = data!.text!;
-                  }
-                },
-                icon: const Icon(Icons.paste, size: 16),
-                label: const Text('Paste from Clipboard'),
-              ),
-            ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
           ),
+          title: const Text('Restore Data From File'),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Select a JSON backup file or paste exported JSON content below.',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: isPickingFile
+                              ? null
+                              : () async {
+                                  setDialogState(() => isPickingFile = true);
+                                  try {
+                                    final content =
+                                        await FileExportService.pickJsonFileContent();
+                                    if (content != null &&
+                                        content.trim().isNotEmpty) {
+                                      setDialogState(() {
+                                        textController.text = content;
+                                        selectedFilename = 'JSON file loaded';
+                                      });
+                                    }
+                                  } catch (e) {
+                                    if (ctx.mounted) {
+                                      AppDialogs.showError(
+                                        ctx,
+                                        'Unable to read selected file: $e',
+                                      );
+                                    }
+                                  } finally {
+                                    if (ctx.mounted) {
+                                      setDialogState(
+                                        () => isPickingFile = false,
+                                      );
+                                    }
+                                  }
+                                },
+                          icon: const Icon(
+                            Icons.folder_open_outlined,
+                            size: 18,
+                          ),
+                          label: Text(selectedFilename ?? 'Choose JSON File'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final data = await Clipboard.getData(
+                            Clipboard.kTextPlain,
+                          );
+                          if (data?.text != null) {
+                            setDialogState(() {
+                              textController.text = data!.text!;
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.paste_rounded, size: 18),
+                        label: const Text('Paste'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: textController,
+                    maxLines: 7,
+                    decoration: const InputDecoration(
+                      hintText: 'Paste backup JSON content here...',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.all(12),
+                    ),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
+              child: const Text('Import'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Import & Restore'),
-          ),
-        ],
       ),
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
     final jsonStr = textController.text.trim();
-    if (jsonStr.isEmpty) return;
+    if (jsonStr.isEmpty) {
+      await AppDialogs.showWarning(
+        context,
+        'Please select a JSON file or paste backup JSON content first.',
+      );
+      return;
+    }
 
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final confirmRestore = await AppDialogs.showConfirm(
+      context,
+      title: 'Confirm Data Restore',
+      message:
+          'Restore records from the provided JSON backup? Matching records will be updated locally.',
+      confirmLabel: 'Restore',
+    );
+    if (!confirmRestore || !mounted) return;
+
+    setState(() => _isImporting = true);
     try {
       final decoded = jsonDecode(jsonStr);
       if (decoded is! Map<String, dynamic>) {
-        throw const FormatException('Expected a valid JSON object.');
+        throw const FormatException('Expected a JSON object backup.');
       }
 
       final result = await BackupService.instance.importFullBackup(
@@ -491,75 +466,70 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         instituteId: state.instituteId,
       );
 
+      if (!mounted) return;
+      setState(() => _isImporting = false);
       if (result.success) {
-        ref.invalidate(studentsProvider);
-        ref.invalidate(batchesProvider);
-        ref.invalidate(attendanceRecordsProvider);
-        ref.invalidate(feeStructuresProvider);
-        ref.invalidate(feePaymentsProvider);
-        ref.invalidate(homeworksProvider);
-        ref.invalidate(testsProvider);
-        ref.invalidate(noticesProvider);
-        ref.invalidate(staffProvider);
-        ref.invalidate(timetableProvider);
-        ref.invalidate(holidaysProvider);
-
+        invalidateAllAcademicProviders(ref);
         await state.loadDataFromLocalSQLite();
         await state.refreshPendingChangesCount();
+        await _loadSqliteCounts();
 
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(result.message),
-            backgroundColor: AppColors.success,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        if (mounted) {
+          await AppDialogs.showSuccess(
+            context,
+            result.message,
+            title: 'Restore Complete',
+          );
+        }
       } else {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(result.message),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-          ),
+        await AppDialogs.showError(
+          context,
+          result.message,
+          title: 'Import Failed',
         );
       }
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Invalid backup JSON format: $e'),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      if (mounted) {
+        setState(() => _isImporting = false);
+        await AppDialogs.showError(
+          context,
+          'Invalid backup JSON format: $e',
+          title: 'Import Failed',
+        );
+      }
+    } finally {
+      if (mounted && _isImporting) setState(() => _isImporting = false);
     }
   }
 
   Future<void> _confirmSignOut(BuildContext context, AppState state) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Sign Out?'),
-        content: const Text('Are you sure you want to sign out? Your offline database will remain intact on this device.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.error),
-            child: const Text('Sign Out'),
-          ),
-        ],
-      ),
+    final confirmed = await AppDialogs.showConfirm(
+      context,
+      title: 'Sign Out?',
+      message:
+          'Are you sure you want to sign out? Your local SQLite database stays safe on this device.',
+      confirmLabel: 'Sign Out',
+      isDestructive: true,
     );
 
-    if (confirmed == true) {
+    if (confirmed) {
+      try {
+        if (_currentUser != null) {
+          await FirebaseService.instance.signOut();
+        }
+      } catch (_) {}
+      ref.read(subscriptionProvider.notifier).reset();
       state.logout();
+      invalidateAllAcademicProviders(ref);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Signed out successfully')),
+        await AppDialogs.showSuccess(
+          context,
+          'Signed out successfully.',
+          title: 'Signed Out',
         );
+        if (context.mounted) {
+          GoRouter.maybeOf(context)?.go(AppRoutes.login);
+        }
       }
     }
   }
@@ -567,585 +537,508 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final surfaceColor = isDark
+        ? AppColors.darkSurface
+        : AppColors.lightSurfaceElevated;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
     final state = ref.watch(appStateProvider);
-    final activePlan = state.activePlan;
     final sub = ref.watch(subscriptionProvider);
+    final dynamicPlans =
+        ref.watch(subscriptionPlansProvider).valueOrNull ??
+        SubscriptionService.instance.cachedPlans;
 
-    final batches = ref.watch(batchesProvider).valueOrNull ?? [];
-    final students = (ref.watch(studentsProvider).valueOrNull ?? []).where((s) => s.isActive).toList();
+    // Resolve active plan name strictly in Title Case
+    final effectiveSub =
+        sub.instituteId.isEmpty && state.activePlan != PlanTier.free
+        ? sub
+        : sub;
+    final String planNameTitleCase;
+    if (!effectiveSub.plan.isFree || effectiveSub.isValid) {
+      planNameTitleCase = effectiveSub.resolveDisplayTitle(
+        dynamicPlans: dynamicPlans,
+      );
+    } else if (state.activePlan != PlanTier.free) {
+      planNameTitleCase = SubscriptionModel.formatPlanTitleCase(
+        state.activePlan.title,
+      );
+    } else {
+      planNameTitleCase = 'Local Only';
+    }
+
+    // Recompute direct SQLite counts whenever academic lists update
+    final fallbackBatches = ref.watch(batchesProvider).valueOrNull ?? [];
+    final fallbackStudents = (ref.watch(studentsProvider).valueOrNull ?? [])
+        .where((s) => s.isActive)
+        .length;
+    ref.listen(batchesProvider, (_, _) => _loadSqliteCounts());
+    ref.listen(studentsProvider, (_, _) => _loadSqliteCounts());
+
+    final batchCount = _sqliteBatchCount ?? fallbackBatches.length;
+    final studentCount = _sqliteStudentCount ?? fallbackStudents;
 
     final user = _currentUser;
     final isMockUser = state.instituteId.startsWith('mock-');
     final isEmailVerified = user == null || user.emailVerified || isMockUser;
-    final displayEmail = state.instituteEmail.isNotEmpty ? state.instituteEmail : (user?.email ?? 'academia@ryubreed.com');
+    final displayName = state.instituteName.isNotEmpty
+        ? state.instituteName
+        : 'RyuBreed Academia';
+    final displayEmail = state.instituteEmail.isNotEmpty
+        ? state.instituteEmail
+        : (user?.email ?? 'academia@ryubreed.com');
+
+    final listContent = ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
+      children: [
+        // 1. Institute Information Container (navigates to Profile Page)
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: borderColor),
+          ),
+          color: surfaceColor,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: _openProfilePage,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: AppTheme.primaryGradientDecoration(
+                      borderRadius: 14,
+                    ),
+                    child: Center(
+                      child: Text(
+                        displayName.isNotEmpty
+                            ? displayName[0].toUpperCase()
+                            : 'R',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          displayName,
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: textPrimary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                displayEmail,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: textSecondary,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (isEmailVerified) ...[
+                              const SizedBox(width: 6),
+                              const Icon(
+                                Icons.verified_rounded,
+                                size: 15,
+                                color: AppColors.success,
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.accent.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '$batchCount Batches',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.accent,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.gradientPurple.withValues(
+                                  alpha: 0.1,
+                                ),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '$studentCount Students',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.gradientPurple,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, color: textSecondary),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+
+        // 2. Subscription Container (ONLY Title + Title Case plan name + Manage button)
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: Text(
+            'Subscription',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: textSecondary,
+            ),
+          ),
+        ),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: borderColor),
+          ),
+          color: surfaceColor,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: AppColors.accent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.workspace_premium_outlined,
+                    color: AppColors.accent,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    planNameTitleCase,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: textPrimary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                FilledButton.tonal(
+                  onPressed: _openSubscriptionPage,
+                  child: const Text('Manage'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+
+        // 3. Data & Backup (Four separate containers)
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: Text(
+            'Data & Backup',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: textSecondary,
+            ),
+          ),
+        ),
+
+        // Container 1: Cloud Sync
+        _DataActionCard(
+          icon: Icons.cloud_sync_outlined,
+          title: 'Cloud Sync',
+          description: 'Save Local Data to Cloud',
+          buttonLabel: 'Backup & Sync',
+          isPrimaryButton: true,
+          isLoading: _isSyncing,
+          surfaceColor: surfaceColor,
+          borderColor: borderColor,
+          textPrimary: textPrimary,
+          textSecondary: textSecondary,
+          onPressed: () => _handleSyncNow(state),
+          footer: Column(
+            children: [
+              Divider(height: 1, color: borderColor),
+              SwitchListTile.adaptive(
+                dense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                title: Text(
+                  'Automatic Cloud Backup',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: textPrimary,
+                  ),
+                ),
+                subtitle: Text(
+                  state.lastSyncedAt != null
+                      ? 'Last synced ${DateFormat('MMM d, h:mm a').format(state.lastSyncedAt!)}'
+                      : 'Auto-backup when local data changes',
+                  style: TextStyle(fontSize: 12, color: textSecondary),
+                ),
+                value: _autoBackupEnabled,
+                onChanged: (value) async {
+                  setState(() => _autoBackupEnabled = value);
+                  await SyncManager().setAutoBackupEnabled(value);
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Container 2: Restore Data
+        _DataActionCard(
+          icon: Icons.cloud_download_outlined,
+          title: 'Restore Data',
+          description: 'Download Data From Cloud',
+          buttonLabel: 'Restore',
+          isLoading: _isRestoringCloud,
+          surfaceColor: surfaceColor,
+          borderColor: borderColor,
+          textPrimary: textPrimary,
+          textSecondary: textSecondary,
+          onPressed: () => _handleRestoreCloudData(state),
+        ),
+        const SizedBox(height: 12),
+
+        // Container 3: Export Backup File
+        _DataActionCard(
+          icon: Icons.file_download_outlined,
+          title: 'Export Backup File',
+          description: 'Export JSON File for Backup',
+          buttonLabel: 'Export',
+          isLoading: _isExporting,
+          surfaceColor: surfaceColor,
+          borderColor: borderColor,
+          textPrimary: textPrimary,
+          textSecondary: textSecondary,
+          onPressed: () => _exportDatabaseBackup(state),
+        ),
+        const SizedBox(height: 12),
+
+        // Container 4: Restore Data From File
+        _DataActionCard(
+          icon: Icons.file_upload_outlined,
+          title: 'Restore Data From File',
+          description:
+              'Import Data from JSON File or Paste JSON to Restore Data',
+          buttonLabel: 'Import',
+          isLoading: _isImporting,
+          surfaceColor: surfaceColor,
+          borderColor: borderColor,
+          textPrimary: textPrimary,
+          textSecondary: textSecondary,
+          onPressed: () => _handleImportDatabaseBackup(state),
+        ),
+        const SizedBox(height: 20),
+
+        // 4. Account (Sign Out only)
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: Text(
+            'Account',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: textSecondary,
+            ),
+          ),
+        ),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: borderColor),
+          ),
+          color: surfaceColor,
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 6,
+            ),
+            leading: const Icon(Icons.logout_rounded, color: AppColors.error),
+            title: const Text(
+              'Sign Out',
+              style: TextStyle(
+                color: AppColors.error,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            subtitle: const Text('Keep local data safe on this device'),
+            onTap: () => _confirmSignOut(context, state),
+          ),
+        ),
+        const SizedBox(height: 28),
+
+        // App Version Footer
+        Center(
+          child: Column(
+            children: [
+              Text(
+                'RyuBreed Academia v1.0.0',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: textSecondary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Institute Management Platform',
+                style: TextStyle(fontSize: 11, color: textSecondary),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    if (!widget.showAppBar) {
+      return Scaffold(
+        backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+        body: listContent,
+      );
+    }
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
-        children: [
-          // Section A: Institute Profile & Branding
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: borderColor),
-            ),
-            color: surfaceColor,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 52,
-                        height: 52,
-                        decoration: BoxDecoration(
-                          color: AppColors.accent,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Center(
-                          child: Text(
-                            state.instituteName.isNotEmpty ? state.instituteName[0].toUpperCase() : 'R',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 24,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              state.instituteName.isNotEmpty ? state.instituteName : 'RyuBreed Academia',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                                color: textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    displayEmail,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: textSecondary,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                if (user != null && !isMockUser) ...[
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: (isEmailVerified ? AppColors.success : AppColors.warning).withValues(alpha: 0.12),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(
-                                        color: (isEmailVerified ? AppColors.success : AppColors.warning).withValues(alpha: 0.3),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          isEmailVerified ? Icons.verified_rounded : Icons.warning_amber_rounded,
-                                          size: 11,
-                                          color: isEmailVerified ? AppColors.success : AppColors.warning,
-                                        ),
-                                        const SizedBox(width: 3),
-                                        Text(
-                                          isEmailVerified ? 'Verified' : 'Unverified',
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w700,
-                                            color: isEmailVerified ? AppColors.success : AppColors.warning,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Wrap(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.accent.withValues(alpha: 0.1),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    '${batches.length} Batches • ${students.length} Students',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.accent,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.edit_outlined, size: 20),
-                        tooltip: 'Edit Profile',
-                        onPressed: () => _showEditProfileDialog(context, state),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (!isEmailVerified && !isMockUser) ...[
-            const SizedBox(height: 12),
-            _buildEmailVerificationCard(context, user, state, isDark, surfaceColor, borderColor, textPrimary, textSecondary),
-          ],
-          const SizedBox(height: 20),
-
-          // Section B: Subscription Status
+      appBar: AppBar(
+        title: const Text('Settings'),
+        actions: [
           Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 8),
-            child: Text(
-              'Subscription & License',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: AppColors.accent,
-                letterSpacing: 0.5,
+            padding: const EdgeInsets.only(right: 8),
+            child: TextButton.icon(
+              onPressed: () => showEditInstituteProfileDialog(
+                context,
+                state,
+                onSaved: _loadSqliteCounts,
               ),
-            ),
-          ),
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: borderColor),
-            ),
-            color: surfaceColor,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final isCompact = constraints.maxWidth < 340;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (isCompact) ...[
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: state.isFreeTier
-                                    ? (isDark ? AppColors.darkSurfaceHover : AppColors.lightSurfaceHover)
-                                    : AppColors.accent.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                activePlan.title.toUpperCase(),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: state.isFreeTier ? textSecondary : AppColors.accent,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              '₹${activePlan.priceINR}/month',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: textPrimary,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          child: FilledButton.tonal(
-                            onPressed: () {
-                              showModalBottomSheet(
-                                context: context,
-                                isScrollControlled: true,
-                                backgroundColor: Colors.transparent,
-                                constraints: const BoxConstraints(maxWidth: 640),
-                                builder: (ctx) => PricingTierModal(state: state),
-                              );
-                            },
-                            style: FilledButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            child: Text(state.isFreeTier ? 'Upgrade' : 'Manage Plan'),
-                          ),
-                        ),
-                      ] else ...[
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: state.isFreeTier
-                                    ? (isDark ? AppColors.darkSurfaceHover : AppColors.lightSurfaceHover)
-                                    : AppColors.accent.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                activePlan.title.toUpperCase(),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: state.isFreeTier ? textSecondary : AppColors.accent,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '₹${activePlan.priceINR}/month',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: textPrimary,
-                              ),
-                            ),
-                            const Spacer(),
-                            FilledButton.tonal(
-                              onPressed: () {
-                                showModalBottomSheet(
-                                  context: context,
-                                  isScrollControlled: true,
-                                  backgroundColor: Colors.transparent,
-                                  constraints: const BoxConstraints(maxWidth: 640),
-                                  builder: (ctx) => PricingTierModal(state: state),
-                                );
-                              },
-                              style: FilledButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                              ),
-                              child: Text(state.isFreeTier ? 'Upgrade' : 'Manage Plan'),
-                            ),
-                          ],
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          Text(
-                            state.isSmartTier
-                                ? 'Students: ${students.length} (Unlimited)'
-                                : 'Students: ${students.length}/${state.maxStudents}',
-                            style: TextStyle(fontSize: 13, color: textSecondary),
-                          ),
-                          Text(
-                            '•',
-                            style: TextStyle(fontSize: 13, color: textSecondary),
-                          ),
-                          Text(
-                            state.isSmartTier
-                                ? 'Batches: ${batches.length} (Unlimited)'
-                                : 'Batches: ${batches.length}/${state.maxBatches}',
-                            style: TextStyle(fontSize: 13, color: textSecondary),
-                          ),
-                        ],
-                      ),
-                      if (sub.validUntil != null) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            const Icon(Icons.event_available_rounded, size: 15, color: Color(0xFF16A34A)),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Valid until: ${DateFormat('dd MMM yyyy').format(sub.validUntil!)}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF16A34A),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                      if ((state.licenseKey != null && state.licenseKey!.isNotEmpty) || (sub.licenseKey != null && sub.licenseKey!.isNotEmpty)) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          'License: ${state.licenseKey ?? sub.licenseKey}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontFamily: 'monospace',
-                            color: textSecondary,
-                          ),
-                        ),
-                      ],
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Section C: Cloud & Backup
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 8),
-            child: Text(
-              'Data & Backup',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: AppColors.accent,
-                letterSpacing: 0.5,
-              ),
-            ),
-          ),
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: borderColor),
-            ),
-            color: surfaceColor,
-            child: Column(
-              children: [
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  leading: const Icon(Icons.cloud_sync_outlined, color: AppColors.accent),
-                  title: const Text('Cloud Synchronization'),
-                  subtitle: Text(
-                    state.lastSyncedAt != null
-                        ? 'Synced ${DateFormat('MMM d, h:mm a').format(state.lastSyncedAt!)}'
-                        : 'Offline SQLite active',
-                  ),
-                  trailing: _isSyncing
-                      ? const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : FilledButton(
-                          onPressed: () => _handleSyncNow(state),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppColors.accent,
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          child: const Text('Sync Now'),
-                        ),
-                ),
-                Divider(height: 1, thickness: 1, color: borderColor),
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  leading: const Icon(Icons.cloud_download_outlined, color: AppColors.accent),
-                  title: const Text('Restore Cloud Data'),
-                  subtitle: const Text('Download records from cloud'),
-                  trailing: _isRestoringCloud
-                      ? const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : OutlinedButton(
-                          onPressed: () => _handleRestoreCloudData(state),
-                          style: OutlinedButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            side: BorderSide(color: borderColor),
-                          ),
-                          child: const Text('Restore'),
-                        ),
-                ),
-                Divider(height: 1, thickness: 1, color: borderColor),
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  leading: const Icon(Icons.file_download_outlined, color: AppColors.accent),
-                  title: const Text('Export Database Backup'),
-                  subtitle: const Text('Copy JSON database snapshot'),
-                  trailing: OutlinedButton(
-                    onPressed: () => _exportDatabaseBackup(state),
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      side: BorderSide(color: borderColor),
-                    ),
-                    child: const Text('Export JSON'),
-                  ),
-                ),
-                Divider(height: 1, thickness: 1, color: borderColor),
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  leading: const Icon(Icons.file_upload_outlined, color: AppColors.accent),
-                  title: const Text('Import Database Backup'),
-                  subtitle: const Text('Restore SQLite snapshot from JSON'),
-                  trailing: OutlinedButton(
-                    onPressed: () => _handleImportDatabaseBackup(state),
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      side: BorderSide(color: borderColor),
-                    ),
-                    child: const Text('Import JSON'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Section D: Account
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 8),
-            child: Text(
-              'Account',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: AppColors.accent,
-                letterSpacing: 0.5,
-              ),
-            ),
-          ),
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: borderColor),
-            ),
-            color: surfaceColor,
-            child: Column(
-              children: [
-                if (user != null && !isMockUser) ...[
-                  ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                    leading: Icon(
-                      isEmailVerified ? Icons.mark_email_read_rounded : Icons.mark_email_unread_rounded,
-                      color: isEmailVerified ? AppColors.success : AppColors.warning,
-                    ),
-                    title: const Text('Email Verification', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                    subtitle: Text(
-                      isEmailVerified
-                          ? '${user.email ?? displayEmail} • Verified'
-                          : '${user.email ?? displayEmail} • Unverified (Action Required)',
-                      style: TextStyle(fontSize: 12, color: textSecondary),
-                    ),
-                    trailing: isEmailVerified
-                        ? const Icon(Icons.check_circle_rounded, color: AppColors.success, size: 20)
-                        : FilledButton.tonal(
-                            onPressed: (_isResendingEmail || _emailCooldownSeconds > 0)
-                                ? null
-                                : _resendVerificationEmail,
-                            style: FilledButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                            ),
-                            child: Text(
-                              _emailCooldownSeconds > 0 ? '${_emailCooldownSeconds}s' : 'Verify',
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                    onTap: isEmailVerified ? null : () => context.push(AppRoutes.verifyEmail),
-                  ),
-                  Divider(height: 1, indent: 16, endIndent: 16, color: borderColor),
-                ],
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  leading: const Icon(Icons.logout, color: AppColors.error),
-                  title: const Text('Sign Out', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.w600)),
-                  subtitle: const Text('Keep local data safe'),
-                  onTap: () => _confirmSignOut(context, state),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 32),
-
-          // Section E: App Version Footer
-          Center(
-            child: Column(
-              children: [
-                Text(
-                  'RyuBreed Academia v1.0.0',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Institute Management Platform',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: textSecondary,
-                  ),
-                ),
-              ],
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Edit'),
             ),
           ),
         ],
       ),
+      body: listContent,
     );
   }
+}
 
-  Widget _buildEmailVerificationCard(
-    BuildContext context,
-    User user,
-    AppState state,
-    bool isDark,
-    Color surfaceColor,
-    Color borderColor,
-    Color textPrimary,
-    Color textSecondary,
-  ) {
+class _DataActionCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String description;
+  final String buttonLabel;
+  final bool isPrimaryButton;
+  final bool isLoading;
+  final Color surfaceColor;
+  final Color borderColor;
+  final Color textPrimary;
+  final Color textSecondary;
+  final VoidCallback onPressed;
+  final Widget? footer;
+
+  const _DataActionCard({
+    required this.icon,
+    required this.title,
+    required this.description,
+    required this.buttonLabel,
+    this.isPrimaryButton = false,
+    required this.isLoading,
+    required this.surfaceColor,
+    required this.borderColor,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.onPressed,
+    this.footer,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: AppColors.warning.withValues(alpha: 0.4)),
+        side: BorderSide(color: borderColor),
       ),
-      color: AppColors.warning.withValues(alpha: isDark ? 0.08 : 0.05),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+      color: surfaceColor,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(8),
+                  width: 40,
+                  height: 40,
                   decoration: BoxDecoration(
-                    color: AppColors.warning.withValues(alpha: 0.15),
+                    color: AppColors.accent.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(
-                    Icons.mark_email_unread_rounded,
-                    color: AppColors.warning,
-                    size: 22,
-                  ),
+                  child: Icon(icon, color: AppColors.accent, size: 20),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Email Not Verified',
+                        title,
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
@@ -1154,91 +1047,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        user.email ?? state.instituteEmail,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: textSecondary,
-                        ),
+                        description,
+                        style: TextStyle(fontSize: 12, color: textSecondary),
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(width: 12),
+                if (isLoading)
+                  const SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else if (isPrimaryButton)
+                  FilledButton(
+                    onPressed: onPressed,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: Colors.white,
+                    ),
+                    child: Text(buttonLabel),
+                  )
+                else
+                  OutlinedButton(
+                    onPressed: onPressed,
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: borderColor),
+                    ),
+                    child: Text(buttonLabel),
+                  ),
               ],
             ),
-            const SizedBox(height: 10),
-            Text(
-              'Your account email is unverified. Under Firebase security policies, cloud sync, automated backups, and multi-device access require verified email ownership.',
-              style: TextStyle(
-                fontSize: 12.5,
-                color: textSecondary,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  onPressed: (_isResendingEmail || _emailCooldownSeconds > 0)
-                      ? null
-                      : _resendVerificationEmail,
-                  icon: _isResendingEmail
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Icon(Icons.send_rounded, size: 14),
-                  label: Text(
-                    _emailCooldownSeconds > 0
-                        ? 'Resend (${_emailCooldownSeconds}s)'
-                        : 'Send Verification Link',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.warning,
-                    foregroundColor: Colors.black87,
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  ),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _isCheckingEmail ? null : _checkEmailVerificationStatus,
-                  icon: _isCheckingEmail
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.refresh_rounded, size: 14),
-                  label: Text(
-                    _isCheckingEmail ? 'Checking...' : "I've Verified",
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: textPrimary,
-                    side: BorderSide(color: borderColor),
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: () => context.push(AppRoutes.verifyEmail),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 13),
-                  label: const Text(
-                    'Full Verification Page',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
+          ),
+          ?footer,
+        ],
       ),
     );
   }

@@ -5,6 +5,7 @@ import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
+import '../../../core/ui/app_dialogs.dart';
 import '../../students/presentation/student_details_screen.dart';
 import '../../students/presentation/student_form_sheet.dart';
 import 'batch_form_sheet.dart';
@@ -27,40 +28,34 @@ class BatchDetailsScreen extends ConsumerWidget {
     );
   }
 
-  void _confirmDelete(BuildContext context, WidgetRef ref, BatchModel currentBatch) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Batch'),
-        content: Text(
-          'Are you sure you want to delete ${currentBatch.name}? Students assigned to this batch will remain in the database but without an active batch.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
-            onPressed: () async {
-              Navigator.pop(ctx); // Close dialog
-              final appState = ref.read(appStateProvider);
-              await ref.read(batchesProvider.notifier).deleteBatch(
-                currentBatch.id,
-                instituteId: appState.instituteId,
-              );
-              if (context.mounted) {
-                Navigator.pop(context); // Return to batches list
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Deleted ${currentBatch.name}')),
-                );
-              }
-            },
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+  Future<void> _confirmDelete(BuildContext context, WidgetRef ref, BatchModel currentBatch) async {
+    final confirmed = await AppDialogs.showConfirm(
+      context,
+      title: 'Delete Batch',
+      message:
+          'Are you sure you want to delete ${currentBatch.name}? Students assigned to this batch will remain in the database without an active batch.',
+      confirmLabel: 'Delete',
+      isDestructive: true,
     );
+
+    if (confirmed && context.mounted) {
+      final hostContext = Navigator.of(context).context;
+      final appState = ref.read(appStateProvider);
+      await ref.read(batchesProvider.notifier).deleteBatch(
+        currentBatch.id,
+        instituteId: appState.instituteId,
+      );
+      if (context.mounted) {
+        Navigator.pop(context); // Return to batches list
+      }
+      if (hostContext.mounted) {
+        await AppDialogs.showSuccess(
+          hostContext,
+          'Deleted ${currentBatch.name}.',
+          title: 'Batch Deleted',
+        );
+      }
+    }
   }
 
   @override

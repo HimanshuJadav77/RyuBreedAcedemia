@@ -75,7 +75,7 @@ Widget buildScreenContent(int index, void Function(int) onNavigateTab) {
       return DeferredScreenLoader(
         screenName: 'Settings',
         loader: settings_screen.loadLibrary,
-        builder: () => settings_screen.SettingsScreen(),
+        builder: () => settings_screen.SettingsScreen(showAppBar: false),
       );
     default:
       return DashboardScreen(onNavigateTab: onNavigateTab);

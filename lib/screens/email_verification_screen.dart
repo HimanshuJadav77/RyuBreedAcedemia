@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../routes/app_routes.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../core/ui/app_dialogs.dart';
 import '../core/security/app_logger.dart';
 
 /// Screen displayed when an authenticated user has not yet verified their email.
@@ -50,20 +51,12 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
         final refreshedUser = FirebaseAuth.instance.currentUser;
         if (refreshedUser != null && refreshedUser.emailVerified && mounted) {
           _autoCheckTimer?.cancel();
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Row(
-                children: [
-                  Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-                  SizedBox(width: 10),
-                  Text('Email verified successfully! Welcome to RyuBreed Academia.'),
-                ],
-              ),
-              backgroundColor: Color(0xFF16A34A),
-              behavior: SnackBarBehavior.floating,
-            ),
+          await AppDialogs.showSuccess(
+            context,
+            'Email verified successfully! Welcome to RyuBreed Academia.',
+            title: 'Email Verified',
           );
-          context.go(AppRoutes.dashboard);
+          if (mounted) context.go(AppRoutes.dashboard);
         }
       } catch (e) {
         AppLogger.info('Auto check email verification notice: $e');
@@ -90,32 +83,22 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
 
       if (refreshedUser != null && refreshedUser.emailVerified) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Row(
-                children: [
-                  Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-                  SizedBox(width: 10),
-                  Text('Email verified successfully!'),
-                ],
-              ),
-              backgroundColor: Color(0xFF16A34A),
-              behavior: SnackBarBehavior.floating,
-            ),
+          await AppDialogs.showSuccess(
+            context,
+            'Email verified successfully!',
+            title: 'Verified',
           );
-          context.go(AppRoutes.dashboard);
+          if (mounted) context.go(AppRoutes.dashboard);
         }
       } else {
         if (mounted) {
           setState(() {
             _statusMessage = 'Email not verified yet. Please click the verification link in your email and tap Check again.';
           });
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Email not verified yet. Please check your inbox or spam folder.'),
-              backgroundColor: AppColors.warning,
-              behavior: SnackBarBehavior.floating,
-            ),
+          await AppDialogs.showWarning(
+            context,
+            'Email not verified yet. Please check your inbox or spam folder.',
+            title: 'Verification Pending',
           );
         }
       }
@@ -174,12 +157,10 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
           }
         });
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Verification email resent to ${user.email}'),
-            backgroundColor: const Color(0xFF16A34A),
-            behavior: SnackBarBehavior.floating,
-          ),
+        await AppDialogs.showSuccess(
+          context,
+          'Verification email resent to ${user.email}.',
+          title: 'Email Sent',
         );
       }
     } catch (e) {
@@ -187,12 +168,9 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
         setState(() {
           _statusMessage = 'Failed to resend email: $e';
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to resend verification email: $e'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-          ),
+        await AppDialogs.showError(
+          context,
+          'Failed to resend verification email: $e',
         );
       }
     } finally {
