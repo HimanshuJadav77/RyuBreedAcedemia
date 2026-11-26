@@ -7,6 +7,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
+import '../../../core/ui/gradient_button.dart';
 import 'staff_form_sheet.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
@@ -285,7 +286,12 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                     final isWide = constraints.maxWidth >= 720;
                     if (isWide) {
                       return GridView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          12,
+                          16,
+                          80 + MediaQuery.paddingOf(context).bottom,
+                        ),
                         gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                           maxCrossAxisExtent: 520,
                           mainAxisExtent: 175,
@@ -309,7 +315,12 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                     }
 
                     return ListView.separated(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        12,
+                        16,
+                        80 + MediaQuery.paddingOf(context).bottom,
+                      ),
                       itemCount: filtered.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (context, index) {
@@ -332,11 +343,9 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: AppGradientFab(
         heroTag: null,
         onPressed: () => _openAddStaff(context),
-        backgroundColor: AppColors.accent,
-        foregroundColor: Colors.white,
         icon: const Icon(Icons.add),
         label: const Text('Add Staff'),
       ),

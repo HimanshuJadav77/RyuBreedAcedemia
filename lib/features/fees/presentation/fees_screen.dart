@@ -8,6 +8,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
+import '../../../core/ui/gradient_button.dart';
 import '../../../services/pdf_service.dart';
 import 'payment_collection_sheet.dart';
 import '../../../core/subscription/subscription_provider.dart';
@@ -148,19 +149,13 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                         const SizedBox(height: 12),
 
                         // Row 2: Collect Fee CTA Button
-                        SizedBox(
-                          width: double.infinity,
-                          child: FilledButton.icon(
-                            onPressed: () => PaymentCollectionSheet.show(context),
-                            icon: const Icon(Icons.add_card_outlined, size: 18),
-                            label: const Text('Collect Fee Payment'),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppColors.accent,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                            ),
-                          ),
+                        AppGradientButton(
+                          expand: true,
+                          borderRadius: 10,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          onPressed: () => PaymentCollectionSheet.show(context),
+                          icon: const Icon(Icons.add_card_outlined, size: 18),
+                          child: const Text('Collect Fee Payment'),
                         ),
                       ],
                     ),
@@ -318,7 +313,12 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                       ),
                     )
                   : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        8,
+                        16,
+                        24 + MediaQuery.paddingOf(context).bottom,
+                      ),
                       itemCount: filtered.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (context, index) {
@@ -492,7 +492,12 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                       ),
                     )
                   : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        8,
+                        16,
+                        24 + MediaQuery.paddingOf(context).bottom,
+                      ),
                       itemCount: filtered.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (context, index) {

@@ -10,10 +10,12 @@ import 'package:ryubreedacedemia/core/subscription/subscription_model.dart';
 import 'package:ryubreedacedemia/core/subscription/subscription_provider.dart';
 import 'package:ryubreedacedemia/core/subscription/subscription_service.dart';
 import 'package:ryubreedacedemia/core/ui/app_dialogs.dart';
+import 'package:ryubreedacedemia/core/ui/gradient_button.dart';
 import 'package:ryubreedacedemia/database/sqlite_service.dart';
 import 'package:ryubreedacedemia/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:ryubreedacedemia/features/profile/presentation/profile_page.dart';
 import 'package:ryubreedacedemia/features/settings/presentation/settings_screen.dart';
+import 'package:ryubreedacedemia/features/students/presentation/students_screen.dart';
 import 'package:ryubreedacedemia/features/subscription/presentation/subscription_page.dart';
 import 'package:ryubreedacedemia/providers/app_providers.dart';
 import 'package:ryubreedacedemia/providers/app_state_provider.dart';
@@ -235,6 +237,7 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
+          key: const ValueKey('profile_page_scope'),
           overrides: [
             appStateProvider.overrideWith((ref) => appState),
             batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
@@ -345,6 +348,7 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
+          key: const ValueKey('settings_export_scope'),
           overrides: [
             appStateProvider.overrideWith((ref) => appState),
             batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
@@ -573,6 +577,7 @@ void main() {
       final appState = AppState();
       await tester.pumpWidget(
         ProviderScope(
+          key: const ValueKey('swipe_conflict_scope'),
           overrides: [
             studentsCountProvider.overrideWith((ref) => 10),
             batchesCountProvider.overrideWith((ref) => 2),
@@ -686,7 +691,7 @@ void main() {
       for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
         final shellState = AppState()
           ..loginInstitute(
-            id: 'inst_shell_a11y',
+            id: '',
             name: 'Bigbhai Academy',
             email: 'admin@bigbhai.edu',
           );
@@ -736,7 +741,126 @@ void main() {
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
         await expectLater(tester, meetsGuideline(textContrastGuideline));
         drawerHandle.dispose();
+
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 120)),
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 11));
       }
+    });
+
+    testWidgets('StudentsScreen AppGradientFab and FloatingBottomNavBar pass contrast & tap guidelines in light and dark mode', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey('students_fab_a11y_${theme.brightness}'),
+            overrides: [
+              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+              batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+            ],
+            child: MaterialApp(
+              theme: theme,
+              home: Scaffold(
+                extendBody: true,
+                body: const StudentsScreen(),
+                bottomNavigationBar: FloatingBottomNavBar(
+                  selectedIndex: 1,
+                  onDestinationSelected: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AppGradientFab), findsOneWidget);
+        final SemanticsHandle handle = tester.ensureSemantics();
+        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        handle.dispose();
+      }
+    });
+
+    testWidgets('Dashboard, FloatingBottomNavBar, and SettingsScreen remain overflow-free at 1.6x text scale', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final appState = AppState();
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scale_dashboard'),
+          overrides: [
+            appStateProvider.overrideWith((ref) => appState),
+            studentsCountProvider.overrideWith((ref) => 42),
+            batchesCountProvider.overrideWith((ref) => 4),
+            presentStudentsCountProvider.overrideWith((ref) => 38),
+            totalFeePaidProvider.overrideWith((ref) => 45000.0),
+            totalFeeDueProvider.overrideWith((ref) => 7500.0),
+            studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+            batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+          ],
+          child: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(390, 844),
+              textScaler: TextScaler.linear(1.6),
+            ),
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              builder: (context, child) => ResponsiveBreakpoints.builder(
+                child: child!,
+                breakpoints: const [
+                  Breakpoint(start: 0, end: 480, name: MOBILE),
+                  Breakpoint(start: 481, end: 800, name: TABLET),
+                  Breakpoint(start: 801, end: double.infinity, name: DESKTOP),
+                ],
+              ),
+              home: AppShell(state: appState),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scale_settings'),
+          overrides: [
+            appStateProvider.overrideWith((ref) => appState),
+            subscriptionProvider.overrideWith(
+              (ref) => _StubSubscriptionNotifier(
+                SubscriptionModel.localOnly('inst_scale'),
+              ),
+            ),
+            subscriptionPlansProvider.overrideWith((ref) async => const []),
+            subscriptionHistoryProvider.overrideWith((ref) async => const []),
+            batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
+            studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
+          ],
+          child: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(390, 844),
+              textScaler: TextScaler.linear(1.6),
+            ),
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const SettingsScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 120)),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 11));
     });
   });
 }

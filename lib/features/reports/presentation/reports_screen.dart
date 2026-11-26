@@ -8,6 +8,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/gradient_button.dart';
 import '../../../services/pdf_service.dart';
 import '../../../core/subscription/subscription_feature_guard.dart';
 
@@ -273,7 +274,12 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     final capacityRate = totalCapacity > 0 ? (totalStudents / totalCapacity) * 100 : 0.0;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -555,7 +561,12 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     final cardColor = isDark ? AppColors.darkSurface : Colors.white;
 
     return ListView.separated(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       itemCount: batches.length,
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
@@ -663,7 +674,12 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     final cardColor = isDark ? AppColors.darkSurface : Colors.white;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -709,7 +725,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                     ],
                   ),
                   const SizedBox(height: 14),
-                  FilledButton.icon(
+                  AppGradientButton(
+                    expand: true,
+                    borderRadius: 10,
+                    minimumSize: const Size.fromHeight(44),
                     onPressed: _isExporting
                         ? null
                         : () => _exportInstitutePdf(
@@ -721,12 +740,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                               averageAttendancePct: avgAttendance,
                               batches: batches,
                             ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.accent,
-                      minimumSize: const Size.fromHeight(42),
-                    ),
                     icon: const Icon(Icons.share, size: 18),
-                    label: const Text('Export & Share PDF'),
+                    child: const Text('Export & Share PDF'),
                   ),
                 ],
               ),

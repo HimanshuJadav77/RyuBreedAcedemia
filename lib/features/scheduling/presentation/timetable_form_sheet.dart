@@ -4,6 +4,7 @@ import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/gradient_button.dart';
 
 /// Clean Material 3 Modal Bottom Sheet for Adding and Editing Timetable Slots.
 /// Google Classroom simplicity: Batch dropdown, Day selector, Time pickers, Room, and Teacher.
@@ -512,13 +513,11 @@ class _TimetableFormSheetState extends ConsumerState<TimetableFormSheet> {
                   const SizedBox(width: 12),
                   Expanded(
                     flex: 2,
-                    child: FilledButton(
+                    child: AppGradientButton(
+                      expand: true,
+                      borderRadius: 10,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
                       onPressed: _isSaving ? null : _handleSave,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.accent,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
                       child: _isSaving
                           ? const SizedBox(
                               height: 20,

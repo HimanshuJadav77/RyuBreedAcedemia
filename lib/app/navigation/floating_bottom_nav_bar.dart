@@ -15,17 +15,22 @@ class FloatingNavDestination {
   });
 }
 
-/// Floating Material 3 Bottom Navigation Bar with frosted-glass depth,
-/// a smoothly sliding blue-purple gradient capsule enclosing both icon and label,
-/// and single-line non-wrapping typography.
+/// Floating Material 3 Bottom Navigation Bar featuring:
+/// - Transparent outer area so underlying page widgets remain visible
+/// - Frosted glass container with a subtle, transparent lower vertical gradient
+/// - Translucent subtle blue gradient indicator pill synchronized with both taps
+///   and horizontal [PageController] swipes
+/// - Single-line non-wrapping labels and accessible semantics
 class FloatingBottomNavBar extends StatelessWidget {
-  final int selectedIndex;
+  final int? selectedIndex;
   final ValueChanged<int> onDestinationSelected;
+  final PageController? pageController;
 
   const FloatingBottomNavBar({
     super.key,
     required this.selectedIndex,
     required this.onDestinationSelected,
+    this.pageController,
   });
 
   static const List<FloatingNavDestination> destinations = [
@@ -56,20 +61,44 @@ class FloatingBottomNavBar extends StatelessWidget {
     ),
   ];
 
+  double? _resolveLivePage() {
+    final controller = pageController;
+    if (controller == null || !controller.hasClients) return null;
+    if (controller.positions.length != 1) return null;
+    if (!controller.position.hasPixels) return null;
+    final page = controller.page;
+    if (page == null) return null;
+    return page.clamp(0.0, (destinations.length - 1).toDouble());
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final safeIndex = selectedIndex.clamp(0, destinations.length - 1);
+    final hasSelection = selectedIndex != null;
+    final clampedIndex = (selectedIndex ?? 0).clamp(0, destinations.length - 1);
 
-    final dockSurface = isDark
-        ? const Color(0xEB101521)
-        : const Color(0xF5FFFFFF);
+    final dockGradient = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: isDark
+          ? [
+              const Color(0xFF0B1120).withValues(alpha: 0.66),
+              const Color(0xFF141E36).withValues(alpha: 0.84),
+            ]
+          : [
+              Colors.white.withValues(alpha: 0.72),
+              const Color(0xFFEDF3FF).withValues(alpha: 0.88),
+            ],
+    );
+
     final dockBorder = isDark
-        ? const Color(0xFF2B354B)
-        : const Color(0xFFE2E8F0);
+        ? Colors.white.withValues(alpha: 0.14)
+        : const Color(0xFFD5E0F2).withValues(alpha: 0.90);
+
+    final selectedColor = AppTheme.selectedNavForeground(isDark);
     final unselectedColor = isDark
         ? const Color(0xFFCBD5E1)
-        : AppColors.lightTextSecondary;
+        : const Color(0xFF334155);
 
     return SafeArea(
       top: false,
@@ -80,18 +109,10 @@ class FloatingBottomNavBar extends StatelessWidget {
             borderRadius: BorderRadius.circular(28),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.55 : 0.10),
-                blurRadius: 24,
+                color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.08),
+                blurRadius: 20,
                 spreadRadius: 0,
-                offset: const Offset(0, 10),
-              ),
-              BoxShadow(
-                color: AppColors.gradientIndigo.withValues(
-                  alpha: isDark ? 0.16 : 0.08,
-                ),
-                blurRadius: 16,
-                spreadRadius: -2,
-                offset: const Offset(0, 4),
+                offset: const Offset(0, 8),
               ),
             ],
           ),
@@ -99,12 +120,11 @@ class FloatingBottomNavBar extends StatelessWidget {
             borderRadius: BorderRadius.circular(28),
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-              child: Material(
-                color: dockSurface,
-                surfaceTintColor: Colors.transparent,
-                shape: RoundedRectangleBorder(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: dockGradient,
                   borderRadius: BorderRadius.circular(28),
-                  side: BorderSide(color: dockBorder, width: 1.1),
+                  border: Border.all(color: dockBorder, width: 1.0),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(6),
@@ -113,49 +133,65 @@ class FloatingBottomNavBar extends StatelessWidget {
                       final slotWidth =
                           constraints.maxWidth / destinations.length;
 
+                      final pillWidget = IgnorePointer(
+                        child: AnimatedOpacity(
+                          opacity: hasSelection ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 180),
+                          child: DecoratedBox(
+                            decoration: AppTheme.subtleBlueSelectionDecoration(
+                              isDark,
+                              borderRadius: 21,
+                            ),
+                          ),
+                        ),
+                      );
+
+                      final Widget indicatorLayer = (hasSelection && pageController != null)
+                          ? Positioned.fill(
+                              child: AnimatedBuilder(
+                                animation: pageController!,
+                                builder: (context, child) {
+                                  final activePos =
+                                      _resolveLivePage() ??
+                                      clampedIndex.toDouble();
+                                  return Stack(
+                                    children: [
+                                      Positioned(
+                                        left: activePos * slotWidth,
+                                        top: 0,
+                                        bottom: 0,
+                                        width: slotWidth,
+                                        child: child!,
+                                      ),
+                                    ],
+                                  );
+                                },
+                                child: pillWidget,
+                              ),
+                            )
+                          : AnimatedPositioned(
+                              duration: const Duration(milliseconds: 260),
+                              curve: Curves.easeOutCubic,
+                              left: clampedIndex * slotWidth,
+                              top: 0,
+                              bottom: 0,
+                              width: slotWidth,
+                              child: pillWidget,
+                            );
+
                       return Stack(
                         alignment: Alignment.centerLeft,
                         children: [
-                          // Smoothly sliding jewel-like gradient capsule behind active tab
-                          AnimatedPositioned(
-                            duration: const Duration(milliseconds: 240),
-                            curve: Curves.easeOutCubic,
-                            left: safeIndex * slotWidth,
-                            top: 0,
-                            bottom: 0,
-                            width: slotWidth,
-                            child: IgnorePointer(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: AppTheme.primaryGradient,
-                                  borderRadius: BorderRadius.circular(21),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(
-                                      alpha: isDark ? 0.22 : 0.30,
-                                    ),
-                                    width: 0.9,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: AppColors.gradientIndigo
-                                          .withValues(alpha: isDark ? 0.42 : 0.30),
-                                      blurRadius: 12,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          // Interactive destination items
+                          indicatorLayer,
                           Row(
                             children: List.generate(destinations.length, (
                               index,
                             ) {
                               final item = destinations[index];
-                              final isSelected = index == safeIndex;
+                              final isSelected =
+                                  hasSelection && index == clampedIndex;
                               final fgColor = isSelected
-                                  ? Colors.white
+                                  ? selectedColor
                                   : unselectedColor;
 
                               return Expanded(
@@ -169,7 +205,7 @@ class FloatingBottomNavBar extends StatelessWidget {
                                       child: InkWell(
                                         borderRadius: BorderRadius.circular(21),
                                         splashColor: AppColors.accent
-                                            .withValues(alpha: 0.14),
+                                            .withValues(alpha: 0.12),
                                         highlightColor: Colors.transparent,
                                         onTap: () =>
                                             onDestinationSelected(index),
@@ -189,7 +225,7 @@ class FloatingBottomNavBar extends StatelessWidget {
                                               children: [
                                                 AnimatedScale(
                                                   scale: isSelected
-                                                      ? 1.08
+                                                      ? 1.06
                                                       : 0.96,
                                                   duration: const Duration(
                                                     milliseconds: 200,

@@ -5,6 +5,7 @@ import '../theme/app_theme.dart';
 import '../core/subscription/subscription_checkout_helper.dart';
 import '../core/subscription/subscription_service.dart';
 import '../core/subscription/subscription_provider.dart';
+import '../core/ui/gradient_button.dart';
 
 class PricingTierModal extends ConsumerStatefulWidget {
   final AppState state;
@@ -161,12 +162,9 @@ class _PricingTierModalState extends ConsumerState<PricingTierModal> {
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.accent,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
+                child: AppGradientButton(
+                  expand: true,
+                  borderRadius: 14,
                   onPressed: () {
                     Navigator.pop(ctx);
                     Navigator.pop(context);
@@ -424,15 +422,10 @@ class _PricingTierModalState extends ConsumerState<PricingTierModal> {
                     SizedBox(
                       width: double.infinity,
                       height: 50,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: isCurrentActivePlan ? const Color(0xFF16A34A) : AppColors.accent,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
+                      child: AppGradientButton(
+                        expand: true,
+                        borderRadius: 16,
+                        solidColor: isCurrentActivePlan ? const Color(0xFF16A34A) : null,
                         onPressed: (isCurrentActivePlan || _isPaymentLoading)
                             ? null
                             : () {

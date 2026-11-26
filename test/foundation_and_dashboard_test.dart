@@ -374,7 +374,7 @@ void main() {
     });
 
     testWidgets(
-      'AppShell NavigationDrawer has gradient clickable header -> ProfilePage, Title Case groups, and Theme switch',
+      'AppShell NavigationDrawer has gradient header -> ProfilePage, Title Case groups, subtle selected highlight, and no Theme toggle',
       (tester) async {
         tester.view.physicalSize = const Size(400, 800);
         tester.view.devicePixelRatio = 1.0;
@@ -422,34 +422,125 @@ void main() {
         await tester.tap(find.byIcon(Icons.menu));
         await tester.pumpAndSettle();
 
-        expect(find.byType(NavigationDrawer), findsOneWidget);
+        final drawerFinder = find.byType(NavigationDrawer);
+        expect(drawerFinder, findsOneWidget);
         expect(find.text('ACADEMIC MODULES'), findsNothing);
         expect(find.text('Operations'), findsOneWidget);
         expect(find.text('Preferences'), findsOneWidget);
-        expect(find.text('Theme'), findsOneWidget);
+
+        // Theme control must NOT be in NavigationDrawer (moved to Settings)
+        expect(
+          find.descendant(of: drawerFinder, matching: find.text('Theme')),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: drawerFinder, matching: find.byType(Switch)),
+          findsNothing,
+        );
 
         // First letter avatar 'Z', institute name & email in drawer
         expect(find.text('Z'), findsOneWidget);
         expect(find.text('Zenith Academy'), findsWidgets);
         expect(find.text('zenith@edu.org'), findsOneWidget);
 
-        // Toggle Theme Switch inside drawer
-        expect(appState.isDarkMode, isFalse);
-        await tester.tap(find.byType(Switch));
-        await tester.pump();
-        expect(appState.isDarkMode, isTrue);
-
         // Select 'Reports'
         await tester.tap(find.text('Reports'));
         await tester.pumpAndSettle();
         expect(find.byType(ReportsScreen), findsOneWidget);
+        // Bottom nav clears selection highlight when a drawer module is active
+        expect(
+          tester
+              .widget<FloatingBottomNavBar>(find.byType(FloatingBottomNavBar))
+              .selectedIndex,
+          isNull,
+        );
 
-        // Re-open drawer and tap Institute Header -> navigates to ProfilePage
+        // Re-open drawer -> verify Reports shows selected state & tap header -> ProfilePage
         await tester.tap(find.byIcon(Icons.menu));
         await tester.pumpAndSettle();
+        expect(
+          tester.widget<Semantics>(
+            find
+                .ancestor(
+                  of: find.text('Reports'),
+                  matching: find.byWidgetPredicate(
+                    (w) => w is Semantics && w.properties.selected == true,
+                  ),
+                )
+                .first,
+          ).properties.selected,
+          isTrue,
+        );
         await tester.tap(find.text('zenith@edu.org'));
         await tester.pumpAndSettle();
         expect(find.byType(ProfilePage), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'AppShell preserves bottom navigation tab state and synchronizes FloatingBottomNavBar across clicks and swipes',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        final appState = AppState();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentsCountProvider.overrideWith((ref) => 12),
+              batchesCountProvider.overrideWith((ref) => 3),
+              presentStudentsCountProvider.overrideWith((ref) => 10),
+              totalFeePaidProvider.overrideWith((ref) => 15000.0),
+              totalFeeDueProvider.overrideWith((ref) => 3000.0),
+              studentsProvider.overrideWith(() => FakeStudentsNotifier([])),
+              batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              builder: (context, child) => ResponsiveBreakpoints.builder(
+                child: child!,
+                breakpoints: [
+                  const Breakpoint(start: 0, end: 480, name: MOBILE),
+                  const Breakpoint(start: 481, end: 800, name: TABLET),
+                  const Breakpoint(
+                    start: 801,
+                    end: double.infinity,
+                    name: DESKTOP,
+                  ),
+                ],
+              ),
+              home: AppShell(state: appState),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final navBarFinder = find.byType(FloatingBottomNavBar);
+
+        // Switch to Students tab and enter a search query to verify state preservation
+        await tester.tap(
+          find.descendant(of: navBarFinder, matching: find.text('Students')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).first, 'Aarav');
+        await tester.pump();
+
+        // Navigate to a Drawer screen (Reports)
+        await tester.tap(find.byIcon(Icons.menu));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Reports'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ReportsScreen), findsOneWidget);
+
+        // Return to Students via FloatingBottomNavBar -> search query preserved
+        await tester.tap(
+          find.descendant(of: navBarFinder, matching: find.text('Students')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(StudentsScreen), findsOneWidget);
+        expect(find.text('Aarav'), findsOneWidget);
       },
     );
 

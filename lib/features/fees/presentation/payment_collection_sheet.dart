@@ -6,6 +6,7 @@ import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/gradient_button.dart';
 import '../../../services/pdf_service.dart';
 
 /// Clean Material 3 Modal Bottom Sheet for Collecting Student Fee Payments.
@@ -168,9 +169,10 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
                   },
                   child: const Text('Receipt'),
                 ),
-                FilledButton(
+                AppGradientButton(
+                  borderRadius: 10,
+                  minimumSize: const Size(80, 42),
                   onPressed: () => Navigator.of(ctx).pop(),
-                  style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
                   child: const Text('OK'),
                 ),
               ],
@@ -520,14 +522,11 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: FilledButton.icon(
+                    child: AppGradientButton(
+                      expand: true,
+                      borderRadius: 10,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
                       onPressed: _isSaving ? null : _handleSave,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.accent,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
                       icon: _isSaving
                           ? const SizedBox(
                               width: 18,
@@ -535,7 +534,7 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
                               child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                             )
                           : const Icon(Icons.check_circle_outline),
-                      label: Text(_isSaving ? 'Processing...' : 'Confirm Payment'),
+                      child: Text(_isSaving ? 'Processing...' : 'Confirm Payment'),
                     ),
                   ),
                 ],

@@ -5,6 +5,7 @@ import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/gradient_button.dart';
 import '../../batches/presentation/batch_form_sheet.dart';
 import 'multi_student_form_sheet.dart';
 import '../../../core/subscription/subscription_provider.dart';
@@ -503,14 +504,11 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: FilledButton.icon(
+                    child: AppGradientButton(
+                      expand: true,
+                      borderRadius: 10,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
                       onPressed: _isSaving ? null : _handleSave,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.accent,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
                       icon: _isSaving
                           ? const SizedBox(
                               width: 18,
@@ -518,7 +516,7 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
                               child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                             )
                           : Icon(isEditing ? Icons.check_circle_outline : Icons.person_add_alt_1),
-                      label: Text(
+                      child: Text(
                         _isSaving
                             ? 'Saving...'
                             : (isEditing ? 'Save Changes' : 'Enroll Student'),

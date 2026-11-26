@@ -13,6 +13,7 @@ import '../routes/app_routes.dart';
 import 'forgot_password_screen.dart';
 import '../core/security/app_logger.dart';
 import '../core/ui/app_dialogs.dart';
+import '../core/ui/gradient_button.dart';
 import '../core/subscription/subscription_service.dart';
 import '../core/subscription/subscription_provider.dart';
 import '../providers/app_providers.dart';
@@ -961,14 +962,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
           SizedBox(
             width: double.infinity,
             height: 48,
-            child: ElevatedButton(
+            child: AppGradientButton(
+              expand: true,
+              borderRadius: 12,
               onPressed: _isLoading ? null : _handleSignIn,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                elevation: 0,
-              ),
               child: _isLoading
                   ? const SizedBox(
                       width: 20,
@@ -1080,14 +1077,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
           SizedBox(
             width: double.infinity,
             height: 48,
-            child: ElevatedButton(
+            child: AppGradientButton(
+              expand: true,
+              borderRadius: 12,
               onPressed: _isLoading ? null : _handleRegister,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                elevation: 0,
-              ),
               child: _isLoading
                   ? const SizedBox(
                       width: 20,

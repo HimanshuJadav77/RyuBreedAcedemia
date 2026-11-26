@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../theme/app_theme.dart';
+import 'gradient_button.dart';
 
 /// Reusable Material 3 empty state component.
 class EmptyView extends StatelessWidget {
@@ -22,7 +23,7 @@ class EmptyView extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textMuted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final iconBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF);
 
     return Center(
@@ -63,25 +64,19 @@ class EmptyView extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w400,
-                  color: textMuted,
+                  color: textSecondary,
                   height: 1.4,
                 ),
               ),
             ],
             if (actionLabel != null && onAction != null) ...[
               const SizedBox(height: 20),
-              FilledButton.icon(
+              AppGradientButton(
                 onPressed: onAction,
                 icon: const Icon(Icons.add, size: 18),
-                label: Text(actionLabel!),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.accent,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
+                borderRadius: 10,
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                child: Text(actionLabel!),
               ),
             ],
           ],

@@ -5,6 +5,7 @@ import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/gradient_button.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
 
@@ -443,7 +444,10 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
               const SizedBox(width: 12),
               Expanded(
                 flex: 3,
-                child: FilledButton.icon(
+                child: AppGradientButton(
+                  expand: true,
+                  borderRadius: 10,
+                  minimumSize: const Size.fromHeight(46),
                   onPressed: _isSaving ? null : _handleSaveAll,
                   icon: _isSaving
                       ? const SizedBox(
@@ -452,14 +456,9 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                         )
                       : const Icon(Icons.save_rounded, size: 18),
-                  label: Text(
+                  child: Text(
                     _isSaving ? 'Saving...' : 'Save All Students (${_entries.length})',
                     style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.accent,
-                    minimumSize: const Size.fromHeight(46),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                 ),
               ),

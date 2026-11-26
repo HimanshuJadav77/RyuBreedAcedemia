@@ -49,7 +49,12 @@ class DashboardScreen extends ConsumerWidget {
         },
         color: accentColor,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            20,
+            16,
+            28 + MediaQuery.paddingOf(context).bottom,
+          ),
           children: [
             // Overview Heading
             Text(
@@ -127,12 +132,12 @@ class DashboardScreen extends ConsumerWidget {
 
             // Batches List from batchesAsync provider
             batchesAsync.when(
-              loading: () => const SizedBox(
-                height: 140,
-                child: LoadingView(message: 'Loading schedule...'),
+              loading: () => ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 140),
+                child: const LoadingView(message: 'Loading schedule...'),
               ),
-              error: (err, _) => SizedBox(
-                height: 140,
+              error: (err, _) => ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 140),
                 child: ErrorView(
                   message: 'Failed to load schedule: $err',
                   onRetry: () => ref.refresh(batchesProvider),
@@ -245,12 +250,16 @@ class DashboardScreen extends ConsumerWidget {
                           color: accentColor,
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          'Action Items & Sync',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: textPrimary,
+                        Expanded(
+                          child: Text(
+                            'Action Items & Sync',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: textPrimary,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
@@ -575,14 +584,21 @@ class DashboardScreen extends ConsumerWidget {
                   fontSize: 13,
                   color: textPrimary,
                 ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: accentColor,
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                value,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: accentColor,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
             const SizedBox(width: 4),

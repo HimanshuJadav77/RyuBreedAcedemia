@@ -6,6 +6,7 @@ import '../../../core/subscription/subscription_model.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_service.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/gradient_button.dart';
 import '../../../database/sqlite_service.dart';
 import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
@@ -446,7 +447,10 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
           SizedBox(
             width: double.infinity,
             height: 50,
-            child: FilledButton.icon(
+            child: AppGradientButton(
+              expand: true,
+              borderRadius: 14,
+              solidColor: isSelectedActivePlan ? AppColors.success : null,
               onPressed: (isSelectedActivePlan || _isPaymentLoading)
                   ? null
                   : () {
@@ -479,18 +483,9 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                               ? Icons.refresh_rounded
                               : Icons.payment_rounded),
                     ),
-              label: Text(
+              child: Text(
                 primaryCtaLabel,
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-              ),
-              style: FilledButton.styleFrom(
-                backgroundColor: isSelectedActivePlan
-                    ? AppColors.success
-                    : AppColors.accent,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
               ),
             ),
           ),

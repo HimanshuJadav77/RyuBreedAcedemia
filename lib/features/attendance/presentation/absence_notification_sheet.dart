@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/ui/gradient_button.dart';
 
 enum AbsenceAlertStatus {
   pending,
@@ -483,9 +484,12 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                   SizedBox(
                     width: double.infinity,
                     height: 46,
-                    child: FilledButton.icon(
+                    child: AppGradientButton(
+                      expand: true,
+                      borderRadius: 10,
                       icon: const Icon(Icons.done_all, size: 18),
-                      label: const Text(
+                      onPressed: () => _markConfirmedSent(activeItem),
+                      child: const Text(
                         'Mark as Sent',
                         style: TextStyle(
                           fontSize: 14,
@@ -493,15 +497,6 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
                           letterSpacing: 0.2,
                         ),
                       ),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.accent,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      onPressed: () => _markConfirmedSent(activeItem),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -742,12 +737,10 @@ class _AbsenceNotificationSheetState extends State<AbsenceNotificationSheet> {
             style: TextStyle(fontSize: 13, color: textSecondary),
           ),
           const SizedBox(height: 20),
-          FilledButton(
+          AppGradientButton(
+            borderRadius: 10,
+            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
             onPressed: () => Navigator.pop(context),
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.accent,
-              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
-            ),
             child: const Text('Done'),
           ),
         ],

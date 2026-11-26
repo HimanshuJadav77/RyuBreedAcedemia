@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ryubreedacedemia/core/ui/gradient_button.dart';
 import 'package:ryubreedacedemia/features/profile/presentation/profile_page.dart';
 import 'package:ryubreedacedemia/features/settings/presentation/settings_screen.dart';
 import 'package:ryubreedacedemia/features/subscription/presentation/subscription_page.dart';
@@ -117,6 +118,31 @@ void main() {
     await tester.tap(find.text('Manage'));
     await tester.pumpAndSettle();
     expect(find.byType(SubscriptionPage), findsOneWidget);
+  });
+
+  testWidgets('SettingsScreen excludes gradient buttons and renders Appearance Theme toggle', (tester) async {
+    final state = AppState();
+    await tester.pumpWidget(buildTestWidget(appState: state));
+    await tester.pumpAndSettle();
+
+    // Manage and Backup & Sync share OutlinedButton styling with Restore, Export, Import
+    expect(find.byType(AppGradientButton), findsNothing);
+    expect(find.widgetWithText(OutlinedButton, 'Manage'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Appearance'), 200);
+    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('Theme'), findsOneWidget);
+    expect(find.text('Light mode enabled'), findsOneWidget);
+
+    expect(state.isDarkMode, isFalse);
+    await tester.tap(find.bySemanticsLabel('Toggle Light or Dark Theme'));
+    await tester.pumpAndSettle();
+    expect(state.isDarkMode, isTrue);
+
+    await tester.scrollUntilVisible(find.text('Backup & Sync'), 200);
+    expect(
+      find.widgetWithText(OutlinedButton, 'Backup & Sync'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('SettingsScreen renders four separated Data & Backup cards with exact labels', (tester) async {

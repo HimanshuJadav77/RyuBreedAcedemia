@@ -8,8 +8,8 @@ import 'package:ryubreedacedemia/screens/parent_student_portal.dart';
 import 'package:ryubreedacedemia/state/app_state.dart';
 import 'package:ryubreedacedemia/theme/app_theme.dart';
 import 'package:ryubreedacedemia/core/ui/app_dialogs.dart';
+import 'package:ryubreedacedemia/core/ui/gradient_button.dart';
 import 'package:ryubreedacedemia/widgets/glass_container.dart';
-import 'package:ryubreedacedemia/widgets/modern_widgets.dart';
 
 class PortalLoginScreen extends ConsumerStatefulWidget {
   final AppState state;
@@ -337,10 +337,11 @@ class _PortalLoginScreenState extends ConsumerState<PortalLoginScreen> {
                     const SizedBox(height: 28),
 
                     // Login Button
-                    ModernButton(
+                    AppGradientButton(
+                      expand: true,
+                      borderRadius: 12,
+                      minimumSize: const Size.fromHeight(48),
                       onPressed: _isLoading ? null : _handleLogin,
-                      backgroundColor: AppColors.accent,
-                      foregroundColor: Colors.white,
                       child: _isLoading
                           ? const SizedBox(
                               height: 24,

@@ -9,6 +9,7 @@ import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
 import '../../../core/ui/swipe_conflict_blocker.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/gradient_button.dart';
 import '../../../services/file_export_service.dart';
 import 'student_form_sheet.dart';
 import 'student_details_screen.dart';
@@ -127,6 +128,11 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
     final textSecondary = isDark
         ? AppColors.darkTextSecondary
         : AppColors.lightTextSecondary;
+    final actionBlue = isDark ? const Color(0xFF93C5FD) : AppColors.accent;
+    final excelGreen =
+        isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D);
+    final inactiveRed =
+        isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
 
     final studentsAsync = ref.watch(studentsProvider);
     final batchesAsync = ref.watch(batchesProvider);
@@ -244,11 +250,11 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                       );
                     },
                     selectedColor: AppColors.error.withValues(alpha: 0.15),
-                    checkmarkColor: AppColors.error,
+                    checkmarkColor: inactiveRed,
                     labelStyle: TextStyle(
                       fontSize: 12,
                       color: _selectedBatchFilter == 'Inactive'
-                          ? AppColors.error
+                          ? inactiveRed
                           : textSecondary,
                       fontWeight: _selectedBatchFilter == 'Inactive'
                           ? FontWeight.w600
@@ -294,15 +300,20 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                     icon: const Icon(Icons.group_add_outlined, size: 16),
                     label: const Text(
                       'Add Multiple',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.accent,
-                      side: const BorderSide(color: AppColors.accent),
-                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      foregroundColor: actionBlue,
+                      side: BorderSide(color: actionBlue),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 8,
+                        horizontal: 8,
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
                       ),
@@ -325,22 +336,28 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                       }
                       StudentExcelImportSheet.show(context);
                     },
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.upload_file_outlined,
                       size: 16,
-                      color: Color(0xFF16A34A),
+                      color: excelGreen,
                     ),
-                    label: const Text(
+                    label: Text(
                       'Import Excel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF16A34A),
+                        color: excelGreen,
                       ),
                     ),
                     style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFF16A34A)),
-                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      foregroundColor: excelGreen,
+                      side: BorderSide(color: excelGreen),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 8,
+                        horizontal: 8,
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
                       ),
@@ -354,13 +371,13 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                     final allStudents = studentsAsync.valueOrNull ?? [];
                     _handleExportExcel(allStudents);
                   },
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.download_rounded,
                     size: 18,
-                    color: AppColors.accent,
+                    color: actionBlue,
                   ),
                   style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: AppColors.accent),
+                    side: BorderSide(color: actionBlue),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8),
                     ),
@@ -423,7 +440,12 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                   onRefresh: () async => ref.refresh(studentsProvider),
                   color: AppColors.accent,
                   child: ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      8,
+                      16,
+                      80 + MediaQuery.paddingOf(context).bottom,
+                    ),
                     itemCount: filtered.length,
                     itemBuilder: (context, index) {
                       final s = filtered[index];
@@ -597,7 +619,7 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: AppGradientFab(
         heroTag: null,
         onPressed: () {
           final sub = ref.read(subscriptionProvider);

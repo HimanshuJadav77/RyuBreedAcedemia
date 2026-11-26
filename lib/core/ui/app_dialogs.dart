@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../theme/app_theme.dart';
+import 'gradient_button.dart';
 
 /// Semantic tone for shared informational dialogs.
 enum AppDialogTone { info, success, warning, error }
@@ -59,15 +60,11 @@ class AppDialogs {
           style: const TextStyle(fontSize: 14, height: 1.45),
         ),
         actions: [
-          FilledButton(
+          AppGradientButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            style: FilledButton.styleFrom(
-              backgroundColor: tone == AppDialogTone.error
-                  ? AppColors.error
-                  : AppColors.accent,
-              foregroundColor: Colors.white,
-              minimumSize: const Size(88, 44),
-            ),
+            solidColor: tone == AppDialogTone.error ? AppColors.error : null,
+            borderRadius: 10,
+            minimumSize: const Size(88, 44),
             child: Text(buttonLabel),
           ),
         ],
@@ -173,14 +170,11 @@ class AppDialogs {
             ),
             child: Text(cancelLabel),
           ),
-          FilledButton(
+          AppGradientButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            style: FilledButton.styleFrom(
-              backgroundColor:
-                  isDestructive ? AppColors.error : AppColors.accent,
-              foregroundColor: Colors.white,
-              minimumSize: const Size(88, 44),
-            ),
+            solidColor: isDestructive ? AppColors.error : null,
+            borderRadius: 10,
+            minimumSize: const Size(88, 44),
             child: Text(confirmLabel),
           ),
         ],

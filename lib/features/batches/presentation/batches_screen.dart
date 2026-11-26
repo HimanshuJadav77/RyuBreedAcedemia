@@ -9,6 +9,7 @@ import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
 import '../../../core/ui/swipe_conflict_blocker.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/gradient_button.dart';
 import 'batch_form_sheet.dart';
 import 'batch_details_screen.dart';
 import '../../../core/subscription/subscription_provider.dart';
@@ -220,7 +221,12 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                         onRefresh: () async => ref.refresh(batchesProvider),
                         color: AppColors.accent,
                         child: GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            8,
+                            16,
+                            80 + MediaQuery.paddingOf(context).bottom,
+                          ),
                           gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                             maxCrossAxisExtent: 520,
                             mainAxisExtent: 200,
@@ -247,7 +253,12 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                       onRefresh: () async => ref.refresh(batchesProvider),
                       color: AppColors.accent,
                       child: ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          8,
+                          16,
+                          80 + MediaQuery.paddingOf(context).bottom,
+                        ),
                         itemCount: filtered.length,
                         itemBuilder: (context, index) {
                           return _buildBatchCard(
@@ -269,7 +280,7 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: AppGradientFab(
         heroTag: null,
         onPressed: () => _openCreateBatch(context),
         icon: const Icon(Icons.add),

@@ -5,6 +5,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
+import '../../../core/ui/gradient_button.dart';
 import 'notice_form_sheet.dart';
 
 /// Clean Material 3 Notices & Circulars Screen.
@@ -236,7 +237,12 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
                 }
 
                 return ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    12,
+                    16,
+                    80 + MediaQuery.paddingOf(context).bottom,
+                  ),
                   itemCount: filtered.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
@@ -427,11 +433,9 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: AppGradientFab(
         heroTag: null,
         onPressed: () => NoticeFormSheet.show(context),
-        backgroundColor: AppColors.accent,
-        foregroundColor: Colors.white,
         icon: const Icon(Icons.add),
         label: const Text('Broadcast'),
       ),

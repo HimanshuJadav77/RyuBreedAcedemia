@@ -7,6 +7,7 @@ import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/gradient_button.dart';
 import '../services/student_excel_service.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
@@ -516,7 +517,10 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
             const SizedBox(width: 12),
             Expanded(
               flex: 3,
-              child: FilledButton.icon(
+              child: AppGradientButton(
+                expand: true,
+                borderRadius: 10,
+                minimumSize: const Size.fromHeight(46),
                 onPressed: (_isImporting || selectedCount == 0) ? null : _handleConfirmImport,
                 icon: _isImporting
                     ? const SizedBox(
@@ -525,14 +529,9 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                       )
                     : const Icon(Icons.download_done_rounded, size: 18),
-                label: Text(
+                child: Text(
                   _isImporting ? 'Importing...' : 'Confirm Import ($selectedCount)',
                   style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.accent,
-                  minimumSize: const Size.fromHeight(46),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
               ),
             ),

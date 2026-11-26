@@ -6,6 +6,7 @@ import '../routes/app_routes.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../core/ui/app_dialogs.dart';
+import '../core/ui/gradient_button.dart';
 import '../core/security/app_logger.dart';
 
 /// Screen displayed when an authenticated user has not yet verified their email.
@@ -341,7 +342,9 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                     SizedBox(
                       width: double.infinity,
                       height: 48,
-                      child: ElevatedButton.icon(
+                      child: AppGradientButton(
+                        expand: true,
+                        borderRadius: 14,
                         onPressed: _isChecking ? null : _checkVerificationStatus,
                         icon: _isChecking
                             ? const SizedBox(
@@ -353,19 +356,11 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                                 ),
                               )
                             : const Icon(Icons.verified_rounded, size: 20),
-                        label: Text(
+                        child: Text(
                           _isChecking ? 'Checking Status...' : 'I Have Verified My Email',
                           style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.accent,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
                           ),
                         ),
                       ),

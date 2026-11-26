@@ -5,6 +5,7 @@ import '../../providers/app_state_provider.dart';
 import '../../state/app_state.dart';
 import '../../screens/pricing_tier_modal.dart';
 import '../ui/app_dialogs.dart';
+import '../ui/gradient_button.dart';
 import 'subscription_provider.dart';
 
 class SubscriptionGuardModal extends ConsumerWidget {
@@ -110,57 +111,49 @@ class SubscriptionGuardModal extends ConsumerWidget {
           ),
           const SizedBox(height: 24),
           if (sub.trialEligible && isExpired) ...[
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: () async {
-                  final hostContext = Navigator.of(context).context;
-                  Navigator.pop(context);
-                  final success = await ref
-                      .read(subscriptionProvider.notifier)
-                      .startTrial(sub.instituteId);
-                  if (hostContext.mounted) {
-                    await AppDialogs.showInfo(
-                      hostContext,
-                      title: success ? 'Trial Activated' : 'Trial Unavailable',
-                      message: success
-                          ? '7-Day Free Trial activated successfully!'
-                          : 'Failed to activate trial. Please contact support.',
-                      tone: success ? AppDialogTone.success : AppDialogTone.error,
-                    );
-                  }
-                },
-                icon: const Icon(Icons.flash_on, size: 18),
-                label: const Text('Start 7-Day Free Trial'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.accent,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-              ),
+            AppGradientButton(
+              expand: true,
+              borderRadius: 12,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              onPressed: () async {
+                final hostContext = Navigator.of(context).context;
+                Navigator.pop(context);
+                final success = await ref
+                    .read(subscriptionProvider.notifier)
+                    .startTrial(sub.instituteId);
+                if (hostContext.mounted) {
+                  await AppDialogs.showInfo(
+                    hostContext,
+                    title: success ? 'Trial Activated' : 'Trial Unavailable',
+                    message: success
+                        ? '7-Day Free Trial activated successfully!'
+                        : 'Failed to activate trial. Please contact support.',
+                    tone: success ? AppDialogTone.success : AppDialogTone.error,
+                  );
+                }
+              },
+              icon: const Icon(Icons.flash_on, size: 18),
+              child: const Text('Start 7-Day Free Trial'),
             ),
             const SizedBox(height: 10),
           ],
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: () {
-                Navigator.pop(context);
-                final appState = ref.read(appStateProvider);
-                showModalBottomSheet(
-                  context: context,
-                  isScrollControlled: true,
-                  backgroundColor: Colors.transparent,
-                  builder: (ctx) => PricingTierModal(state: appState),
-                );
-              },
-              icon: const Icon(Icons.star_outline, size: 18),
-              label: Text(
-                isExpired ? 'Renew Subscription' : 'Upgrade to $targetPlanLabel',
-              ),
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-              ),
+          AppGradientButton(
+            expand: true,
+            borderRadius: 12,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            onPressed: () {
+              Navigator.pop(context);
+              final appState = ref.read(appStateProvider);
+              showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                backgroundColor: Colors.transparent,
+                builder: (ctx) => PricingTierModal(state: appState),
+              );
+            },
+            icon: const Icon(Icons.star_outline, size: 18),
+            child: Text(
+              isExpired ? 'Renew Subscription' : 'Upgrade to $targetPlanLabel',
             ),
           ),
           const SizedBox(height: 8),

@@ -20,7 +20,8 @@ class ErrorView extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textMuted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final actionBlue = isDark ? const Color(0xFF93C5FD) : AppColors.accent;
     final iconBg = isDark ? const Color(0xFF450A0A) : const Color(0xFFFEF2F2);
 
     return Center(
@@ -60,7 +61,7 @@ class ErrorView extends StatelessWidget {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w400,
-                color: textMuted,
+                color: textSecondary,
                 height: 1.4,
               ),
             ),
@@ -71,8 +72,8 @@ class ErrorView extends StatelessWidget {
                 icon: const Icon(Icons.refresh_rounded, size: 18),
                 label: Text(retryLabel),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.accent,
-                  side: const BorderSide(color: AppColors.accent),
+                  foregroundColor: actionBlue,
+                  side: BorderSide(color: actionBlue),
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),

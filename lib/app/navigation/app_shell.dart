@@ -18,19 +18,18 @@ import '../../routes/app_routes.dart';
 
 /// Clean Material 3 Root Navigation Shell.
 /// Features:
-/// - Floating Material 3 Bottom NavigationBar (Home, Students, Batches, Attendance, Fees)
-/// - Synchronized horizontal swipe navigation preserving page state and avoiding gesture conflicts
+/// - Floating frosted-glass Material 3 Bottom Navigation Bar with subtle transparent
+///   gradient & transparent outer area so underlying widgets stay visible
+/// - Synchronized horizontal swipe & button-tap transitions preserving page state
+///   across bottom-navigation tabs while avoiding gesture conflicts
 /// - Responsive NavigationRail for Tablet and Desktop
-/// - Standard NavigationDrawer with clickable gradient Institute Header, Title Case groups, and Theme switch
+/// - Standard NavigationDrawer with clickable gradient Institute Header, Title Case
+///   groups, and subtle translucent blue selected-item indicator matching Bottom Nav
 class AppShell extends ConsumerStatefulWidget {
   final AppState state;
   final int initialIndex;
 
-  const AppShell({
-    super.key,
-    required this.state,
-    this.initialIndex = 0,
-  });
+  const AppShell({super.key, required this.state, this.initialIndex = 0});
 
   @override
   ConsumerState<AppShell> createState() => _AppShellState();
@@ -44,11 +43,15 @@ class _AppShellState extends ConsumerState<AppShell> {
   late int _selectedNavIndex = widget.initialIndex;
   PageController? _pageController;
   bool _isProgrammaticPageChange = false;
+  int _programmaticTransitionToken = 0;
   bool _pointerHorizontalLock = false;
   int _activeHorizontalChildren = 0;
 
   bool get _isHorizontalSwipeLocked =>
       _pointerHorizontalLock || _activeHorizontalChildren > 0;
+
+  late final _LockablePageScrollPhysics _pagePhysics =
+      _LockablePageScrollPhysics(isLocked: () => _isHorizontalSwipeLocked);
 
   @override
   void didUpdateWidget(covariant AppShell oldWidget) {
@@ -114,7 +117,13 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   void _navigateToIndex(int index) {
+    if (_selectedNavIndex == index) return;
+
     final wasInBottomTabs = _selectedNavIndex < 5;
+    final currentPage = _pageController?.hasClients == true
+        ? (_pageController!.page?.round() ?? _selectedNavIndex)
+        : _selectedNavIndex;
+
     setState(() {
       _selectedNavIndex = index;
       _pointerHorizontalLock = false;
@@ -125,19 +134,25 @@ class _AppShellState extends ConsumerState<AppShell> {
       if (wasInBottomTabs &&
           _pageController != null &&
           _pageController!.hasClients) {
+        final distance = (index - currentPage).abs().clamp(1, 4);
+        final duration = Duration(milliseconds: 200 + (distance * 45));
+        final token = ++_programmaticTransitionToken;
         _isProgrammaticPageChange = true;
         _pageController!
-            .animateToPage(
-              index,
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-            )
+            .animateToPage(index, duration: duration, curve: Curves.easeOutCubic)
             .whenComplete(() {
-              _isProgrammaticPageChange = false;
+              if (mounted && _programmaticTransitionToken == token) {
+                _isProgrammaticPageChange = false;
+              }
             });
       } else {
+        _programmaticTransitionToken++;
+        _isProgrammaticPageChange = false;
         _jumpOrRecreatePageController(index);
       }
+    } else {
+      _programmaticTransitionToken++;
+      _isProgrammaticPageChange = false;
     }
 
     _syncRouterToIndex(index);
@@ -149,69 +164,81 @@ class _AppShellState extends ConsumerState<AppShell> {
       router.push(AppRoutes.profile);
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const ProfilePage()),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const ProfilePage()));
   }
 
   Widget _buildAnimatedBodyContent() {
-    if (_selectedNavIndex < 5) {
-      return NotificationListener<HorizontalScrollLockNotification>(
-        onNotification: (notification) {
-          _pointerHorizontalLock = notification.locked;
-          return true;
-        },
-        child: NotificationListener<ScrollNotification>(
-          onNotification: (notification) {
-            if (notification.depth > 0 &&
-                notification.metrics.axis == Axis.horizontal) {
-              if (notification is ScrollStartNotification) {
-                _activeHorizontalChildren += 1;
-              } else if (notification is ScrollEndNotification) {
-                _activeHorizontalChildren =
-                    math.max(0, _activeHorizontalChildren - 1);
-              }
-            }
-            return false;
-          },
-          child: PageView.builder(
-            controller: _pageController,
-            itemCount: 5,
-            physics: _LockablePageScrollPhysics(
-              isLocked: () => _isHorizontalSwipeLocked,
-            ),
-            onPageChanged: (page) {
-              if (_isProgrammaticPageChange) return;
-              if (_selectedNavIndex != page) {
-                setState(() => _selectedNavIndex = page);
-                _syncRouterToIndex(page);
-              }
-            },
-            itemBuilder: (context, index) {
-              return _KeepAlivePage(
-                key: ValueKey<String>('bottom_nav_page_$index'),
-                child: buildScreenContent(index, _navigateToIndex),
-              );
-            },
-          ),
-        ),
-      );
-    }
+    final isBottomTab = _selectedNavIndex < 5;
 
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, animation) {
-        return FadeTransition(
-          opacity: animation,
-          child: child,
-        );
+    final bottomPager = NotificationListener<HorizontalScrollLockNotification>(
+      onNotification: (notification) {
+        _pointerHorizontalLock = notification.locked;
+        return true;
       },
-      child: KeyedSubtree(
-        key: ValueKey<int>(_selectedNavIndex),
-        child: _buildBodyContent(),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification.depth > 0 &&
+              notification.metrics.axis == Axis.horizontal) {
+            if (notification is ScrollStartNotification) {
+              _activeHorizontalChildren += 1;
+            } else if (notification is ScrollEndNotification) {
+              _activeHorizontalChildren = math.max(
+                0,
+                _activeHorizontalChildren - 1,
+              );
+            }
+          }
+          return false;
+        },
+        child: PageView.builder(
+          controller: _pageController,
+          itemCount: 5,
+          physics: _pagePhysics,
+          onPageChanged: (page) {
+            if (_isProgrammaticPageChange) return;
+            if (_selectedNavIndex < 5 && _selectedNavIndex != page) {
+              setState(() => _selectedNavIndex = page);
+              _syncRouterToIndex(page);
+            }
+          },
+          itemBuilder: (context, index) {
+            return _KeepAlivePage(
+              key: ValueKey<String>('bottom_nav_page_$index'),
+              child: buildScreenContent(index, _navigateToIndex),
+            );
+          },
+        ),
       ),
+    );
+
+    // Keep the 5 bottom-nav pages mounted inside Offstage + TickerMode when a
+    // drawer screen is active so user scroll positions, search filters, and
+    // controller states remain intact without unnecessary rebuilds.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Offstage(
+          offstage: !isBottomTab,
+          child: TickerMode(enabled: isBottomTab, child: bottomPager),
+        ),
+        if (!isBottomTab)
+          Positioned.fill(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) {
+                return FadeTransition(opacity: animation, child: child);
+              },
+              child: KeyedSubtree(
+                key: ValueKey<int>(_selectedNavIndex),
+                child: _buildBodyContent(),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -219,11 +246,12 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget build(BuildContext context) {
     final state = widget.state;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isDesktop = ResponsiveBreakpoints.of(context).largerOrEqualTo(DESKTOP);
+    final isDesktop = ResponsiveBreakpoints.of(
+      context,
+    ).largerOrEqualTo(DESKTOP);
     final isTablet = ResponsiveBreakpoints.of(context).largerOrEqualTo(TABLET);
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final railAccentColor =
-        isDark ? const Color(0xFF93C5FD) : AppColors.accentHover;
+    final railAccentColor = AppTheme.selectedNavForeground(isDark);
 
     final String screenTitle = _getScreenTitle(_selectedNavIndex);
 
@@ -245,17 +273,19 @@ class _AppShellState extends ConsumerState<AppShell> {
               onDestinationSelected: _navigateToIndex,
               useIndicator: true,
               indicatorColor: isDark
-                  ? const Color(0xFF1E3A8A)
-                  : const Color(0xFFE6EEFF),
+                  ? AppColors.accent.withValues(alpha: 0.24)
+                  : AppColors.accent.withValues(alpha: 0.14),
               indicatorShape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
               selectedIconTheme: IconThemeData(
-                color: isDark ? Colors.white : railAccentColor,
+                color: railAccentColor,
                 size: 22,
               ),
               unselectedIconTheme: IconThemeData(
-                color: isDark ? const Color(0xFFCBD5E1) : AppColors.lightTextSecondary,
+                color: isDark
+                    ? const Color(0xFFCBD5E1)
+                    : AppColors.lightTextSecondary,
                 size: 22,
               ),
               selectedLabelTextStyle: TextStyle(
@@ -265,7 +295,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                 letterSpacing: 0.2,
               ),
               unselectedLabelTextStyle: TextStyle(
-                color: isDark ? const Color(0xFFCBD5E1) : AppColors.lightTextSecondary,
+                color: isDark
+                    ? const Color(0xFFCBD5E1)
+                    : AppColors.lightTextSecondary,
                 fontWeight: FontWeight.w500,
                 fontSize: 12.5,
               ),
@@ -298,19 +330,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                 ),
               ],
             ),
-            VerticalDivider(
-              thickness: 1,
-              width: 1,
-              color: borderColor,
-            ),
+            VerticalDivider(thickness: 1, width: 1, color: borderColor),
             Expanded(
               child: Align(
                 alignment: Alignment.topCenter,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 1400),
-                  child: SizedBox.expand(
-                    child: _buildAnimatedBodyContent(),
-                  ),
+                  child: SizedBox.expand(child: _buildAnimatedBodyContent()),
                 ),
               ),
             ),
@@ -319,15 +345,17 @@ class _AppShellState extends ConsumerState<AppShell> {
       );
     }
 
-    // Mobile Layout with Floating Rounded Material 3 Bottom Navigation Bar
+    // Mobile Layout with Floating Rounded Transparent Bottom Navigation Bar
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+      extendBody: true,
       drawer: _buildNavigationDrawer(context, state, isDark),
       appBar: _buildAppBar(context, screenTitle, state, isDark),
       body: _buildAnimatedBodyContent(),
       bottomNavigationBar: FloatingBottomNavBar(
-        selectedIndex: _selectedNavIndex < 5 ? _selectedNavIndex : 0,
+        selectedIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
+        pageController: _selectedNavIndex < 5 ? _pageController : null,
         onDestinationSelected: _navigateToIndex,
       ),
     );
@@ -346,14 +374,14 @@ class _AppShellState extends ConsumerState<AppShell> {
         onPressed: () => _scaffoldKey.currentState?.openDrawer(),
       ),
       title: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             title,
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-            ),
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
           if (state.instituteName.isNotEmpty)
             Text(
@@ -365,6 +393,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                     ? AppColors.darkTextSecondary
                     : AppColors.lightTextSecondary,
               ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
         ],
       ),
@@ -387,12 +417,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     AppState state,
     bool isDark,
   ) {
-    final textPrimary =
-        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final borderColor =
-        isDark ? const Color(0xFF2D3548) : AppColors.lightBorder;
-    final unselectedIconColor =
-        isDark ? const Color(0xFFCBD5E1) : AppColors.lightTextSecondary;
     final groupTitleStyle = TextStyle(
       fontSize: 12,
       fontWeight: FontWeight.w700,
@@ -419,19 +443,14 @@ class _AppShellState extends ConsumerState<AppShell> {
         ? state.instituteEmail
         : (currentUser?.email ?? 'academia@ryubreed.com');
 
+    void selectDrawerTab(int navIndex) {
+      Navigator.pop(context);
+      _navigateToIndex(navIndex);
+    }
+
     return NavigationDrawer(
       backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
       surfaceTintColor: Colors.transparent,
-      indicatorColor:
-          isDark ? const Color(0xFF1E3A8A) : const Color(0xFFE6EEFF),
-      indicatorShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-      ),
-      selectedIndex: _selectedNavIndex >= 5 ? (_selectedNavIndex - 5) : null,
-      onDestinationSelected: (index) {
-        Navigator.pop(context); // Close drawer
-        _navigateToIndex(index + 5);
-      },
       children: [
         // Clickable Blue-Purple Gradient Institute Header -> Profile Page
         Padding(
@@ -508,8 +527,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                                     displayEmail,
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color:
-                                          Colors.white.withValues(alpha: 0.9),
+                                      color: Colors.white.withValues(
+                                        alpha: 0.9,
+                                      ),
                                     ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -538,20 +558,29 @@ class _AppShellState extends ConsumerState<AppShell> {
           padding: const EdgeInsets.fromLTRB(28, 12, 16, 6),
           child: Text('Academics', style: groupTitleStyle),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.school_outlined),
-          selectedIcon: Icon(Icons.school),
-          label: Text('Academics'),
+        _DrawerNavTile(
+          label: 'Academics',
+          icon: Icons.school_outlined,
+          selectedIcon: Icons.school,
+          isSelected: _selectedNavIndex == 5,
+          isDark: isDark,
+          onTap: () => selectDrawerTab(5),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.campaign_outlined),
-          selectedIcon: Icon(Icons.campaign),
-          label: Text('Notices'),
+        _DrawerNavTile(
+          label: 'Notices',
+          icon: Icons.campaign_outlined,
+          selectedIcon: Icons.campaign,
+          isSelected: _selectedNavIndex == 6,
+          isDark: isDark,
+          onTap: () => selectDrawerTab(6),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.bar_chart_outlined),
-          selectedIcon: Icon(Icons.bar_chart),
-          label: Text('Reports'),
+        _DrawerNavTile(
+          label: 'Reports',
+          icon: Icons.bar_chart_outlined,
+          selectedIcon: Icons.bar_chart,
+          isSelected: _selectedNavIndex == 7,
+          isDark: isDark,
+          onTap: () => selectDrawerTab(7),
         ),
 
         const Divider(indent: 16, endIndent: 16, height: 18),
@@ -561,15 +590,21 @@ class _AppShellState extends ConsumerState<AppShell> {
           padding: const EdgeInsets.fromLTRB(28, 6, 16, 6),
           child: Text('Operations', style: groupTitleStyle),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.badge_outlined),
-          selectedIcon: Icon(Icons.badge),
-          label: Text('Staff'),
+        _DrawerNavTile(
+          label: 'Staff',
+          icon: Icons.badge_outlined,
+          selectedIcon: Icons.badge,
+          isSelected: _selectedNavIndex == 8,
+          isDark: isDark,
+          onTap: () => selectDrawerTab(8),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.calendar_month_outlined),
-          selectedIcon: Icon(Icons.calendar_month),
-          label: Text('Scheduling'),
+        _DrawerNavTile(
+          label: 'Scheduling',
+          icon: Icons.calendar_month_outlined,
+          selectedIcon: Icons.calendar_month,
+          isSelected: _selectedNavIndex == 9,
+          isDark: isDark,
+          onTap: () => selectDrawerTab(9),
         ),
 
         const Divider(indent: 16, endIndent: 16, height: 18),
@@ -579,72 +614,15 @@ class _AppShellState extends ConsumerState<AppShell> {
           padding: const EdgeInsets.fromLTRB(28, 6, 16, 6),
           child: Text('Preferences', style: groupTitleStyle),
         ),
-        const NavigationDrawerDestination(
-          icon: Icon(Icons.settings_outlined),
-          selectedIcon: Icon(Icons.settings),
-          label: Text('Settings'),
+        _DrawerNavTile(
+          label: 'Settings',
+          icon: Icons.settings_outlined,
+          selectedIcon: Icons.settings,
+          isSelected: _selectedNavIndex == 10,
+          isDark: isDark,
+          onTap: () => selectDrawerTab(10),
         ),
-
-        // Bordered Theme switch with Light/Dark icons and Theme title
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF181C26)
-                  : AppColors.lightSurface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: borderColor, width: 1.2),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  state.isDarkMode
-                      ? Icons.dark_mode_outlined
-                      : Icons.light_mode_outlined,
-                  size: 20,
-                  color: isDark
-                      ? const Color(0xFF93C5FD)
-                      : AppColors.accentHover,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Theme',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: textPrimary,
-                    ),
-                  ),
-                ),
-                Icon(
-                  Icons.light_mode_outlined,
-                  size: 16,
-                  color: !state.isDarkMode
-                      ? const Color(0xFFD97706)
-                      : unselectedIconColor,
-                ),
-                const SizedBox(width: 4),
-                Switch.adaptive(
-                  value: state.isDarkMode,
-                  activeTrackColor: AppColors.accent,
-                  activeThumbColor: Colors.white,
-                  onChanged: (_) => state.toggleTheme(),
-                ),
-                const SizedBox(width: 4),
-                Icon(
-                  Icons.dark_mode_outlined,
-                  size: 16,
-                  color: state.isDarkMode
-                      ? const Color(0xFF93C5FD)
-                      : unselectedIconColor,
-                ),
-              ],
-            ),
-          ),
-        ),
+        const SizedBox(height: 16),
       ],
     );
   }
@@ -683,6 +661,104 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
+/// Drawer navigation destination styled consistently with [FloatingBottomNavBar]'s
+/// subtle transparent blue gradient active state.
+class _DrawerNavTile extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+  final bool isSelected;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _DrawerNavTile({
+    required this.label,
+    required this.icon,
+    required this.selectedIcon,
+    required this.isSelected,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedFg = AppTheme.selectedNavForeground(isDark);
+    final unselectedIconColor = isDark
+        ? const Color(0xFFCBD5E1)
+        : AppColors.lightTextSecondary;
+    final unselectedLabelColor = isDark
+        ? const Color(0xFFE2E8F0)
+        : AppColors.lightTextSecondary;
+
+    final Decoration decoration = isSelected
+        ? AppTheme.subtleBlueSelectionDecoration(isDark, borderRadius: 14)
+        : BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.transparent, width: 1.0),
+          );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+      child: Semantics(
+        container: true,
+        button: true,
+        selected: isSelected,
+        child: MergeSemantics(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            decoration: decoration,
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                splashColor: AppColors.accent.withValues(alpha: 0.12),
+                onTap: onTap,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 50),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isSelected ? selectedIcon : icon,
+                          size: 22,
+                          color: isSelected ? selectedFg : unselectedIconColor,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: isSelected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: isSelected
+                                  ? selectedFg
+                                  : unselectedLabelColor,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Keeps visited bottom-navigation pages alive inside [PageView].
 class _KeepAlivePage extends StatefulWidget {
   final Widget child;
@@ -710,10 +786,7 @@ class _KeepAlivePageState extends State<_KeepAlivePage>
 class _LockablePageScrollPhysics extends PageScrollPhysics {
   final bool Function() isLocked;
 
-  const _LockablePageScrollPhysics({
-    required this.isLocked,
-    super.parent,
-  });
+  const _LockablePageScrollPhysics({required this.isLocked, super.parent});
 
   @override
   _LockablePageScrollPhysics applyTo(ScrollPhysics? ancestor) {

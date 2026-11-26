@@ -6,6 +6,7 @@ import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/gradient_button.dart';
 import 'timetable_form_sheet.dart';
 import 'holiday_form_sheet.dart';
 
@@ -179,7 +180,7 @@ class _SchedulingScreenState extends ConsumerState<SchedulingScreen> with Single
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: AppGradientFab(
         heroTag: null,
         onPressed: () {
           if (_tabController.index == 0) {
@@ -188,8 +189,6 @@ class _SchedulingScreenState extends ConsumerState<SchedulingScreen> with Single
             HolidayFormSheet.show(context);
           }
         },
-        backgroundColor: AppColors.accent,
-        foregroundColor: Colors.white,
         icon: Icon(_tabController.index == 0 ? Icons.add_alarm_outlined : Icons.add_circle_outline),
         label: Text(_tabController.index == 0 ? '+ Add Class' : '+ Add Holiday'),
       ),
@@ -319,7 +318,12 @@ class _SchedulingScreenState extends ConsumerState<SchedulingScreen> with Single
               }
 
               return ListView.builder(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  12,
+                  16,
+                  80 + MediaQuery.paddingOf(context).bottom,
+                ),
                 itemCount: daySlots.length,
                 itemBuilder: (context, index) {
                   final slot = daySlots[index];
@@ -523,7 +527,12 @@ class _SchedulingScreenState extends ConsumerState<SchedulingScreen> with Single
         }
 
         return ListView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            80 + MediaQuery.paddingOf(context).bottom,
+          ),
           itemCount: holidays.length,
           itemBuilder: (context, index) {
             final holiday = holidays[index];

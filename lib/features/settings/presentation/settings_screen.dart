@@ -427,7 +427,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
               child: const Text('Import'),
             ),
           ],
@@ -547,6 +553,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ? AppColors.darkTextSecondary
         : AppColors.lightTextSecondary;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final accentFg = isDark ? const Color(0xFF93C5FD) : AppColors.accent;
+    final purpleFg = isDark
+        ? const Color(0xFFC4B5FD)
+        : AppColors.gradientPurple;
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    final stackActions =
+        MediaQuery.textScalerOf(context).scale(14) > 18 ||
+        MediaQuery.sizeOf(context).width < 340;
 
     final state = ref.watch(appStateProvider);
     final sub = ref.watch(subscriptionProvider);
@@ -594,7 +608,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         : (user?.email ?? 'academia@ryubreed.com');
 
     final listContent = ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 36 + bottomPadding),
       children: [
         // 1. Institute Information Container (navigates to Profile Page)
         Card(
@@ -679,15 +693,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 vertical: 3,
                               ),
                               decoration: BoxDecoration(
-                                color: AppColors.accent.withValues(alpha: 0.1),
+                                color: accentFg.withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
                                 '$batchCount Batches',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
-                                  color: AppColors.accent,
+                                  color: accentFg,
                                 ),
                               ),
                             ),
@@ -697,17 +711,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 vertical: 3,
                               ),
                               decoration: BoxDecoration(
-                                color: AppColors.gradientPurple.withValues(
-                                  alpha: 0.1,
-                                ),
+                                color: purpleFg.withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
                                 '$studentCount Students',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
-                                  color: AppColors.gradientPurple,
+                                  color: purpleFg,
                                 ),
                               ),
                             ),
@@ -745,46 +757,163 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           color: surfaceColor,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: AppColors.accent.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.workspace_premium_outlined,
-                    color: AppColors.accent,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Text(
-                    planNameTitleCase,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: textPrimary,
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: accentFg.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.workspace_premium_outlined,
+                        color: accentFg,
+                        size: 20,
+                      ),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        planNameTitleCase,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: textPrimary,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (!stackActions) ...[
+                      const SizedBox(width: 12),
+                      _SettingsActionButton(
+                        label: 'Manage',
+                        borderColor: borderColor,
+                        foregroundColor: accentFg,
+                        onPressed: _openSubscriptionPage,
+                      ),
+                    ],
+                  ],
+                ),
+                if (stackActions) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: _SettingsActionButton(
+                      label: 'Manage',
+                      borderColor: borderColor,
+                      foregroundColor: accentFg,
+                      onPressed: _openSubscriptionPage,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                FilledButton.tonal(
-                  onPressed: _openSubscriptionPage,
-                  child: const Text('Manage'),
-                ),
+                ],
               ],
             ),
           ),
         ),
         const SizedBox(height: 20),
 
-        // 3. Data & Backup (Four separate containers)
+        // 3. Appearance (Theme Toggle Container)
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: Text(
+            'Appearance',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: textSecondary,
+            ),
+          ),
+        ),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: borderColor),
+          ),
+          color: surfaceColor,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: accentFg.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        state.isDarkMode
+                            ? Icons.dark_mode_outlined
+                            : Icons.light_mode_outlined,
+                        color: accentFg,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Theme',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            state.isDarkMode
+                                ? 'Dark mode enabled'
+                                : 'Light mode enabled',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!stackActions) ...[
+                      const SizedBox(width: 8),
+                      _ThemeToggleCluster(
+                        isDarkMode: state.isDarkMode,
+                        accentFg: accentFg,
+                        textSecondary: textSecondary,
+                        onToggle: state.toggleTheme,
+                      ),
+                    ],
+                  ],
+                ),
+                if (stackActions) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: _ThemeToggleCluster(
+                      isDarkMode: state.isDarkMode,
+                      accentFg: accentFg,
+                      textSecondary: textSecondary,
+                      onToggle: state.toggleTheme,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+
+        // 4. Data & Backup (Four separate containers)
         Padding(
           padding: const EdgeInsets.only(left: 4, bottom: 8),
           child: Text(
@@ -803,12 +932,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           title: 'Cloud Sync',
           description: 'Save Local Data to Cloud',
           buttonLabel: 'Backup & Sync',
-          isPrimaryButton: true,
           isLoading: _isSyncing,
           surfaceColor: surfaceColor,
           borderColor: borderColor,
           textPrimary: textPrimary,
           textSecondary: textSecondary,
+          accentColor: accentFg,
           onPressed: () => _handleSyncNow(state),
           footer: Column(
             children: [
@@ -852,6 +981,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           borderColor: borderColor,
           textPrimary: textPrimary,
           textSecondary: textSecondary,
+          accentColor: accentFg,
           onPressed: () => _handleRestoreCloudData(state),
         ),
         const SizedBox(height: 12),
@@ -867,6 +997,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           borderColor: borderColor,
           textPrimary: textPrimary,
           textSecondary: textSecondary,
+          accentColor: accentFg,
           onPressed: () => _exportDatabaseBackup(state),
         ),
         const SizedBox(height: 12),
@@ -883,11 +1014,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           borderColor: borderColor,
           textPrimary: textPrimary,
           textSecondary: textSecondary,
+          accentColor: accentFg,
           onPressed: () => _handleImportDatabaseBackup(state),
         ),
         const SizedBox(height: 20),
 
-        // 4. Account (Sign Out only)
+        // 5. Account (Sign Out only)
         Padding(
           padding: const EdgeInsets.only(left: 4, bottom: 8),
           child: Text(
@@ -979,17 +1111,98 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 }
 
+class _ThemeToggleCluster extends StatelessWidget {
+  final bool isDarkMode;
+  final Color accentFg;
+  final Color textSecondary;
+  final VoidCallback onToggle;
+
+  const _ThemeToggleCluster({
+    required this.isDarkMode,
+    required this.accentFg,
+    required this.textSecondary,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ExcludeSemantics(
+          child: Icon(
+            Icons.light_mode_outlined,
+            size: 16,
+            color: !isDarkMode ? const Color(0xFFD97706) : textSecondary,
+          ),
+        ),
+        const SizedBox(width: 4),
+        MergeSemantics(
+          child: Semantics(
+            label: 'Toggle Light or Dark Theme',
+            child: Switch.adaptive(
+              value: isDarkMode,
+              activeTrackColor: AppColors.accent,
+              activeThumbColor: Colors.white,
+              onChanged: (_) => onToggle(),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        ExcludeSemantics(
+          child: Icon(
+            Icons.dark_mode_outlined,
+            size: 16,
+            color: isDarkMode ? accentFg : textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SettingsActionButton extends StatelessWidget {
+  final String label;
+  final Color borderColor;
+  final Color foregroundColor;
+  final VoidCallback onPressed;
+
+  const _SettingsActionButton({
+    required this.label,
+    required this.borderColor,
+    required this.foregroundColor,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: foregroundColor,
+        side: BorderSide(color: borderColor),
+        minimumSize: const Size(88, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+        ),
+      ),
+      child: Text(label),
+    );
+  }
+}
+
 class _DataActionCard extends StatelessWidget {
   final IconData icon;
   final String title;
   final String description;
   final String buttonLabel;
-  final bool isPrimaryButton;
   final bool isLoading;
   final Color surfaceColor;
   final Color borderColor;
   final Color textPrimary;
   final Color textSecondary;
+  final Color accentColor;
   final VoidCallback onPressed;
   final Widget? footer;
 
@@ -998,18 +1211,34 @@ class _DataActionCard extends StatelessWidget {
     required this.title,
     required this.description,
     required this.buttonLabel,
-    this.isPrimaryButton = false,
     required this.isLoading,
     required this.surfaceColor,
     required this.borderColor,
     required this.textPrimary,
     required this.textSecondary,
+    required this.accentColor,
     required this.onPressed,
     this.footer,
   });
 
   @override
   Widget build(BuildContext context) {
+    final stackAction =
+        MediaQuery.textScalerOf(context).scale(14) > 18 ||
+        MediaQuery.sizeOf(context).width < 340;
+    final Widget trailingAction = isLoading
+        ? const SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : _SettingsActionButton(
+            label: buttonLabel,
+            borderColor: borderColor,
+            foregroundColor: accentColor,
+            onPressed: onPressed,
+          );
+
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -1021,62 +1250,57 @@ class _DataActionCard extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: AppColors.accent.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(icon, color: AppColors.accent, size: 20),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: textPrimary,
-                        ),
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: accentColor.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        description,
-                        style: TextStyle(fontSize: 12, color: textSecondary),
+                      child: Icon(icon, color: accentColor, size: 20),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            description,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
+                    ),
+                    if (!stackAction) ...[
+                      const SizedBox(width: 12),
+                      trailingAction,
                     ],
-                  ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                if (isLoading)
-                  const SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                else if (isPrimaryButton)
-                  FilledButton(
-                    onPressed: onPressed,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.accent,
-                      foregroundColor: Colors.white,
-                    ),
-                    child: Text(buttonLabel),
-                  )
-                else
-                  OutlinedButton(
-                    onPressed: onPressed,
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: borderColor),
-                    ),
-                    child: Text(buttonLabel),
+                if (stackAction) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: trailingAction,
                   ),
+                ],
               ],
             ),
           ),

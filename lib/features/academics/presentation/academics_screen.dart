@@ -5,6 +5,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
+import '../../../core/ui/gradient_button.dart';
 import 'homework_form_sheet.dart';
 import 'test_form_sheet.dart';
 import 'study_material_form_sheet.dart';
@@ -307,11 +308,9 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: AppGradientFab(
         heroTag: null,
         onPressed: () => _showCreateOptions(context),
-        backgroundColor: AppColors.accent,
-        foregroundColor: Colors.white,
         icon: const Icon(Icons.add),
         label: const Text('Create'),
       ),
@@ -351,7 +350,12 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
         }
 
         return ListView.separated(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            80 + MediaQuery.paddingOf(context).bottom,
+          ),
           itemCount: filtered.length,
           separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (context, index) {
@@ -513,7 +517,12 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
         }
 
         return ListView.separated(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            80 + MediaQuery.paddingOf(context).bottom,
+          ),
           itemCount: filtered.length,
           separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (context, index) {
@@ -694,7 +703,12 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
         }
 
         return ListView.separated(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            80 + MediaQuery.paddingOf(context).bottom,
+          ),
           itemCount: filtered.length,
           separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (context, index) {

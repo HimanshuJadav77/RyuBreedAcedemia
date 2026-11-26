@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../providers/app_providers.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/gradient_button.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 
@@ -321,12 +322,12 @@ class _NoticeFormSheetState extends ConsumerState<NoticeFormSheet> {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: FilledButton(
+                    child: AppGradientButton(
+                      expand: true,
+                      borderRadius: 10,
+                      solidColor: _isUrgent ? AppColors.error : null,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
                       onPressed: _isSaving ? null : _handleSave,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _isUrgent ? AppColors.error : AppColors.accent,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
                       child: _isSaving
                           ? const SizedBox(
                               height: 20,

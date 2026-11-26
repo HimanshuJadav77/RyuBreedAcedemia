@@ -77,6 +77,46 @@ class AppTheme {
     );
   }
 
+  /// Subtle translucent blue gradient used for active navigation indicators
+  /// across the floating bottom bar and navigation drawer.
+  static LinearGradient subtleBlueGradient(bool isDark) {
+    return LinearGradient(
+      colors: isDark
+          ? [
+              AppColors.accent.withValues(alpha: 0.28),
+              AppColors.gradientIndigo.withValues(alpha: 0.16),
+            ]
+          : [
+              AppColors.accent.withValues(alpha: 0.14),
+              AppColors.gradientIndigo.withValues(alpha: 0.08),
+            ],
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+    );
+  }
+
+  /// Shared translucent selection decoration for navigation items.
+  static BoxDecoration subtleBlueSelectionDecoration(
+    bool isDark, {
+    double borderRadius = 14.0,
+  }) {
+    return BoxDecoration(
+      gradient: subtleBlueGradient(isDark),
+      borderRadius: BorderRadius.circular(borderRadius),
+      border: Border.all(
+        color: isDark
+            ? const Color(0xFF60A5FA).withValues(alpha: 0.36)
+            : AppColors.accent.withValues(alpha: 0.24),
+        width: 1.0,
+      ),
+    );
+  }
+
+  /// High-contrast foreground color paired with [subtleBlueSelectionDecoration].
+  static Color selectedNavForeground(bool isDark) {
+    return isDark ? const Color(0xFFDBEAFE) : const Color(0xFF1E40AF);
+  }
+
   /// Subtle tinted blue-purple surface decoration for lightweight highlight cards.
   static BoxDecoration softGradientCardDecoration(
     bool isDark, {
@@ -205,7 +245,10 @@ class AppTheme {
           if (states.contains(WidgetState.selected)) {
             return const IconThemeData(color: AppColors.accent, size: 24);
           }
-          return const IconThemeData(color: AppColors.lightTextSecondary, size: 24);
+          return const IconThemeData(
+            color: AppColors.lightTextSecondary,
+            size: 24,
+          );
         }),
       ),
       navigationDrawerTheme: NavigationDrawerThemeData(
@@ -220,7 +263,10 @@ class AppTheme {
           if (states.contains(WidgetState.selected)) {
             return const IconThemeData(color: AppColors.accentHover, size: 22);
           }
-          return const IconThemeData(color: AppColors.lightTextSecondary, size: 22);
+          return const IconThemeData(
+            color: AppColors.lightTextSecondary,
+            size: 22,
+          );
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
@@ -398,7 +444,10 @@ class AppTheme {
           if (states.contains(WidgetState.selected)) {
             return const IconThemeData(color: Colors.white, size: 24);
           }
-          return const IconThemeData(color: AppColors.darkTextSecondary, size: 24);
+          return const IconThemeData(
+            color: AppColors.darkTextSecondary,
+            size: 24,
+          );
         }),
       ),
       navigationDrawerTheme: NavigationDrawerThemeData(
