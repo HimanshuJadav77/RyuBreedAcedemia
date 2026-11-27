@@ -108,7 +108,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         );
         state.setPlan(sub.plan);
         if (sub.licenseKey != null && sub.licenseKey!.isNotEmpty) {
-          state.activateSmartLicense(sub.plan.name, sub.licenseKey!);
+          state.activateSmartLicense(sub.effectivePlanId, sub.licenseKey!);
         }
         ref.read(subscriptionProvider.notifier).refresh();
       } catch (_) {}
@@ -177,7 +177,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       await state.loadDataFromLocalSQLite();
       invalidateAllAcademicProviders(ref);
       await _loadSqliteCounts();
-      await _refreshSubscription();
+      ref.read(subscriptionProvider.notifier).refresh();
 
       if (!mounted) return;
       setState(() => _isSyncing = false);
@@ -236,7 +236,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       await state.loadDataFromLocalSQLite();
       invalidateAllAcademicProviders(ref);
       await _loadSqliteCounts();
-      await _refreshSubscription();
+      ref.read(subscriptionProvider.notifier).refresh();
 
       if (!mounted) return;
       setState(() => _isRestoringCloud = false);
@@ -569,21 +569,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SubscriptionService.instance.cachedPlans;
 
     // Resolve active plan name strictly in Title Case
-    final effectiveSub =
-        sub.instituteId.isEmpty && state.activePlan != PlanTier.free
-        ? sub
-        : sub;
     final String planNameTitleCase;
-    if (!effectiveSub.plan.isFree || effectiveSub.isValid) {
-      planNameTitleCase = effectiveSub.resolveDisplayTitle(
+    if (sub.isValid) {
+      planNameTitleCase = sub.resolveDisplayTitle(
         dynamicPlans: dynamicPlans,
       );
-    } else if (state.activePlan != PlanTier.free) {
+    } else if (sub.isExpired) {
+      planNameTitleCase = 'Plan Expired';
+    } else if (state.activePlan != PlanTier.free && sub.instituteId.isEmpty) {
       planNameTitleCase = SubscriptionModel.formatPlanTitleCase(
         state.activePlan.title,
       );
     } else {
-      planNameTitleCase = 'Local Only';
+      planNameTitleCase = 'No Active Plan';
     }
 
     // Recompute direct SQLite counts whenever academic lists update
@@ -942,6 +940,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           footer: Column(
             children: [
               Divider(height: 1, color: borderColor),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Daily Cloud Operations Left',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: textSecondary,
+                      ),
+                    ),
+                    Text(
+                      sub.isValid
+                          ? '${sub.dailyBackupOps.remaining}/${sub.dailyBackupOps.limit > 0 ? sub.dailyBackupOps.limit : 3}'
+                          : 'Locked',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: (sub.isValid && sub.dailyBackupOps.remaining == 0 && sub.dailyBackupOps.limit > 0)
+                            ? AppColors.warning
+                            : accentFg,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (sub.isValid && sub.dailyBackupOps.limit > 0 && sub.dailyBackupOps.remaining == 0)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      sub.dailyBackupOps.resetAtDate != null
+                          ? 'Daily limit reached. Resets at ${DateFormat('MMM d, h:mm a').format(sub.dailyBackupOps.resetAtDate!.toLocal())}.'
+                          : 'Daily cloud backup/restore limit reached. Resets tomorrow.',
+                      style: const TextStyle(fontSize: 11.5, color: AppColors.warning),
+                    ),
+                  ),
+                ),
               SwitchListTile.adaptive(
                 dense: true,
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16),

@@ -131,14 +131,30 @@ void main() {
       expect(result.errorMessage, contains('Missing order ID or signature'));
     });
 
-    test('Business Rules: Subscription plans match authoritative pricing structure', () {
-      expect(PlanTier.core99.monthlyPrice, equals(99));
-      expect(PlanTier.smart199.monthlyPrice, equals(199));
+    test('Business Rules: Subscription plans match authoritative dynamic pricing', () {
+      // Pricing is authoritative from the dynamic plan catalog, not enum constants.
+      final dynamicPlan = DynamicPlanInfo.fromJson({
+        'id': 'pro_monthly',
+        'name': 'Pro Monthly',
+        'price': 149,
+        'annualPrice': 1490,
+        'durationDays': 30,
+        'quotas': {
+          'maxStudents': 300,
+          'maxBatches': 20,
+          'maxStaff': 10,
+        },
+      });
+      expect(dynamicPlan.id, equals('pro_monthly'));
+      expect(dynamicPlan.price, equals(149));
+      expect(dynamicPlan.annualPrice, equals(1490));
+      expect(dynamicPlan.durationDays, equals(30));
+      expect(dynamicPlan.quotas.maxStudents, equals(300));
 
       final freeSub = SubscriptionModel.localOnly('inst_free_01');
-      expect(freeSub.maxStudents, equals(25));
-      expect(freeSub.maxBatches, equals(2));
-      expect(freeSub.maxStaff, equals(1));
+      expect(freeSub.maxStudents, equals(0));
+      expect(freeSub.maxBatches, equals(0));
+      expect(freeSub.maxStaff, equals(0));
 
       final coreSub = SubscriptionModel(
         instituteId: 'inst_core_01',
@@ -169,7 +185,7 @@ void main() {
       expect(sub.plan, equals(PlanTier.free));
       expect(sub.status, equals('unsubscribed'));
       expect(sub.isValid, isFalse);
-      expect(sub.maxStudents, equals(25));
+      expect(sub.maxStudents, equals(0));
     });
   });
 }

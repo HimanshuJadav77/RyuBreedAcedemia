@@ -97,9 +97,10 @@ class SubscriptionCheckoutController {
 
     if (!context.mounted) return;
     if (success) {
+      final verified = SubscriptionService.instance.current;
       state.activateSmartLicense(
-        'smart199',
-        SubscriptionService.instance.current.licenseKey ?? 'LIC-TRIAL',
+        verified.effectivePlanId,
+        verified.licenseKey ?? 'LIC-TRIAL',
       );
       ref.read(subscriptionProvider.notifier).refresh();
       ref.invalidate(subscriptionHistoryProvider);
@@ -127,7 +128,7 @@ class SubscriptionCheckoutController {
             ? 'Server unreachable. Your trial request has been queued and will activate automatically once online.'
             : (lastErr.isNotEmpty
                 ? lastErr
-                : 'Trial activation is unavailable or has already been used for this institute.'),
+                : 'Trial activation is unavailable or has already been consumed for this institute.'),
         tone: isOffline ? AppDialogTone.warning : AppDialogTone.error,
         title: isOffline ? 'Offline' : 'Trial Unavailable',
       );
@@ -138,11 +139,27 @@ class SubscriptionCheckoutController {
     BuildContext context,
     AppState state,
     WidgetRef ref, {
-    required PlanTier plan,
+    String? planId,
+    PlanTier? plan,
     required String planTitle,
     required bool isAnnual,
-    required int amountINR,
+    num? amount,
+    int? amountINR,
+    String currency = 'INR',
   }) async {
+    final resolvedPlanId = (planId != null && planId.trim().isNotEmpty)
+        ? planId.trim()
+        : (plan != null && !plan.isFree ? plan.planId : '');
+
+    if (resolvedPlanId.isEmpty) {
+      await _showNotice(
+        context,
+        'Please select a valid subscription plan.',
+        title: 'Plan Required',
+      );
+      return;
+    }
+
     if (state.instituteId.isEmpty || state.instituteId.startsWith('mock-')) {
       await _showNotice(
         context,
@@ -175,13 +192,9 @@ class SubscriptionCheckoutController {
 
     onLoadingChanged(isPaymentLoading: true);
     try {
-      final planId =
-          (plan == PlanTier.smart199 || plan == PlanTier.smart299)
-              ? 'smart199'
-              : 'core99';
       final orderRes = await SubscriptionService.instance.apiClient.createOrder(
         state.instituteId,
-        planId,
+        resolvedPlanId,
         isAnnual: isAnnual,
       );
       final orderId =
@@ -226,16 +239,21 @@ class SubscriptionCheckoutController {
         return;
       }
 
-      final effectiveAmountInPaise =
+      final fallbackAmount = amount ?? amountINR ?? 0;
+      final effectiveAmountInSmallestUnit =
           (orderRes['amount'] as num?)?.toInt() ??
           (orderRes['data']?['amount'] as num?)?.toInt() ??
-          (amountINR * 100);
+          (fallbackAmount * 100).round();
+      final effectiveCurrency =
+          (orderRes['currency'] as String?) ??
+          (orderRes['data']?['currency'] as String?) ??
+          currency;
 
       final options = <String, dynamic>{
         'key': razorpayKey,
         'order_id': orderId,
-        'amount': effectiveAmountInPaise,
-        'currency': 'INR',
+        'amount': effectiveAmountInSmallestUnit,
+        'currency': effectiveCurrency,
         'name': 'RyuBreed Academia',
         'description': 'Subscription - $planTitle',
         'prefill': {
@@ -243,12 +261,12 @@ class SubscriptionCheckoutController {
         },
         'notes': {
           'instituteId': state.instituteId,
-          'planId': planId,
+          'planId': resolvedPlanId,
         },
         'theme': {'color': '#2563EB'},
       };
 
-      _pendingPlanId = planId;
+      _pendingPlanId = resolvedPlanId;
       _pendingPlanTitle = planTitle;
 
       if (kIsWeb && WebRazorpayCheckout.isSupported) {
@@ -259,7 +277,7 @@ class SubscriptionCheckoutController {
               paymentId: payId,
               orderId: resOrderId.isNotEmpty ? resOrderId : orderId,
               signature: sig,
-              planIdOverride: planId,
+              planIdOverride: resolvedPlanId,
               planTitleOverride: planTitle,
             );
           },
@@ -325,7 +343,7 @@ class SubscriptionCheckoutController {
       return;
     }
 
-    final planId = planIdOverride ?? _pendingPlanId ?? 'core99';
+    final planId = planIdOverride ?? _pendingPlanId ?? '';
     final planTitle = planTitleOverride ?? _pendingPlanTitle ?? 'Subscription Plan';
 
     onLoadingChanged(isPaymentLoading: true);
@@ -352,7 +370,10 @@ class SubscriptionCheckoutController {
 
     final licenseKey = result.licenseKey ?? 'LIC-RYU-${planId.toUpperCase()}';
     state.activateSmartLicense(planId, licenseKey);
-    await ref.read(subscriptionProvider.notifier).loadSubscription(state.instituteId);
+    await ref.read(subscriptionProvider.notifier).loadSubscription(
+      state.instituteId,
+      forceRefresh: true,
+    );
     ref.invalidate(subscriptionHistoryProvider);
     onPaymentVerifiedSuccess(planTitle, paymentId, licenseKey);
   }

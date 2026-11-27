@@ -9,6 +9,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
 import '../services/student_excel_service.dart';
+import '../../../core/subscription/subscription_model.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
 
@@ -134,17 +135,21 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
     }
 
     final sub = ref.read(subscriptionProvider);
+    if (!sub.screenAccess(AppScreenKey.students).isFull) {
+      SubscriptionGuardModal.showForScreen(context, AppScreenKey.students);
+      return;
+    }
     final appState = ref.read(appStateProvider);
     final currentStudents = ref.read(studentsProvider).valueOrNull ?? appState.students;
     int startingCount = currentStudents.length;
-    final effectiveMaxStudents = sub.isValid ? sub.maxStudents : PlanTier.free.maxStudents;
 
-    if (startingCount + selectedRows.length > effectiveMaxStudents) {
-      SubscriptionGuardModal.show(
+    if (!sub.canAddStudent(startingCount + selectedRows.length - 1)) {
+      SubscriptionGuardModal.showForQuota(
         context,
-        FeatureKey.cloudSync,
-        customMessage:
-            'Importing ${selectedRows.length} students would exceed your ${sub.isValid ? sub.plan.title : "Local Only"} limit of $effectiveMaxStudents students (currently enrolled: $startingCount).',
+        'students',
+        customMessage: sub.isValid
+            ? 'Importing ${selectedRows.length} students would exceed your ${sub.resolveDisplayTitle()} limit of ${sub.maxStudents} students (currently enrolled: $startingCount).'
+            : 'An active subscription or trial is required to import students.',
       );
       return;
     }

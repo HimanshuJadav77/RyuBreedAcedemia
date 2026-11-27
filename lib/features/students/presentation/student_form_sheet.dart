@@ -8,6 +8,7 @@ import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
 import '../../batches/presentation/batch_form_sheet.dart';
 import 'multi_student_form_sheet.dart';
+import '../../../core/subscription/subscription_model.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
 
@@ -96,27 +97,23 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
     }
 
     final sub = ref.read(subscriptionProvider);
+    if (!sub.screenAccess(AppScreenKey.students).isFull) {
+      SubscriptionGuardModal.showForScreen(context, AppScreenKey.students);
+      return;
+    }
     final currentCount = ref.read(studentsProvider).valueOrNull?.length ?? 0;
     if (!isEditing && !sub.canAddStudent(currentCount)) {
-      SubscriptionGuardModal.show(
+      SubscriptionGuardModal.showForQuota(
         context,
-        FeatureKey.cloudSync,
+        'students',
         customMessage: sub.isValid
-            ? 'Your current plan (${sub.plan.title}) allows up to ${sub.maxStudents} students. Upgrade to enroll more students.'
-            : 'Your subscription or trial has expired. Subscribe to enroll new students.',
+            ? 'Your current plan (${sub.resolveDisplayTitle()}) allows up to ${sub.maxStudents} students. Upgrade to enroll more students.'
+            : 'An active subscription or trial is required to enroll new students.',
       );
       return;
     }
 
     final appState = ref.read(appStateProvider);
-    if (!isEditing && appState.isFreeTier && !appState.canAddStudent) {
-      await AppDialogs.showWarning(
-        context,
-        appState.freeTierLimitMessage,
-        title: 'Plan Limit Reached',
-      );
-      return;
-    }
 
     setState(() => _isSaving = true);
 

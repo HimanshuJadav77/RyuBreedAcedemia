@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../core/subscription/subscription_feature_guard.dart';
+import '../../core/subscription/subscription_model.dart';
 import '../../theme/app_theme.dart';
 import '../../features/dashboard/presentation/dashboard_screen.dart';
 import '../../features/students/presentation/students_screen.dart' deferred as students_screen;
@@ -12,73 +14,110 @@ import '../../features/staff/presentation/staff_screen.dart' deferred as staff_s
 import '../../features/scheduling/presentation/scheduling_screen.dart' deferred as scheduling_screen;
 import '../../features/settings/presentation/settings_screen.dart' deferred as settings_screen;
 
-/// Web Screen Factory: Dynamically loads screen modules via deferred imports on-demand.
+/// Web Screen Factory: Dynamically loads screen modules via deferred imports on-demand
+/// and enforces dynamic screen-level entitlements (`full`, `read_only`, `locked`).
 Widget buildScreenContent(int index, void Function(int) onNavigateTab) {
   switch (index) {
     case 0:
-      return DashboardScreen(onNavigateTab: onNavigateTab);
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.dashboard,
+        child: DashboardScreen(onNavigateTab: onNavigateTab),
+      );
     case 1:
-      return DeferredScreenLoader(
-        screenName: 'Students',
-        loader: students_screen.loadLibrary,
-        builder: () => students_screen.StudentsScreen(),
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.students,
+        child: DeferredScreenLoader(
+          screenName: 'Students',
+          loader: students_screen.loadLibrary,
+          builder: () => students_screen.StudentsScreen(),
+        ),
       );
     case 2:
-      return DeferredScreenLoader(
-        screenName: 'Batches',
-        loader: batches_screen.loadLibrary,
-        builder: () => batches_screen.BatchesScreen(),
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.batches,
+        child: DeferredScreenLoader(
+          screenName: 'Batches',
+          loader: batches_screen.loadLibrary,
+          builder: () => batches_screen.BatchesScreen(),
+        ),
       );
     case 3:
-      return DeferredScreenLoader(
-        screenName: 'Attendance',
-        loader: attendance_screen.loadLibrary,
-        builder: () => attendance_screen.AttendanceScreen(),
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.attendance,
+        child: DeferredScreenLoader(
+          screenName: 'Attendance',
+          loader: attendance_screen.loadLibrary,
+          builder: () => attendance_screen.AttendanceScreen(),
+        ),
       );
     case 4:
-      return DeferredScreenLoader(
-        screenName: 'Fees',
-        loader: fees_screen.loadLibrary,
-        builder: () => fees_screen.FeesScreen(),
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.fees,
+        child: DeferredScreenLoader(
+          screenName: 'Fees',
+          loader: fees_screen.loadLibrary,
+          builder: () => fees_screen.FeesScreen(),
+        ),
       );
     case 5:
-      return DeferredScreenLoader(
-        screenName: 'Academics',
-        loader: academics_screen.loadLibrary,
-        builder: () => academics_screen.AcademicsScreen(),
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.academics,
+        child: DeferredScreenLoader(
+          screenName: 'Academics',
+          loader: academics_screen.loadLibrary,
+          builder: () => academics_screen.AcademicsScreen(),
+        ),
       );
     case 6:
-      return DeferredScreenLoader(
-        screenName: 'Notices',
-        loader: notices_screen.loadLibrary,
-        builder: () => notices_screen.NoticesScreen(),
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.notices,
+        child: DeferredScreenLoader(
+          screenName: 'Notices',
+          loader: notices_screen.loadLibrary,
+          builder: () => notices_screen.NoticesScreen(),
+        ),
       );
     case 7:
-      return DeferredScreenLoader(
-        screenName: 'Reports',
-        loader: reports_screen.loadLibrary,
-        builder: () => reports_screen.ReportsScreen(),
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.reports,
+        child: DeferredScreenLoader(
+          screenName: 'Reports',
+          loader: reports_screen.loadLibrary,
+          builder: () => reports_screen.ReportsScreen(),
+        ),
       );
     case 8:
-      return DeferredScreenLoader(
-        screenName: 'Staff',
-        loader: staff_screen.loadLibrary,
-        builder: () => staff_screen.StaffScreen(),
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.staff,
+        child: DeferredScreenLoader(
+          screenName: 'Staff',
+          loader: staff_screen.loadLibrary,
+          builder: () => staff_screen.StaffScreen(),
+        ),
       );
     case 9:
-      return DeferredScreenLoader(
-        screenName: 'Scheduling',
-        loader: scheduling_screen.loadLibrary,
-        builder: () => scheduling_screen.SchedulingScreen(),
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.scheduling,
+        child: DeferredScreenLoader(
+          screenName: 'Scheduling',
+          loader: scheduling_screen.loadLibrary,
+          builder: () => scheduling_screen.SchedulingScreen(),
+        ),
       );
     case 10:
-      return DeferredScreenLoader(
-        screenName: 'Settings',
-        loader: settings_screen.loadLibrary,
-        builder: () => settings_screen.SettingsScreen(showAppBar: false),
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.settings,
+        child: DeferredScreenLoader(
+          screenName: 'Settings',
+          loader: settings_screen.loadLibrary,
+          builder: () => settings_screen.SettingsScreen(showAppBar: false),
+        ),
       );
     default:
-      return DashboardScreen(onNavigateTab: onNavigateTab);
+      return SubscriptionFeatureGuard.screen(
+        screen: AppScreenKey.dashboard,
+        child: DashboardScreen(onNavigateTab: onNavigateTab),
+      );
   }
 }
 

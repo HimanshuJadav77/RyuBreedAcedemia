@@ -42,6 +42,7 @@ class SyncResult {
   final Map<String, TableSyncOutcome> tableOutcomes;
   final bool tombstonesSuccess;
   final String? tombstoneError;
+  final bool isQuotaExceeded;
 
   const SyncResult({
     required this.status,
@@ -51,6 +52,7 @@ class SyncResult {
     this.tableOutcomes = const {},
     this.tombstonesSuccess = true,
     this.tombstoneError,
+    this.isQuotaExceeded = false,
   });
 
   bool get isSuccess =>
@@ -76,6 +78,7 @@ class SyncManager {
   SQLiteService? _customDb;
   FirebaseFirestore? _customFirestore;
   bool _bypassAuthForTesting = false;
+  bool _enforceQuotaInTesting = false;
 
   SQLiteService get _dbService => _customDb ?? SQLiteService();
   FirebaseFirestore get _firestore =>
@@ -86,10 +89,12 @@ class SyncManager {
     FirebaseFirestore? firestore,
     SQLiteService? dbService,
     bool bypassAuthForTesting = false,
+    bool enforceQuotaInTesting = false,
   }) {
     _customFirestore = firestore;
     _customDb = dbService;
     _bypassAuthForTesting = bypassAuthForTesting;
+    _enforceQuotaInTesting = enforceQuotaInTesting;
   }
 
   static const List<String> _syncedSettingsKeys = [
@@ -324,8 +329,25 @@ class SyncManager {
       return const SyncResult(
         status: SyncStatus.offline,
         message:
-            'Cloud sync requires an active Core or Smart subscription or 7-day trial. Local changes remain safely in SQLite.',
+            'Cloud sync requires an active subscription or 7-day trial. Local changes remain safely in SQLite.',
       );
+    }
+
+    // Authoritative 3-operations-per-day combined backup/restore limit enforcement
+    if (!_bypassAuthForTesting || _enforceQuotaInTesting) {
+      final opId = 'backup_${instituteId}_${DateTime.now().toUtc().millisecondsSinceEpoch}';
+      final authRes = await SubscriptionService.instance.authorizeBackupOrRestore(
+        instituteId: instituteId,
+        operation: 'backup',
+        requestId: opId,
+      );
+      if (!authRes.authorized) {
+        return SyncResult(
+          status: authRes.isNetworkError ? SyncStatus.offline : SyncStatus.error,
+          message: authRes.message,
+          isQuotaExceeded: authRes.isLimitReached,
+        );
+      }
     }
 
     _isSyncing = true;
@@ -801,6 +823,32 @@ class SyncManager {
       )) {
         await SubscriptionService.instance.fetchAndVerifyLicense(instituteId);
       }
+      if (!SubscriptionService.instance.current.canAccess(
+        FeatureKey.cloudSync,
+      )) {
+        return const SyncResult(
+          status: SyncStatus.error,
+          message:
+              'Cloud restore requires an active subscription or 7-day trial.',
+        );
+      }
+    }
+
+    // Authoritative 3-operations-per-day combined backup/restore limit enforcement
+    if (!_bypassAuthForTesting || _enforceQuotaInTesting) {
+      final opId = 'restore_${instituteId}_${DateTime.now().toUtc().millisecondsSinceEpoch}';
+      final authRes = await SubscriptionService.instance.authorizeBackupOrRestore(
+        instituteId: instituteId,
+        operation: 'restore',
+        requestId: opId,
+      );
+      if (!authRes.authorized) {
+        return SyncResult(
+          status: authRes.isNetworkError ? SyncStatus.offline : SyncStatus.error,
+          message: authRes.message,
+          isQuotaExceeded: authRes.isLimitReached,
+        );
+      }
     }
 
     _isSyncing = true;
@@ -1102,18 +1150,36 @@ class SyncManager {
     });
   }
 
-  /// Executes an automatic background backup immediately when enabled,
-  /// authenticated, and covered by an active cloud-sync subscription.
+  /// Executes an automatic background backup only when enabled,
+  /// authenticated, covered by an active cloud-sync subscription,
+  /// has actual pending local changes, and has remaining daily backup/restore quota.
   Future<SyncResult?> runAutoBackupNow(String instituteId) async {
     if (!_canScheduleAutoBackup(instituteId)) return null;
     if (_isSyncing) return null;
     if (!await isAutoBackupEnabled()) return null;
-    if (!SubscriptionService.instance.canAccess(FeatureKey.cloudSync)) {
+    final currentSub = SubscriptionService.instance.current;
+    if (!currentSub.canAccess(FeatureKey.cloudSync)) {
+      return null;
+    }
+    if (currentSub.dailyBackupOps.limit > 0 && currentSub.dailyBackupOps.remaining <= 0) {
+      AppLogger.info('Automatic backup paused: daily backup/restore quota reached.');
+      return null;
+    }
+
+    final unsyncedCount = await _dbService.getUnsyncedCountAllTables(
+      allSyncableTables,
+      instituteId: instituteId,
+    );
+    final dirtySettings = await _hasDirtySettings(instituteId);
+    final deletedRows = await _dbService
+        .queryAll('DeletedRecords', where: 'instituteId = ?', whereArgs: [instituteId])
+        .catchError((_) => <Map<String, dynamic>>[]);
+    if (unsyncedCount == 0 && !dirtySettings && deletedRows.isEmpty) {
       return null;
     }
 
     try {
-      final result = await performSync(instituteId);
+      final result = await performSync(instituteId, force: true);
       _onAutoSyncCompleted?.call(result);
       return result;
     } catch (e) {

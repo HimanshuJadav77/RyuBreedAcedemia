@@ -6,6 +6,7 @@ import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
+import '../../../core/subscription/subscription_model.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
 
@@ -213,30 +214,26 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
       return;
     }
 
-    // 4. Check Subscription & Quota Limits (Free tier supports up to 25 students)
+    // 4. Check Subscription & Dynamic Quota Limits
     final sub = ref.read(subscriptionProvider);
+    if (!sub.screenAccess(AppScreenKey.students).isFull) {
+      SubscriptionGuardModal.showForScreen(context, AppScreenKey.students);
+      return;
+    }
     final currentCount = existingStudents.length;
-    final effectiveMaxStudents = sub.isValid ? sub.maxStudents : PlanTier.free.maxStudents;
-
-    if (currentCount + _entries.length > effectiveMaxStudents) {
-      SubscriptionGuardModal.show(
+    if (!sub.canAddStudent(currentCount + _entries.length - 1)) {
+      final limitStr = sub.effectiveQuotas.isStudentsUnlimited ? 'Unlimited' : '${sub.maxStudents}';
+      SubscriptionGuardModal.showForQuota(
         context,
-        FeatureKey.cloudSync,
-        customMessage:
-            'Enrolling ${_entries.length} students would exceed your ${sub.isValid ? sub.plan.title : "Local Only"} limit of $effectiveMaxStudents students (currently enrolled: $currentCount).',
+        'students',
+        customMessage: sub.isValid
+            ? 'Enrolling ${_entries.length} students would exceed your ${sub.resolveDisplayTitle()} limit of $limitStr students (currently enrolled: $currentCount).'
+            : 'An active subscription or trial is required to enroll students.',
       );
       return;
     }
 
     final appState = ref.read(appStateProvider);
-    if (appState.isFreeTier && !appState.canAddStudent) {
-      await AppDialogs.showWarning(
-        context,
-        appState.freeTierLimitMessage,
-        title: 'Plan Limit Reached',
-      );
-      return;
-    }
 
     setState(() => _isSaving = true);
 

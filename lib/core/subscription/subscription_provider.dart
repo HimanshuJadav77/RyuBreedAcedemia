@@ -3,16 +3,17 @@ import 'subscription_model.dart';
 import 'subscription_service.dart';
 
 class SubscriptionNotifier extends StateNotifier<SubscriptionModel> {
-  SubscriptionNotifier()
-      : super(const SubscriptionModel(
-          instituteId: '',
-          plan: PlanTier.free,
-          status: 'active',
-        ));
+  SubscriptionNotifier() : super(SubscriptionModel.unsubscribed(''));
 
-  Future<void> loadSubscription(String instituteId) async {
+  Future<void> loadSubscription(
+    String instituteId, {
+    bool forceRefresh = false,
+  }) async {
     if (instituteId.isEmpty) return;
-    final model = await SubscriptionService.instance.fetchAndVerifyLicense(instituteId);
+    final model = await SubscriptionService.instance.fetchAndVerifyLicense(
+      instituteId,
+      forceRefresh: forceRefresh,
+    );
     state = model;
   }
 
@@ -24,17 +25,19 @@ class SubscriptionNotifier extends StateNotifier<SubscriptionModel> {
     return success;
   }
 
+  Future<void> refreshBackupQuota(String instituteId) async {
+    if (instituteId.isEmpty) return;
+    await SubscriptionService.instance.refreshBackupQuota(instituteId);
+    state = SubscriptionService.instance.current;
+  }
+
   void refresh() {
     state = SubscriptionService.instance.current;
   }
 
   void reset() {
     SubscriptionService.instance.reset();
-    state = const SubscriptionModel(
-      instituteId: '',
-      plan: PlanTier.free,
-      status: 'unsubscribed',
-    );
+    state = SubscriptionModel.unsubscribed('');
   }
 }
 
@@ -48,6 +51,13 @@ final subscriptionPlansProvider =
   return await SubscriptionService.instance.fetchPlans();
 });
 
+final dynamicPlansProvider = Provider<List<DynamicPlanInfo>>((ref) {
+  final raw =
+      ref.watch(subscriptionPlansProvider).valueOrNull ??
+      SubscriptionService.instance.cachedPlans;
+  return raw.map(DynamicPlanInfo.fromJson).toList();
+});
+
 final subscriptionHistoryProvider =
     FutureProvider.autoDispose<List<SubscriptionHistoryEntry>>((ref) async {
   final sub = ref.watch(subscriptionProvider);
@@ -55,8 +65,25 @@ final subscriptionHistoryProvider =
   return await SubscriptionService.instance.fetchSubscriptionHistory(sub.instituteId);
 });
 
+final screenEntitlementProvider =
+    Provider.family<AccessMode, AppScreenKey>((ref, screen) {
+  final sub = ref.watch(subscriptionProvider);
+  return sub.screenAccess(screen);
+});
+
+final featureAccessProvider =
+    Provider.family<AccessMode, FeatureKey>((ref, feature) {
+  final sub = ref.watch(subscriptionProvider);
+  return sub.featureAccess(feature);
+});
+
 final featureEntitlementProvider =
     Provider.family<bool, FeatureKey>((ref, feature) {
   final sub = ref.watch(subscriptionProvider);
   return sub.canAccess(feature);
+});
+
+final backupQuotaProvider = Provider<DailyBackupOpsSummary>((ref) {
+  final sub = ref.watch(subscriptionProvider);
+  return sub.dailyBackupOps;
 });

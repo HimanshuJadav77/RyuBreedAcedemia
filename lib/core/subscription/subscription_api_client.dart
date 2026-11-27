@@ -71,7 +71,7 @@ class SubscriptionApiClient {
         errStr.contains('TimeoutException');
 
     final message = isNetworkOrDns
-        ? 'Subscription server is offline or unreachable. Please check your internet connection or use the 7-day free trial.'
+        ? 'Subscription server is offline or unreachable. Please check your internet connection.'
         : 'Subscription service error: $errStr';
 
     return {
@@ -218,6 +218,53 @@ class SubscriptionApiClient {
       }
     } catch (e) {
       AppLogger.warning('SubscriptionApiClient.createOrder failed: $e');
+      return _formatError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>?> fetchBackupQuota(String instituteId) async {
+    if (_baseUrl.isEmpty) return null;
+    try {
+      final uri = Uri.parse(
+        '$_baseUrl/backup/quota?instituteId=${Uri.encodeComponent(instituteId)}',
+      );
+      final res = await _sendAuthenticated(
+        (headers) => _client.get(uri, headers: headers).timeout(const Duration(seconds: 10)),
+      );
+      if (res.statusCode == 200) {
+        return jsonDecode(res.body) as Map<String, dynamic>;
+      }
+    } catch (e) {
+      AppLogger.info('SubscriptionApiClient.fetchBackupQuota notice: $e');
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>> authorizeBackupOperation({
+    required String instituteId,
+    required String operation,
+    required String requestId,
+  }) async {
+    try {
+      final uri = Uri.parse('$_baseUrl/backup/authorize');
+      final res = await _sendAuthenticated(
+        (headers) => _client
+            .post(
+              uri,
+              headers: headers,
+              body: jsonEncode({
+                'instituteId': instituteId,
+                'operation': operation,
+                'requestId': requestId,
+              }),
+            )
+            .timeout(const Duration(seconds: 12)),
+      );
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      body['httpStatus'] = res.statusCode;
+      return body;
+    } catch (e) {
+      AppLogger.warning('SubscriptionApiClient.authorizeBackupOperation failed: $e');
       return _formatError(e);
     }
   }

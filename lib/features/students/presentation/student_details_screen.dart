@@ -12,17 +12,12 @@ import 'student_form_sheet.dart';
 class StudentDetailsScreen extends ConsumerWidget {
   final StudentModel student;
 
-  const StudentDetailsScreen({
-    super.key,
-    required this.student,
-  });
+  const StudentDetailsScreen({super.key, required this.student});
 
   static Future<void> push(BuildContext context, StudentModel student) {
     return Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => StudentDetailsScreen(student: student),
-      ),
+      MaterialPageRoute(builder: (_) => StudentDetailsScreen(student: student)),
     );
   }
 
@@ -39,17 +34,20 @@ class StudentDetailsScreen extends ConsumerWidget {
     if (confirmed && context.mounted) {
       final hostContext = Navigator.of(context).context;
       final appState = ref.read(appStateProvider);
-      await ref.read(studentsProvider.notifier).deleteStudent(
-        student.id,
-        instituteId: appState.instituteId,
-      );
+      await ref
+          .read(studentsProvider.notifier)
+          .deleteStudent(student.id, instituteId: appState.instituteId);
       if (student.isActive && student.batch.trim().isNotEmpty) {
         final batches = ref.read(batchesProvider).valueOrNull ?? [];
         final matchingBatch = batches
-            .where((b) => b.name.toLowerCase() == student.batch.trim().toLowerCase())
+            .where(
+              (b) => b.name.toLowerCase() == student.batch.trim().toLowerCase(),
+            )
             .firstOrNull;
         if (matchingBatch != null) {
-          await ref.read(batchesProvider.notifier).decrementEnrolled(matchingBatch.id);
+          await ref
+              .read(batchesProvider.notifier)
+              .decrementEnrolled(matchingBatch.id);
         }
         ref.invalidate(batchesProvider);
       }
@@ -70,16 +68,26 @@ class StudentDetailsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // Watch students list in case student was edited
     final studentsAsync = ref.watch(studentsProvider);
-    final currentStudent = (studentsAsync.value ?? [])
-        .firstWhere((s) => s.id == student.id, orElse: () => student);
+    final currentStudent = (studentsAsync.value ?? []).firstWhere(
+      (s) => s.id == student.id,
+      orElse: () => student,
+    );
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
+    final surfaceColor = isDark
+        ? AppColors.darkSurface
+        : AppColors.lightSurfaceElevated;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
 
-    final admissionDateStr = DateFormat('dd MMM yyyy').format(currentStudent.admissionDate);
+    final admissionDateStr = DateFormat(
+      'dd MMM yyyy',
+    ).format(currentStudent.admissionDate);
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -89,7 +97,8 @@ class StudentDetailsScreen extends ConsumerWidget {
           IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: 'Edit Student',
-            onPressed: () => StudentFormSheet.show(context, studentToEdit: currentStudent),
+            onPressed: () =>
+                StudentFormSheet.show(context, studentToEdit: currentStudent),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline, color: AppColors.error),
@@ -116,7 +125,9 @@ class StudentDetailsScreen extends ConsumerWidget {
                     radius: 32,
                     backgroundColor: AppColors.accent.withValues(alpha: 0.15),
                     child: Text(
-                      currentStudent.name.isNotEmpty ? currentStudent.name[0].toUpperCase() : 'S',
+                      currentStudent.name.isNotEmpty
+                          ? currentStudent.name[0].toUpperCase()
+                          : 'S',
                       style: const TextStyle(
                         fontSize: 26,
                         fontWeight: FontWeight.w700,
@@ -140,14 +151,14 @@ class StudentDetailsScreen extends ConsumerWidget {
                         const SizedBox(height: 4),
                         Text(
                           'Roll No: ${currentStudent.rollNo} • Batch: ${currentStudent.batch}',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: textSecondary,
-                          ),
+                          style: TextStyle(fontSize: 13, color: textSecondary),
                         ),
                         const SizedBox(height: 8),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
                             color: currentStudent.status == 'Active'
                                 ? AppColors.success.withValues(alpha: 0.15)
@@ -235,7 +246,9 @@ class StudentDetailsScreen extends ConsumerWidget {
               _InfoItem(
                 'Outstanding Fee Due',
                 '₹${currentStudent.feeDue.toInt()}',
-                highlightColor: currentStudent.feeDue > 0 ? AppColors.error : AppColors.success,
+                highlightColor: currentStudent.feeDue > 0
+                    ? AppColors.error
+                    : AppColors.success,
               ),
             ],
           ),
@@ -256,7 +269,11 @@ class StudentDetailsScreen extends ConsumerWidget {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.contact_phone_outlined, size: 18, color: AppColors.accent),
+                      const Icon(
+                        Icons.contact_phone_outlined,
+                        size: 18,
+                        color: AppColors.accent,
+                      ),
                       const SizedBox(width: 8),
                       Text(
                         'Contact & Guardian',
@@ -271,7 +288,9 @@ class StudentDetailsScreen extends ConsumerWidget {
                   const Divider(height: 20),
                   _buildContactTile(
                     label: 'Student Phone',
-                    value: currentStudent.phone.isNotEmpty ? currentStudent.phone : 'Not provided',
+                    value: currentStudent.phone.isNotEmpty
+                        ? currentStudent.phone
+                        : 'Not provided',
                     icon: Icons.phone_outlined,
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
@@ -279,7 +298,9 @@ class StudentDetailsScreen extends ConsumerWidget {
                   const SizedBox(height: 10),
                   _buildContactTile(
                     label: 'Parent / Guardian',
-                    value: currentStudent.parentName.isNotEmpty ? currentStudent.parentName : 'Not provided',
+                    value: currentStudent.parentName.isNotEmpty
+                        ? currentStudent.parentName
+                        : 'Not provided',
                     icon: Icons.family_restroom_outlined,
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
@@ -287,7 +308,9 @@ class StudentDetailsScreen extends ConsumerWidget {
                   const SizedBox(height: 10),
                   _buildContactTile(
                     label: 'Parent Contact',
-                    value: currentStudent.parentPhone.isNotEmpty ? currentStudent.parentPhone : 'Not provided',
+                    value: currentStudent.parentPhone.isNotEmpty
+                        ? currentStudent.parentPhone
+                        : 'Not provided',
                     icon: Icons.phone_android_outlined,
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
@@ -304,11 +327,16 @@ class StudentDetailsScreen extends ConsumerWidget {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => StudentFormSheet.show(context, studentToEdit: currentStudent),
+                  onPressed: () => StudentFormSheet.show(
+                    context,
+                    studentToEdit: currentStudent,
+                  ),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     side: BorderSide(color: borderColor),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
                   icon: const Icon(Icons.edit_outlined, size: 18),
                   label: const Text('Edit Details'),
@@ -321,7 +349,9 @@ class StudentDetailsScreen extends ConsumerWidget {
                   style: FilledButton.styleFrom(
                     backgroundColor: AppColors.error,
                     padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
                   icon: const Icon(Icons.delete_outline, size: 18),
                   label: const Text('Delete Student'),
@@ -413,7 +443,14 @@ class StudentDetailsScreen extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(label, style: TextStyle(fontSize: 11, color: textSecondary)),
-            Text(value, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: textPrimary)),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: textPrimary,
+              ),
+            ),
           ],
         ),
       ],

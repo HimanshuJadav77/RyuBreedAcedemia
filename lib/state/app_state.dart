@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../database/sqlite_service.dart';
 import '../core/security/app_logger.dart';
 import '../core/security/data_cipher.dart';
+import '../core/subscription/subscription_service.dart';
 import '../core/ui/app_dialogs.dart';
 import '../sync/sync_manager.dart';
 // Modular Domain Models & Subscription Exports
@@ -271,37 +272,56 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  // Plan Tier (Free → ₹99 Core → ₹299 Smart)
+  // Dynamic Subscription State (Single source of truth backed by SubscriptionService)
   PlanTier _activePlan = PlanTier.free;
-  PlanTier get activePlan => _activePlan;
+  SubscriptionModel get _currentSub => SubscriptionService.instance.current;
 
-  // Tier limits based on plan
-  int get maxStudents => _activePlan.maxStudents;
-  int get maxBatches => _activePlan.maxBatches;
-  int get maxStaff => _activePlan.maxStaff;
-  bool get hasMultiDeviceAccess => _activePlan.hasMultiDeviceAccess;
-  bool get hasAdvancedReports => _activePlan.hasAdvancedReports;
-  bool get hasParentPortal => _activePlan.hasParentPortal;
-  bool get hasScheduling => _activePlan.hasScheduling;
-  bool get hasPayments => _activePlan.hasPayments;
-  bool get hasNotifications => _activePlan.hasNotifications;
+  PlanTier get activePlan =>
+      _currentSub.instituteId.isNotEmpty && _currentSub.isValid
+          ? _currentSub.plan
+          : _activePlan;
 
-  bool get isFreeTier => _activePlan == PlanTier.free;
-  bool get isCoreTier => _activePlan == PlanTier.core99;
-  bool get isSmartTier => _activePlan == PlanTier.smart199 || _activePlan == PlanTier.smart299;
+  int get maxStudents => _currentSub.instituteId.isNotEmpty
+      ? _currentSub.maxStudents
+      : _activePlan.maxStudents;
+  int get maxBatches => _currentSub.instituteId.isNotEmpty
+      ? _currentSub.maxBatches
+      : _activePlan.maxBatches;
+  int get maxStaff => _currentSub.instituteId.isNotEmpty
+      ? _currentSub.maxStaff
+      : _activePlan.maxStaff;
+  bool get hasMultiDeviceAccess => _currentSub.canAccess(FeatureKey.multiDevice);
+  bool get hasAdvancedReports => _currentSub.canAccess(FeatureKey.advancedPdfReports);
+  bool get hasParentPortal => _currentSub.isValid;
+  bool get hasScheduling => _currentSub.screenAccess(AppScreenKey.scheduling).canView;
+  bool get hasPayments => _currentSub.screenAccess(AppScreenKey.fees).isFull;
+  bool get hasNotifications => _currentSub.screenAccess(AppScreenKey.notices).canView;
 
-  bool get canAddStudent => !isFreeTier || _students.length < maxStudents;
-  bool get canAddBatch => !isFreeTier || _batches.length < maxBatches;
-  bool get canAddStaff => !isFreeTier || _staff.length < maxStaff;
+  bool get isFreeTier => _currentSub.instituteId.isNotEmpty ? !_currentSub.isValid : _activePlan == PlanTier.free;
+  bool get isCoreTier => activePlan == PlanTier.core99;
+  bool get isSmartTier => activePlan == PlanTier.smart199 || activePlan == PlanTier.smart299;
+
+  bool get canAddStudent => _currentSub.instituteId.isNotEmpty
+      ? _currentSub.canAddStudent(_students.length)
+      : false;
+  bool get canAddBatch => _currentSub.instituteId.isNotEmpty
+      ? _currentSub.canAddBatch(_batches.length)
+      : false;
+  bool get canAddStaff => _currentSub.instituteId.isNotEmpty
+      ? _currentSub.canAddStaff(_staff.length)
+      : false;
 
   String get tierLimitMessage {
-    if (!isFreeTier) return '';
+    if (_currentSub.isValid && canAddStudent && canAddBatch && canAddStaff) return '';
+    if (!_currentSub.isValid) {
+      return 'An active subscription or trial is required to create or modify records.';
+    }
     final messages = <String>[];
     if (!canAddStudent) messages.add('Students: ${_students.length}/$maxStudents');
     if (!canAddBatch) messages.add('Batches: ${_batches.length}/$maxBatches');
     if (!canAddStaff) messages.add('Staff: ${_staff.length}/$maxStaff');
     if (messages.isEmpty) return '';
-    return 'Free tier limits reached: ${messages.join(', ')}. Upgrade to Core (₹99/mo) for 150 students, 10 batches, 5 staff.';
+    return 'Plan quota reached (${messages.join(', ')}). Upgrade your subscription plan to increase capacity.';
   }
 
   void setPlan(PlanTier plan) {
@@ -310,13 +330,7 @@ class AppState extends ChangeNotifier {
   }
 
   void activateSmartLicense(String planId, String licenseKey) {
-    if (planId.toLowerCase().contains('smart') || planId == 'smart199' || planId == 'smart299') {
-      _activePlan = PlanTier.smart199;
-    } else if (planId.toLowerCase().contains('core') || planId == 'core99') {
-      _activePlan = PlanTier.core99;
-    } else {
-      _activePlan = PlanTier.free;
-    }
+    _activePlan = SubscriptionModel.inferLegacyPlanTier(planId);
     _licenseKey = licenseKey;
     notifyListeners();
   }
@@ -388,12 +402,12 @@ class AppState extends ChangeNotifier {
   bool get canAccessPayments => hasPayments;
   bool get canAccessNotifications => hasNotifications;
 
-  // Backward compatibility
-  bool get hasCoreLicense => isCoreTier || isSmartTier;
-  bool get hasSmartLicense => isSmartTier;
+  // Backward compatibility aliases
+  bool get hasCoreLicense => _currentSub.isValid;
+  bool get hasSmartLicense => _currentSub.canAccess(FeatureKey.advancedPdfReports);
   String get freeTierLimitMessage => tierLimitMessage;
-  static const int freeMaxStudents = 25;
-  static const int freeMaxBatches = 2;
+  static const int freeMaxStudents = 0;
+  static const int freeMaxBatches = 0;
 
   // Bottom Navigation Tab (0: Home, 1: Batches/Students, 2: Academics, 3: Reports & Notices)
   int _currentTabIndex = 0;
@@ -601,9 +615,6 @@ class AppState extends ChangeNotifier {
 
   /// Add batch locally
   void addBatchLocally(BatchModel batch) {
-    if (isFreeTier && _batches.length >= freeMaxBatches) {
-      throw Exception('Free tier limit reached: Maximum 2 batches allowed. Upgrade to Core (₹99/mo) for more.');
-    }
     _batches.insert(0, batch);
     notifyListeners();
     SQLiteService()
@@ -785,9 +796,6 @@ class AppState extends ChangeNotifier {
 
   /// Add single student to local database first
   void addStudentLocally(StudentModel student) {
-    if (isFreeTier && _students.length >= freeMaxStudents) {
-      throw Exception('Free tier limit reached: Maximum 25 students allowed. Upgrade to Core (₹99/mo) for more.');
-    }
     _students.insert(0, student);
     _pendingChangesCount++;
     notifyListeners();

@@ -6,25 +6,25 @@ import 'package:ryubreedacedemia/sync/sync_manager.dart';
 
 void main() {
   group('Subscription Modeling & Security Entitlements', () {
-    test('PlanTier definitions verify ₹0 Free, ₹99 Core, and ₹199 Smart', () {
-      expect(PlanTier.free.monthlyPrice, 0);
-      expect(PlanTier.core99.monthlyPrice, 99);
-      expect(PlanTier.smart199.monthlyPrice, 199);
+    test('PlanTier definitions map to canonical dynamic plan identifiers', () {
+      expect(PlanTier.free.planId, 'unsubscribed');
+      expect(PlanTier.core99.planId, 'core99');
+      expect(PlanTier.smart199.planId, 'smart199');
 
-      expect(PlanTier.free.title, 'Local Only');
-      expect(PlanTier.core99.title, 'Core ₹99');
-      expect(PlanTier.smart199.title, 'Smart ₹199');
+      expect(PlanTier.free.title, 'No Active Plan');
+      expect(PlanTier.core99.title, 'Core Plan');
+      expect(PlanTier.smart199.title, 'Smart Plan');
     });
 
-    test('Free tier enforces strict student, batch, and staff limits', () {
+    test('Unsubscribed state enforces zero quotas and denies paid features', () {
       const freeSub = SubscriptionModel(
         instituteId: 'inst_1',
         plan: PlanTier.free,
       );
 
-      expect(freeSub.maxStudents, 25);
-      expect(freeSub.maxBatches, 2);
-      expect(freeSub.maxStaff, 1);
+      expect(freeSub.maxStudents, 0);
+      expect(freeSub.maxBatches, 0);
+      expect(freeSub.maxStaff, 0);
 
       // Free tier cannot access paid features
       expect(freeSub.canAccess(FeatureKey.cloudSync), isFalse);
@@ -35,7 +35,7 @@ void main() {
     });
 
     test(
-      'Core ₹99 tier unlocks cloud sync and fee management but restricts academics',
+      'Core tier unlocks cloud sync and fee management but restricts academics',
       () {
         final coreSub = SubscriptionModel(
           instituteId: 'inst_2',
@@ -62,7 +62,7 @@ void main() {
     );
 
     test(
-      'Smart ₹199 tier provides unlimited capacity and full intelligence hub',
+      'Smart tier provides unlimited capacity and full intelligence hub',
       () {
         final smartSub = SubscriptionModel(
           instituteId: 'inst_3',
@@ -367,14 +367,15 @@ void main() {
       'Capacity limits enforce correct student, batch, and staff thresholds',
       () {
         const free = SubscriptionModel(instituteId: 'i1', plan: PlanTier.free);
-        expect(free.maxStudents, 25);
-        expect(free.maxBatches, 2);
-        expect(free.maxStaff, 1);
+        expect(free.maxStudents, 0);
+        expect(free.maxBatches, 0);
+        expect(free.maxStaff, 0);
 
         final core = SubscriptionModel(
           instituteId: 'i2',
           plan: PlanTier.core99,
           status: 'active',
+          validUntil: DateTime.now().add(const Duration(days: 30)),
         );
         expect(core.maxStudents, 150);
         expect(core.maxBatches, 10);
@@ -384,6 +385,7 @@ void main() {
           instituteId: 'i3',
           plan: PlanTier.smart199,
           status: 'active',
+          validUntil: DateTime.now().add(const Duration(days: 30)),
         );
         expect(smart.maxStudents, greaterThan(1000));
         expect(smart.maxBatches, greaterThan(1000));
@@ -516,9 +518,10 @@ void main() {
         validUntil: expiryUtc,
       );
 
-      // Remaining days is calculated in UTC
-      final daysUtc = sub.validUntil!.toUtc().difference(DateTime.now().toUtc()).inDays;
-      expect(sub.remainingDays, daysUtc > 0 ? daysUtc : 0);
+      // Remaining days is calculated in UTC (ceil of fractional days)
+      final diffSec = sub.validUntil!.toUtc().difference(DateTime.now().toUtc()).inSeconds;
+      final daysUtc = diffSec > 0 ? (diffSec / 86400).ceil() : 0;
+      expect(sub.daysRemaining, daysUtc);
     });
 
     test('Scenario 4: Disabling automatic date/time cannot bypass server-authoritative validation', () {
@@ -539,9 +542,9 @@ void main() {
       expect(localOnly.plan, PlanTier.free);
       expect(localOnly.status, 'unsubscribed');
       expect(localOnly.canAccess(FeatureKey.cloudSync), isFalse);
-      // Preserves local quota baseline
-      expect(localOnly.canAddStudent(24), isTrue);
-      expect(localOnly.canAddStudent(25), isFalse);
+      // No permanent free plan: unsubscribed mode cannot add records
+      expect(localOnly.canAddStudent(0), isFalse);
+      expect(localOnly.canAddStudent(24), isFalse);
     });
 
     test('Scenario 6: Replaying expired cached subscription response is rejected', () {
@@ -583,12 +586,11 @@ void main() {
       expect(expiredOffline.isValid, isFalse);
       expect(expiredOffline.canAccess(FeatureKey.cloudSync), isFalse);
 
-      // Baseline offline quotas intact
-      expect(expiredOffline.maxStudents, 25);
-      expect(expiredOffline.maxBatches, 2);
-      expect(expiredOffline.maxStaff, 1);
-      expect(expiredOffline.canAddStudent(10), isTrue);
-      expect(expiredOffline.canAddStudent(25), isFalse);
+      // No permanent free plan: expired offline state has zero quotas
+      expect(expiredOffline.maxStudents, 0);
+      expect(expiredOffline.maxBatches, 0);
+      expect(expiredOffline.maxStaff, 0);
+      expect(expiredOffline.canAddStudent(0), isFalse);
     });
 
     test('Scenario 9: Stale active Firestore status is rejected when endAt has passed', () {

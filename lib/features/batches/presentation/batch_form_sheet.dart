@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
-import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
+import '../../../core/subscription/subscription_model.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
 
@@ -103,24 +103,18 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
     if (!_formKey.currentState!.validate()) return;
 
     final sub = ref.read(subscriptionProvider);
-    final currentCount = ref.read(batchesProvider).valueOrNull?.length ?? 0;
-    if (!isEditing && !sub.canAddBatch(currentCount)) {
-      SubscriptionGuardModal.show(
-        context,
-        FeatureKey.cloudSync,
-        customMessage: sub.isValid
-            ? 'Your current plan (${sub.plan.title}) allows up to ${sub.maxBatches} batches. Upgrade to create more batches.'
-            : 'Your subscription or trial has expired. Subscribe to create new batches.',
-      );
+    if (!sub.screenAccess(AppScreenKey.batches).isFull) {
+      SubscriptionGuardModal.showForScreen(context, AppScreenKey.batches);
       return;
     }
-
-    final appState = ref.read(appStateProvider);
-    if (!isEditing && appState.isFreeTier && !appState.canAddBatch) {
-      await AppDialogs.showWarning(
+    final currentCount = ref.read(batchesProvider).valueOrNull?.length ?? 0;
+    if (!isEditing && !sub.canAddBatch(currentCount)) {
+      SubscriptionGuardModal.showForQuota(
         context,
-        appState.freeTierLimitMessage,
-        title: 'Plan Limit Reached',
+        'batches',
+        customMessage: sub.isValid
+            ? 'Your current plan (${sub.resolveDisplayTitle()}) allows up to ${sub.maxBatches} batches. Upgrade to create more batches.'
+            : 'An active subscription or trial is required to create new batches.',
       );
       return;
     }

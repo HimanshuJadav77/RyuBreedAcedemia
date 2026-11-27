@@ -10,11 +10,11 @@ import '../../../core/ui/gradient_button.dart';
 import '../../../database/sqlite_service.dart';
 import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
-import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 
-/// Full Subscription management page displaying active plan, quotas,
-/// plan details, available plans, previous/expired plans, and Renew / Subscribe actions.
+/// Full Subscription management page displaying active plan, dynamic quotas,
+/// plan details, database-driven available plans, previous/expired plans,
+/// and Renew / Subscribe actions.
 class SubscriptionPage extends ConsumerStatefulWidget {
   final bool showAppBar;
 
@@ -26,7 +26,7 @@ class SubscriptionPage extends ConsumerStatefulWidget {
 
 class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
   late final SubscriptionCheckoutController _checkoutController;
-  late PlanTier _selectedPlan;
+  String? _selectedPlanId;
   bool _isAnnual = true;
   bool _isPaymentLoading = false;
   bool _isTrialLoading = false;
@@ -36,9 +36,10 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
   @override
   void initState() {
     super.initState();
-    final currentPlan = ref.read(subscriptionProvider).plan;
-    _selectedPlan =
-        currentPlan == PlanTier.free ? PlanTier.smart199 : currentPlan;
+    final currentId = ref.read(subscriptionProvider).effectivePlanId;
+    if (currentId.isNotEmpty) {
+      _selectedPlanId = currentId;
+    }
     _checkoutController = SubscriptionCheckoutController(
       onLoadingChanged: ({bool? isPaymentLoading, bool? isTrialLoading}) {
         if (!mounted) return;
@@ -58,7 +59,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
     )..init();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _refreshData();
+      _refreshData(forceRefresh: false);
     });
   }
 
@@ -68,19 +69,24 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
     super.dispose();
   }
 
-  Future<void> _refreshData() async {
+  Future<void> _refreshData({bool forceRefresh = false}) async {
     final state = ref.read(appStateProvider);
-    if (state.instituteId.isNotEmpty && !state.instituteId.startsWith('mock-')) {
+    if (state.instituteId.isNotEmpty &&
+        !state.instituteId.startsWith('mock-')) {
       try {
-        final sub = await SubscriptionService.instance
-            .fetchAndVerifyLicense(state.instituteId);
+        final sub = await SubscriptionService.instance.fetchAndVerifyLicense(
+          state.instituteId,
+          forceRefresh: forceRefresh,
+        );
         state.setPlan(sub.plan);
         if (sub.licenseKey != null && sub.licenseKey!.isNotEmpty) {
-          state.activateSmartLicense(sub.plan.name, sub.licenseKey!);
+          state.activateSmartLicense(sub.effectivePlanId, sub.licenseKey!);
         }
         ref.read(subscriptionProvider.notifier).refresh();
-        ref.invalidate(subscriptionPlansProvider);
-        ref.invalidate(subscriptionHistoryProvider);
+        if (forceRefresh) {
+          ref.invalidate(subscriptionPlansProvider);
+          ref.invalidate(subscriptionHistoryProvider);
+        }
       } catch (_) {}
     }
     try {
@@ -96,54 +102,6 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
     } catch (_) {}
   }
 
-  Map<String, dynamic> _findDynamicPlan(
-    List<Map<String, dynamic>> plans,
-    PlanTier tier,
-  ) {
-    final id = (tier == PlanTier.smart199 || tier == PlanTier.smart299)
-        ? 'smart199'
-        : 'core99';
-    return plans.firstWhere(
-      (element) => element['id'] == id,
-      orElse: () => <String, dynamic>{},
-    );
-  }
-
-  String _planTitle(List<Map<String, dynamic>> plans, PlanTier tier) {
-    final raw = _findDynamicPlan(plans, tier)['name'] as String?;
-    if (raw != null && raw.trim().isNotEmpty) {
-      return SubscriptionModel.formatPlanTitleCase(raw);
-    }
-    return switch (tier) {
-      PlanTier.smart199 || PlanTier.smart299 => 'Smart Plan',
-      PlanTier.core99 => 'Core Plan',
-      PlanTier.free => 'Local Only',
-    };
-  }
-
-  int _monthlyPrice(List<Map<String, dynamic>> plans, PlanTier tier) {
-    final p = _findDynamicPlan(plans, tier);
-    return (p['priceINR'] as num?)?.toInt() ?? tier.monthlyPrice;
-  }
-
-  int _annualPrice(List<Map<String, dynamic>> plans, PlanTier tier) {
-    final p = _findDynamicPlan(plans, tier);
-    return (p['annualPriceINR'] as num?)?.toInt() ??
-        (tier == PlanTier.core99 ? 948 : 1908);
-  }
-
-  List<String> _planFeatures(
-    List<Map<String, dynamic>> plans,
-    PlanTier tier,
-    List<String> fallback,
-  ) {
-    final raw = _findDynamicPlan(plans, tier)['features'];
-    if (raw is List && raw.isNotEmpty) {
-      return raw.map((e) => e.toString()).toList();
-    }
-    return fallback;
-  }
-
   String _formatDate(DateTime? dt) {
     if (dt == null) return '—';
     return DateFormat('dd MMM yyyy').format(dt.toLocal());
@@ -152,52 +110,74 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor =
-        isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
+    final surfaceColor = isDark
+        ? AppColors.darkSurface
+        : AppColors.lightSurfaceElevated;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary =
-        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
 
     final state = ref.watch(appStateProvider);
     final sub = ref.watch(subscriptionProvider);
     final plansAsync = ref.watch(subscriptionPlansProvider);
-    final dynamicPlans =
+    final dynamicPlanMaps =
         plansAsync.valueOrNull ?? SubscriptionService.instance.cachedPlans;
+    final availablePlans =
+        (dynamicPlanMaps.map(DynamicPlanInfo.fromJson).toList()
+          ..removeWhere((p) => !p.isActive || p.archived)
+          ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder)));
     final historyAsync = ref.watch(subscriptionHistoryProvider);
+
+    DynamicPlanInfo? selectedPlan;
+    if (availablePlans.isNotEmpty) {
+      selectedPlan = availablePlans.cast<DynamicPlanInfo?>().firstWhere(
+        (p) => p?.id.toLowerCase() == (_selectedPlanId ?? '').toLowerCase(),
+        orElse: () => availablePlans.last,
+      );
+    }
 
     final batchesUsed =
         _sqliteBatches ?? (ref.watch(batchesProvider).valueOrNull ?? []).length;
-    final studentsUsed = _sqliteStudents ??
+    final studentsUsed =
+        _sqliteStudents ??
         (ref.watch(studentsProvider).valueOrNull ?? [])
             .where((s) => s.isActive)
             .length;
     final staffUsed = (ref.watch(staffProvider).valueOrNull ?? []).length;
 
-    final activePlanTitle = sub.resolveDisplayTitle(dynamicPlans: dynamicPlans);
-    final bool hasActiveSub = sub.isValid && !sub.plan.isFree;
+    final activePlanTitle = sub.resolveDisplayTitle(
+      dynamicPlans: dynamicPlanMaps,
+    );
+    final bool hasActiveSub = sub.isValid;
     final bool isExpired = sub.isExpired;
+    final effectiveQuotas = sub.effectiveQuotas;
 
-    final bool isSelectedActivePlan = hasActiveSub &&
+    final bool isSelectedActivePlan =
+        hasActiveSub &&
         !sub.isTrial &&
-        (sub.plan == _selectedPlan ||
-            (sub.plan == PlanTier.smart199 &&
-                _selectedPlan == PlanTier.smart299));
+        selectedPlan != null &&
+        sub.effectivePlanId.toLowerCase() == selectedPlan.id.toLowerCase();
 
     final String primaryCtaLabel;
-    if (isSelectedActivePlan) {
+    if (selectedPlan == null) {
+      primaryCtaLabel = 'Loading Plans...';
+    } else if (isSelectedActivePlan) {
       primaryCtaLabel = 'Active Plan';
     } else if (isExpired) {
       primaryCtaLabel = 'Renew';
     } else if (!hasActiveSub) {
       primaryCtaLabel = 'Subscribe';
     } else {
-      primaryCtaLabel = 'Switch to ${_planTitle(dynamicPlans, _selectedPlan)}';
+      primaryCtaLabel =
+          'Switch to ${SubscriptionModel.formatPlanTitleCase(selectedPlan.name)}';
     }
 
     final body = RefreshIndicator(
-      onRefresh: _refreshData,
+      onRefresh: () => _refreshData(forceRefresh: true),
       color: AppColors.accent,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
@@ -239,7 +219,9 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                   _QuotaRow(
                     label: 'Students',
                     used: studentsUsed,
-                    limit: sub.isValid ? sub.maxStudents : PlanTier.free.maxStudents,
+                    limit: effectiveQuotas.isStudentsUnlimited
+                        ? 999999
+                        : effectiveQuotas.maxStudents,
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
                   ),
@@ -247,7 +229,9 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                   _QuotaRow(
                     label: 'Batches',
                     used: batchesUsed,
-                    limit: sub.isValid ? sub.maxBatches : PlanTier.free.maxBatches,
+                    limit: effectiveQuotas.isBatchesUnlimited
+                        ? 999999
+                        : effectiveQuotas.maxBatches,
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
                   ),
@@ -255,10 +239,24 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                   _QuotaRow(
                     label: 'Staff Members',
                     used: staffUsed,
-                    limit: sub.isValid ? sub.maxStaff : PlanTier.free.maxStaff,
+                    limit: effectiveQuotas.isStaffUnlimited
+                        ? 999999
+                        : effectiveQuotas.maxStaff,
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
                   ),
+                  if (effectiveQuotas.dailyBackupRestoreLimit > 0) ...[
+                    const SizedBox(height: 12),
+                    _QuotaRow(
+                      label: 'Daily Cloud Backup / Restore',
+                      used: sub.dailyBackupOps.used,
+                      limit: sub.dailyBackupOps.limit > 0
+                          ? sub.dailyBackupOps.limit
+                          : effectiveQuotas.dailyBackupRestoreLimit,
+                      textPrimary: textPrimary,
+                      textSecondary: textSecondary,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -366,56 +364,66 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
           ),
           const SizedBox(height: 12),
 
-          _AvailablePlanCard(
-            title: _planTitle(dynamicPlans, PlanTier.core99),
-            subtitle: 'Starter Cloud Operations',
-            priceText: _isAnnual
-                ? '₹${(_annualPrice(dynamicPlans, PlanTier.core99) / 12).round()}/mo'
-                : '₹${_monthlyPrice(dynamicPlans, PlanTier.core99)}/mo',
-            billingNote: _isAnnual
-                ? 'Billed ₹${_annualPrice(dynamicPlans, PlanTier.core99)} yearly'
-                : 'Billed monthly',
-            features: _planFeatures(dynamicPlans, PlanTier.core99, const [
-              'Up to 150 Students & 10 Batches',
-              'Cloud Backup Sync & Multi-Device Access',
-              'Fee Structures & Custom PDF Receipts',
-            ]),
-            isSelected: _selectedPlan == PlanTier.core99,
-            isActive: hasActiveSub && sub.plan == PlanTier.core99 && !sub.isTrial,
-            isDark: isDark,
-            surfaceColor: surfaceColor,
-            borderColor: borderColor,
-            textPrimary: textPrimary,
-            textSecondary: textSecondary,
-            onTap: () => setState(() => _selectedPlan = PlanTier.core99),
-          ),
-          const SizedBox(height: 12),
-          _AvailablePlanCard(
-            title: _planTitle(dynamicPlans, PlanTier.smart199),
-            subtitle: 'Full Academics & Intelligence Hub',
-            badge: 'Popular',
-            priceText: _isAnnual
-                ? '₹${(_annualPrice(dynamicPlans, PlanTier.smart199) / 12).round()}/mo'
-                : '₹${_monthlyPrice(dynamicPlans, PlanTier.smart199)}/mo',
-            billingNote: _isAnnual
-                ? 'Billed ₹${_annualPrice(dynamicPlans, PlanTier.smart199)} yearly'
-                : 'Billed monthly',
-            features: _planFeatures(dynamicPlans, PlanTier.smart199, const [
-              'Unlimited Students, Batches & Staff',
-              'Homework, Tests, Study Materials & Lesson Plans',
-              'Performance PDF Reports, ID Cards & Certificates',
-            ]),
-            isSelected: _selectedPlan == PlanTier.smart199 ||
-                _selectedPlan == PlanTier.smart299,
-            isActive: hasActiveSub && sub.plan.isSmart && !sub.isTrial,
-            isDark: isDark,
-            surfaceColor: surfaceColor,
-            borderColor: borderColor,
-            textPrimary: textPrimary,
-            textSecondary: textSecondary,
-            onTap: () => setState(() => _selectedPlan = PlanTier.smart199),
-          ),
-          const SizedBox(height: 16),
+          if (plansAsync.isLoading && availablePlans.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+            )
+          else if (availablePlans.isEmpty)
+            Card(
+              color: surfaceColor,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: borderColor),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'Plans could not be loaded right now. Pull down to refresh when online.',
+                  style: TextStyle(fontSize: 13, color: textSecondary),
+                ),
+              ),
+            )
+          else
+            ...availablePlans.map((plan) {
+              final isSelected = selectedPlan?.id == plan.id;
+              final isActiveCard =
+                  hasActiveSub &&
+                  !sub.isTrial &&
+                  sub.effectivePlanId.toLowerCase() == plan.id.toLowerCase();
+              final priceText = _isAnnual
+                  ? plan.formattedAnnualMonthlyEquivalent
+                  : '${plan.formattedBasePrice}/${plan.durationDays}d';
+              final billingNote = _isAnnual
+                  ? 'Billed ${plan.formattedAnnualPrice} yearly'
+                  : 'Billed every ${plan.durationDays} days';
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _AvailablePlanCard(
+                  title: SubscriptionModel.formatPlanTitleCase(plan.name),
+                  subtitle: plan.description.isNotEmpty
+                      ? plan.description
+                      : (plan.quotas.isStudentsUnlimited
+                            ? 'Unlimited Capacity'
+                            : 'Up to ${plan.quotas.maxStudents} Students & ${plan.quotas.maxBatches} Batches'),
+                  badge: plan.badgeText.isNotEmpty ? plan.badgeText : null,
+                  priceText: priceText,
+                  billingNote: billingNote,
+                  features: plan.features,
+                  isSelected: isSelected,
+                  isActive: isActiveCard,
+                  isDark: isDark,
+                  surfaceColor: surfaceColor,
+                  borderColor: borderColor,
+                  textPrimary: textPrimary,
+                  textSecondary: textSecondary,
+                  onTap: () => setState(() => _selectedPlanId = plan.id),
+                ),
+              );
+            }),
+
+          const SizedBox(height: 4),
 
           if (sub.trialEligible) ...[
             SizedBox(
@@ -431,7 +439,10 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                         height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.flash_on_rounded, color: AppColors.accent),
+                    : const Icon(
+                        Icons.flash_on_rounded,
+                        color: AppColors.accent,
+                      ),
                 label: const Text('Start 7-Day Free Trial'),
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: AppColors.accent, width: 1.4),
@@ -451,20 +462,25 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
               expand: true,
               borderRadius: 14,
               solidColor: isSelectedActivePlan ? AppColors.success : null,
-              onPressed: (isSelectedActivePlan || _isPaymentLoading)
+              onPressed:
+                  (selectedPlan == null ||
+                      isSelectedActivePlan ||
+                      _isPaymentLoading)
                   ? null
                   : () {
-                      final amountINR = _isAnnual
-                          ? _annualPrice(dynamicPlans, _selectedPlan)
-                          : _monthlyPrice(dynamicPlans, _selectedPlan);
+                      final activeSelection = selectedPlan!;
+                      final amount = _isAnnual
+                          ? activeSelection.annualPrice
+                          : activeSelection.price;
                       _checkoutController.initiateCheckout(
                         context,
                         state,
                         ref,
-                        plan: _selectedPlan,
-                        planTitle: _planTitle(dynamicPlans, _selectedPlan),
+                        planId: activeSelection.id,
+                        planTitle: activeSelection.name,
                         isAnnual: _isAnnual,
-                        amountINR: amountINR,
+                        amount: amount,
+                        currency: activeSelection.currency,
                       );
                     },
               icon: _isPaymentLoading
@@ -480,12 +496,15 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                       isSelectedActivePlan
                           ? Icons.check_circle_outline
                           : (isExpired
-                              ? Icons.refresh_rounded
-                              : Icons.payment_rounded),
+                                ? Icons.refresh_rounded
+                                : Icons.payment_rounded),
                     ),
               child: Text(
                 primaryCtaLabel,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ),
@@ -512,8 +531,9 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
               textSecondary: textSecondary,
             ),
             data: (items) {
-              final pastItems =
-                  items.where((e) => e.isExpiredOrEnded || !hasActiveSub).toList();
+              final pastItems = items
+                  .where((e) => e.isExpiredOrEnded || !hasActiveSub)
+                  .toList();
               if (pastItems.isEmpty) {
                 return _EmptyHistoryCard(
                   surfaceColor: surfaceColor,
@@ -523,8 +543,9 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
               }
               return Column(
                 children: pastItems.map((entry) {
-                  final statusLabel =
-                      SubscriptionModel.formatPlanTitleCase(entry.status);
+                  final statusLabel = SubscriptionModel.formatPlanTitleCase(
+                    entry.status,
+                  );
                   final isEntryExpired = entry.isExpiredOrEnded;
                   return Card(
                     margin: const EdgeInsets.only(bottom: 10),
@@ -561,7 +582,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                       ),
                       trailing: entry.amountINR != null
                           ? Text(
-                              '₹${entry.amountINR}',
+                              '${entry.currencySymbol}${entry.amountINR}',
                               style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 color: textPrimary,
@@ -600,7 +621,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
   }) {
     final String statusText;
     if (sub.isTrial && sub.isValid) {
-      statusText = 'Trial (${sub.remainingDays}d left)';
+      statusText = 'Trial (${sub.daysRemaining}d left)';
     } else if (hasActiveSub) {
       statusText = 'Active';
     } else if (isExpired) {
@@ -637,7 +658,10 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                 ),
                 const Spacer(),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.white.withValues(alpha: 0.2),
                     borderRadius: BorderRadius.circular(20),
@@ -879,8 +903,8 @@ class _AvailablePlanCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: isSelected
               ? (isDark
-                  ? AppColors.darkSurfaceHover
-                  : AppColors.accentLight.withValues(alpha: 0.7))
+                    ? AppColors.darkSurfaceHover
+                    : AppColors.accentLight.withValues(alpha: 0.7))
               : surfaceColor,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
@@ -912,9 +936,13 @@ class _AvailablePlanCard extends StatelessWidget {
                           if (isActive)
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 2),
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
                               decoration: BoxDecoration(
-                                color: AppColors.success.withValues(alpha: 0.14),
+                                color: AppColors.success.withValues(
+                                  alpha: 0.14,
+                                ),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: const Text(
@@ -929,7 +957,9 @@ class _AvailablePlanCard extends StatelessWidget {
                           else if (badge != null)
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 2),
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
                               decoration: BoxDecoration(
                                 color: AppColors.accent.withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(6),

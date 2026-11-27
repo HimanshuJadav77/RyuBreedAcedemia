@@ -14,21 +14,20 @@ import 'batch_form_sheet.dart';
 class BatchDetailsScreen extends ConsumerWidget {
   final BatchModel batch;
 
-  const BatchDetailsScreen({
-    super.key,
-    required this.batch,
-  });
+  const BatchDetailsScreen({super.key, required this.batch});
 
   static Future<void> push(BuildContext context, BatchModel batch) {
     return Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => BatchDetailsScreen(batch: batch),
-      ),
+      MaterialPageRoute(builder: (_) => BatchDetailsScreen(batch: batch)),
     );
   }
 
-  Future<void> _confirmDelete(BuildContext context, WidgetRef ref, BatchModel currentBatch) async {
+  Future<void> _confirmDelete(
+    BuildContext context,
+    WidgetRef ref,
+    BatchModel currentBatch,
+  ) async {
     final confirmed = await AppDialogs.showConfirm(
       context,
       title: 'Delete Batch',
@@ -41,10 +40,9 @@ class BatchDetailsScreen extends ConsumerWidget {
     if (confirmed && context.mounted) {
       final hostContext = Navigator.of(context).context;
       final appState = ref.read(appStateProvider);
-      await ref.read(batchesProvider.notifier).deleteBatch(
-        currentBatch.id,
-        instituteId: appState.instituteId,
-      );
+      await ref
+          .read(batchesProvider.notifier)
+          .deleteBatch(currentBatch.id, instituteId: appState.instituteId);
       if (context.mounted) {
         Navigator.pop(context); // Return to batches list
       }
@@ -61,19 +59,32 @@ class BatchDetailsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final batchesAsync = ref.watch(batchesProvider);
-    final currentBatch = (batchesAsync.value ?? [])
-        .firstWhere((b) => b.id == batch.id, orElse: () => batch);
+    final currentBatch = (batchesAsync.value ?? []).firstWhere(
+      (b) => b.id == batch.id,
+      orElse: () => batch,
+    );
 
     final studentsAsync = ref.watch(studentsProvider);
     final enrolledStudents = (studentsAsync.value ?? [])
-        .where((s) => s.isActive && s.batch.trim().toLowerCase() == currentBatch.name.trim().toLowerCase())
+        .where(
+          (s) =>
+              s.isActive &&
+              s.batch.trim().toLowerCase() ==
+                  currentBatch.name.trim().toLowerCase(),
+        )
         .toList();
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
+    final surfaceColor = isDark
+        ? AppColors.darkSurface
+        : AppColors.lightSurfaceElevated;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
 
     final enrolledCount = enrolledStudents.length;
     final capacity = currentBatch.capacity;
@@ -88,7 +99,8 @@ class BatchDetailsScreen extends ConsumerWidget {
           IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: 'Edit Batch',
-            onPressed: () => BatchFormSheet.show(context, batchToEdit: currentBatch),
+            onPressed: () =>
+                BatchFormSheet.show(context, batchToEdit: currentBatch),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline, color: AppColors.error),
@@ -118,7 +130,9 @@ class BatchDetailsScreen extends ConsumerWidget {
                         width: 48,
                         height: 48,
                         decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF),
+                          color: isDark
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFFEFF6FF),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: const Icon(
@@ -142,7 +156,10 @@ class BatchDetailsScreen extends ConsumerWidget {
                             ),
                             const SizedBox(height: 4),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
                               decoration: BoxDecoration(
                                 color: AppColors.accent.withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(6),
@@ -169,7 +186,9 @@ class BatchDetailsScreen extends ConsumerWidget {
                   _buildDetailRow(
                     icon: Icons.person_outline,
                     label: 'Instructor / Teacher',
-                    value: currentBatch.teacher.isNotEmpty ? currentBatch.teacher : 'Not assigned',
+                    value: currentBatch.teacher.isNotEmpty
+                        ? currentBatch.teacher
+                        : 'Not assigned',
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
                   ),
@@ -177,7 +196,9 @@ class BatchDetailsScreen extends ConsumerWidget {
                   _buildDetailRow(
                     icon: Icons.access_time_outlined,
                     label: 'Class Timing',
-                    value: currentBatch.time.isNotEmpty ? currentBatch.time : 'Timing not set',
+                    value: currentBatch.time.isNotEmpty
+                        ? currentBatch.time
+                        : 'Timing not set',
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
                   ),
@@ -185,7 +206,9 @@ class BatchDetailsScreen extends ConsumerWidget {
                   _buildDetailRow(
                     icon: Icons.meeting_room_outlined,
                     label: 'Room / Hall',
-                    value: currentBatch.room.isNotEmpty ? currentBatch.room : 'Room not set',
+                    value: currentBatch.room.isNotEmpty
+                        ? currentBatch.room
+                        : 'Room not set',
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
                   ),
@@ -208,7 +231,9 @@ class BatchDetailsScreen extends ConsumerWidget {
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
-                          color: pctInt >= 90 ? AppColors.warning : AppColors.accent,
+                          color: pctInt >= 90
+                              ? AppColors.warning
+                              : AppColors.accent,
                         ),
                       ),
                     ],
@@ -219,7 +244,9 @@ class BatchDetailsScreen extends ConsumerWidget {
                     child: LinearProgressIndicator(
                       value: pct.clamp(0.0, 1.0),
                       minHeight: 8,
-                      backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+                      backgroundColor: isDark
+                          ? const Color(0xFF1E293B)
+                          : const Color(0xFFE2E8F0),
                       valueColor: AlwaysStoppedAnimation<Color>(
                         pctInt >= 90 ? AppColors.warning : AppColors.accent,
                       ),
@@ -263,11 +290,15 @@ class BatchDetailsScreen extends ConsumerWidget {
                 side: BorderSide(color: borderColor),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+                padding: const EdgeInsets.symmetric(
+                  vertical: 24,
+                  horizontal: 16,
+                ),
                 child: EmptyView(
                   icon: Icons.people_outline,
                   title: 'No Students in this Batch',
-                  subtitle: 'Enroll students into ${currentBatch.name} to track attendance and fees.',
+                  subtitle:
+                      'Enroll students into ${currentBatch.name} to track attendance and fees.',
                   actionLabel: 'Enroll Student',
                   onAction: () => StudentFormSheet.show(context),
                 ),
@@ -276,7 +307,13 @@ class BatchDetailsScreen extends ConsumerWidget {
           else
             ...enrolledStudents.map((s) {
               final initials = s.name.isNotEmpty
-                  ? s.name.trim().split(' ').map((p) => p.isNotEmpty ? p[0] : '').take(2).join().toUpperCase()
+                  ? s.name
+                        .trim()
+                        .split(' ')
+                        .map((p) => p.isNotEmpty ? p[0] : '')
+                        .take(2)
+                        .join()
+                        .toUpperCase()
                   : 'S';
 
               return Card(
@@ -287,10 +324,15 @@ class BatchDetailsScreen extends ConsumerWidget {
                   side: BorderSide(color: borderColor),
                 ),
                 child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
                   leading: CircleAvatar(
                     radius: 20,
-                    backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF),
+                    backgroundColor: isDark
+                        ? const Color(0xFF1E293B)
+                        : const Color(0xFFEFF6FF),
                     child: Text(
                       initials,
                       style: const TextStyle(
@@ -314,7 +356,10 @@ class BatchDetailsScreen extends ConsumerWidget {
                   ),
                   trailing: s.feeDue > 0
                       ? Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
                             color: AppColors.warning.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(6),
@@ -329,7 +374,10 @@ class BatchDetailsScreen extends ConsumerWidget {
                           ),
                         )
                       : Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
                             color: AppColors.success.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(6),
@@ -363,13 +411,7 @@ class BatchDetailsScreen extends ConsumerWidget {
       children: [
         Icon(icon, size: 18, color: textSecondary),
         const SizedBox(width: 10),
-        Text(
-          '$label: ',
-          style: TextStyle(
-            fontSize: 13,
-            color: textSecondary,
-          ),
-        ),
+        Text('$label: ', style: TextStyle(fontSize: 13, color: textSecondary)),
         Expanded(
           child: Text(
             value,

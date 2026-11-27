@@ -51,7 +51,6 @@ class FirebaseService {
         'email': email.trim(),
         'phone': phone?.trim() ?? '',
         'createdAt': FieldValue.serverTimestamp(),
-        'planTier': 'core99',
       }).timeout(const Duration(seconds: 12));
     } catch (e) {
       AppLogger.info('Firestore profile document write skipped: $e');

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../core/subscription/subscription_model.dart';
 import '../core/subscription/subscription_checkout_helper.dart';
 import '../core/subscription/subscription_service.dart';
 import '../core/subscription/subscription_provider.dart';
@@ -17,18 +18,20 @@ class PricingTierModal extends ConsumerStatefulWidget {
 }
 
 class _PricingTierModalState extends ConsumerState<PricingTierModal> {
-  late PlanTier _selectedPlan;
+  String? _selectedPlanId;
   bool _isAnnual = true;
 
   late final SubscriptionCheckoutController _checkoutController;
-  List<Map<String, dynamic>> _dynamicPlans = [];
+  List<DynamicPlanInfo> _dynamicPlans = [];
+  bool _loadingPlans = false;
 
   @override
   void initState() {
     super.initState();
-    _selectedPlan = widget.state.activePlan == PlanTier.free
-        ? PlanTier.core99
-        : widget.state.activePlan;
+    final sub = ref.read(subscriptionProvider);
+    if (sub.effectivePlanId.isNotEmpty) {
+      _selectedPlanId = sub.effectivePlanId;
+    }
     _checkoutController = SubscriptionCheckoutController(
       onLoadingChanged: ({bool? isPaymentLoading, bool? isTrialLoading}) {
         if (!mounted) return;
@@ -39,62 +42,37 @@ class _PricingTierModalState extends ConsumerState<PricingTierModal> {
       },
       onPaymentVerifiedSuccess: (planTitle, paymentId, licenseKey) {
         if (mounted) {
-          _showSuccessDialog(paymentId, licenseKey);
+          _showSuccessDialog(planTitle, paymentId, licenseKey);
         }
       },
     )..init();
-    if (SubscriptionService.instance.cachedPlans.isNotEmpty) {
-      _dynamicPlans = SubscriptionService.instance.cachedPlans;
+    if (SubscriptionService.instance.cachedDynamicPlans.isNotEmpty) {
+      _dynamicPlans = SubscriptionService.instance.cachedDynamicPlans
+          .where((p) => p.isActive && !p.archived)
+          .toList()
+        ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+      if (_selectedPlanId == null && _dynamicPlans.isNotEmpty) {
+        _selectedPlanId = _dynamicPlans.first.id;
+      }
     }
     _loadDynamicPlans();
   }
 
   void _loadDynamicPlans() async {
-    final plans = await SubscriptionService.instance.fetchPlans();
-    if (mounted && plans.isNotEmpty) {
+    setState(() => _loadingPlans = _dynamicPlans.isEmpty);
+    final plans = (await SubscriptionService.instance.fetchDynamicPlans())
+        .where((p) => p.isActive && !p.archived)
+        .toList()
+      ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+    if (mounted) {
       setState(() {
-        _dynamicPlans = plans;
+        _loadingPlans = false;
+        if (plans.isNotEmpty) {
+          _dynamicPlans = plans;
+          _selectedPlanId ??= plans.first.id;
+        }
       });
     }
-  }
-
-  Map<String, dynamic> _getPlanData(PlanTier tier) {
-    final planId = (tier == PlanTier.smart199 || tier == PlanTier.smart299) ? 'smart199' : 'core99';
-    return _dynamicPlans.firstWhere((element) => element['id'] == planId, orElse: () => {});
-  }
-
-  String _getPlanTitle(PlanTier tier) {
-    final p = _getPlanData(tier);
-    final name = p['name'] as String?;
-    if (name != null && name.trim().isNotEmpty) return name.trim();
-    return (tier == PlanTier.smart199 || tier == PlanTier.smart299) ? 'Smart Plan' : 'Core Plan';
-  }
-
-  int _getMonthlyPrice(PlanTier tier) {
-    final p = _getPlanData(tier);
-    return (p['priceINR'] as num?)?.toInt() ?? (tier == PlanTier.core99 ? 99 : 199);
-  }
-
-  int _getAnnualPrice(PlanTier tier) {
-    final p = _getPlanData(tier);
-    return (p['annualPriceINR'] as num?)?.toInt() ?? (tier == PlanTier.core99 ? 948 : 1908);
-  }
-
-  List<String> _getPlanFeatures(PlanTier tier, List<String> fallback) {
-    final p = _getPlanData(tier);
-    final raw = p['features'];
-    if (raw is List && raw.isNotEmpty) {
-      return raw.map((e) => e.toString()).toList();
-    }
-    return fallback;
-  }
-
-  String _formatAnnualPerMonthPrice(int annualPrice) {
-    final perMonth = annualPrice / 12.0;
-    if (perMonth >= 1.0) {
-      return '₹${perMonth.round()} /mo';
-    }
-    return '₹$annualPrice /yr';
   }
 
   bool _isTrialLoading = false;
@@ -109,8 +87,7 @@ class _PricingTierModalState extends ConsumerState<PricingTierModal> {
     );
   }
 
-  void _showSuccessDialog(String paymentId, String licenseKey) {
-    final planTitle = _getPlanTitle(_selectedPlan);
+  void _showSuccessDialog(String planTitle, String paymentId, String licenseKey) {
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -189,12 +166,17 @@ class _PricingTierModalState extends ConsumerState<PricingTierModal> {
   Widget build(BuildContext context) {
     final isDark = widget.state.isDarkMode;
     final currentSub = ref.watch(subscriptionProvider);
-    final isCurrentActivePlan = currentSub.isValid && !currentSub.isTrial &&
-        (((_selectedPlan == PlanTier.smart199 || _selectedPlan == PlanTier.smart299) &&
-          (widget.state.activePlan == PlanTier.smart199 || widget.state.activePlan == PlanTier.smart299)) ||
-         (_selectedPlan == PlanTier.core99 && widget.state.activePlan == PlanTier.core99));
+    final selectedPlan = _dynamicPlans.cast<DynamicPlanInfo?>().firstWhere(
+      (p) => p?.id.toLowerCase() == (_selectedPlanId ?? '').toLowerCase(),
+      orElse: () => _dynamicPlans.isNotEmpty ? _dynamicPlans.first : null,
+    );
 
-    final selectedPlanTitle = _getPlanTitle(_selectedPlan);
+    final isCurrentActivePlan = currentSub.isValid &&
+        !currentSub.isTrial &&
+        selectedPlan != null &&
+        currentSub.effectivePlanId.toLowerCase() == selectedPlan.id.toLowerCase();
+
+    final selectedPlanTitle = selectedPlan?.name ?? 'Subscription Plan';
 
     return Center(
       child: ConstrainedBox(
@@ -303,7 +285,7 @@ class _PricingTierModalState extends ConsumerState<PricingTierModal> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Annual billing saves 20%',
+                                'Annual billing savings',
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
@@ -327,57 +309,56 @@ class _PricingTierModalState extends ConsumerState<PricingTierModal> {
 
                       const SizedBox(height: 18),
 
-                      Builder(
-                        builder: (context) {
-                          final coreTitle = _getPlanTitle(PlanTier.core99);
-                          final coreMonthly = _getMonthlyPrice(PlanTier.core99);
-                          final coreAnnual = _getAnnualPrice(PlanTier.core99);
+                      if (_loadingPlans && _dynamicPlans.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 32),
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      else if (_dynamicPlans.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 24),
+                          child: Text(
+                            'Plans are currently unavailable offline. Connect to the internet to view available plans.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                            ),
+                          ),
+                        )
+                      else
+                        Column(
+                          children: _dynamicPlans.asMap().entries.map((entry) {
+                            final idx = entry.key;
+                            final plan = entry.value;
+                            final highlightColor = idx % 2 == 0
+                                ? AppColors.core99
+                                : AppColors.smart199;
+                            final priceStr = _isAnnual
+                                ? plan.formattedAnnualMonthlyEquivalent
+                                : '${plan.formattedBasePrice} /${plan.durationDays}d';
+                            final billingNote = _isAnnual
+                                ? 'Billed annually (${plan.formattedAnnualPrice}/yr)'
+                                : 'Per ${plan.durationDays}-day cycle';
+                            final badgeText = plan.badgeText.isNotEmpty
+                                ? plan.badgeText
+                                : (plan.isTrialDefault ? 'RECOMMENDED' : 'PLAN');
 
-                          final smartTitle = _getPlanTitle(PlanTier.smart199);
-                          final smartMonthly = _getMonthlyPrice(PlanTier.smart199);
-                          final smartAnnual = _getAnnualPrice(PlanTier.smart199);
-
-                          return Column(
-                            children: [
-                              _buildTierCard(
-                                tier: PlanTier.core99,
-                                title: coreTitle,
-                                price: _isAnnual ? _formatAnnualPerMonthPrice(coreAnnual) : '₹$coreMonthly /mo',
-                                billingNote: _isAnnual ? 'Billed annually (₹$coreAnnual/yr)' : 'Monthly flex',
-                                badgeText: 'STARTER',
-                                highlightColor: AppColors.core99,
-                                features: _getPlanFeatures(PlanTier.core99, const [
-                                  'Up to 150 Students',
-                                  'Up to 10 Batches',
-                                  'Up to 5 Staff Members',
-                                  'Attendance & Fee Tracking',
-                                  'Cloud Sync & Multi-Device Access',
-                                  'Basic PDF Receipts',
-                                ]),
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 14),
+                              child: _buildTierCard(
+                                planId: plan.id,
+                                title: plan.name,
+                                price: priceStr,
+                                billingNote: billingNote,
+                                badgeText: badgeText,
+                                highlightColor: highlightColor,
+                                features: plan.features,
+                                isSelected: selectedPlan?.id == plan.id,
                                 isDark: isDark,
                               ),
-                              const SizedBox(height: 14),
-                              _buildTierCard(
-                                tier: PlanTier.smart199,
-                                title: smartTitle,
-                                price: _isAnnual ? _formatAnnualPerMonthPrice(smartAnnual) : '₹$smartMonthly /mo',
-                                billingNote: _isAnnual ? 'Billed annually (₹$smartAnnual/yr)' : 'Monthly flex',
-                                badgeText: 'Most popular',
-                                highlightColor: AppColors.smart199,
-                                features: _getPlanFeatures(PlanTier.smart199, const [
-                                  'Unlimited Students, Batches & Staff',
-                                  'Full Academics Hub (Homework & Tests)',
-                                  'Study Materials & Lesson Plans',
-                                  'Automated WhatsApp Reports & Queue',
-                                  'Graphical Performance PDF Reports',
-                                  'Student ID Cards & Merit Certificates',
-                                ]),
-                                isDark: isDark,
-                              ),
-                            ],
-                          );
-                        },
-                      ),
+                            );
+                          }).toList(),
+                        ),
 
                       const SizedBox(height: 16),
                     ],
@@ -426,26 +407,20 @@ class _PricingTierModalState extends ConsumerState<PricingTierModal> {
                         expand: true,
                         borderRadius: 16,
                         solidColor: isCurrentActivePlan ? const Color(0xFF16A34A) : null,
-                        onPressed: (isCurrentActivePlan || _isPaymentLoading)
+                        onPressed: (selectedPlan == null || isCurrentActivePlan || _isPaymentLoading)
                             ? null
                             : () {
-                                final isSmart = _selectedPlan == PlanTier.smart199 ||
-                                    _selectedPlan == PlanTier.smart299;
-                                final amountINR = _isAnnual
-                                    ? (isSmart
-                                        ? _getAnnualPrice(PlanTier.smart199)
-                                        : _getAnnualPrice(PlanTier.core99))
-                                    : (isSmart
-                                        ? _getMonthlyPrice(PlanTier.smart199)
-                                        : _getMonthlyPrice(PlanTier.core99));
+                                final plan = selectedPlan;
+                                final amount = _isAnnual ? plan.annualPrice : plan.price;
                                 _checkoutController.initiateCheckout(
                                   context,
                                   widget.state,
                                   ref,
-                                  plan: _selectedPlan,
-                                  planTitle: selectedPlanTitle,
+                                  planId: plan.id,
+                                  planTitle: plan.name,
                                   isAnnual: _isAnnual,
-                                  amountINR: amountINR,
+                                  amount: amount,
+                                  currency: plan.currency,
                                 );
                               },
                         child: Row(
@@ -458,11 +433,13 @@ class _PricingTierModalState extends ConsumerState<PricingTierModal> {
                             const SizedBox(width: 8),
                             Flexible(
                               child: Text(
-                                isCurrentActivePlan
-                                    ? 'Current Active Plan'
-                                    : (currentSub.isExpired
-                                        ? 'Renew ($selectedPlanTitle)'
-                                        : 'Subscribe ($selectedPlanTitle)'),
+                                selectedPlan == null
+                                    ? 'Loading Plans...'
+                                    : (isCurrentActivePlan
+                                        ? 'Current Active Plan'
+                                        : (currentSub.isExpired
+                                            ? 'Renew ($selectedPlanTitle)'
+                                            : 'Subscribe ($selectedPlanTitle)')),
                                 style: const TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w800,
@@ -493,21 +470,20 @@ class _PricingTierModalState extends ConsumerState<PricingTierModal> {
   }
 
   Widget _buildTierCard({
-    required PlanTier tier,
+    required String planId,
     required String title,
     required String price,
     required String billingNote,
     required String badgeText,
     required Color highlightColor,
     required List<String> features,
+    required bool isSelected,
     required bool isDark,
   }) {
-    final isSelected = _selectedPlan == tier;
-
     return GestureDetector(
       onTap: () {
         setState(() {
-          _selectedPlan = tier;
+          _selectedPlanId = planId;
         });
       },
       child: AnimatedContainer(
@@ -567,14 +543,17 @@ class _PricingTierModalState extends ConsumerState<PricingTierModal> {
               crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic,
               children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                Expanded(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                    ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 Text(
                   price,
                   style: const TextStyle(

@@ -10,6 +10,7 @@ import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
 import '../../../services/pdf_service.dart';
+import '../../../core/subscription/subscription_model.dart';
 import '../../../core/subscription/subscription_feature_guard.dart';
 
 /// Clean Material 3 Reports & Analytics Screen.
@@ -124,20 +125,27 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     required String title,
     required String csvContent,
   }) async {
-    try {
-      await Clipboard.setData(ClipboardData(text: csvContent));
-      if (mounted) {
-        await AppDialogs.showSuccess(
-          context,
-          '$title copied to clipboard.',
-          title: 'CSV Copied',
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        await AppDialogs.showError(context, 'Failed to copy CSV: $e');
-      }
-    }
+    SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.reports,
+      () async {
+        try {
+          await Clipboard.setData(ClipboardData(text: csvContent));
+          if (mounted) {
+            await AppDialogs.showSuccess(
+              context,
+              '$title copied to clipboard.',
+              title: 'CSV Copied',
+            );
+          }
+        } catch (e) {
+          if (mounted) {
+            await AppDialogs.showError(context, 'Failed to copy CSV: $e');
+          }
+        }
+      },
+    );
   }
 
   @override

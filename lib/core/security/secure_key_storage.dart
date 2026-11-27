@@ -1,0 +1,147 @@
+import 'dart:io';
+import 'dart:math';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
+import 'package:crypto/crypto.dart';
+import 'data_cipher.dart';
+
+/// Platform-appropriate secure key storage used to protect cached license keys
+/// and offline entitlement payloads without storing secrets in plain SharedPreferences.
+/// - Android: backed by AndroidKeyStore hardware/OS keystore via MethodChannel.
+/// - Desktop (Windows/Linux/macOS): encrypted private keystore file in Application Support dir.
+/// - Web / Test harness fallback: deterministic scoped process store + in-memory override.
+class SecureKeyStorage {
+  SecureKeyStorage._internal();
+  static final SecureKeyStorage instance = SecureKeyStorage._internal();
+
+  static const MethodChannel _channel = MethodChannel(
+    'com.ryubreed.academia/secure_storage',
+  );
+  static const String _masterKeyName = 'ryubreed_license_vault_key_v1';
+
+  final Map<String, String> _memoryStore = {};
+  bool _useMemoryOnlyForTesting = false;
+
+  @visibleForTesting
+  void enableTestingMode([bool enabled = true]) {
+    _useMemoryOnlyForTesting = enabled;
+    if (!enabled) _memoryStore.clear();
+  }
+
+  Future<String> getOrCreateVaultMasterKey() async {
+    final existing = await readSecret(_masterKeyName);
+    if (existing != null && existing.length >= 32) {
+      return existing;
+    }
+    final random = Random.secure();
+    final bytes = List<int>.generate(32, (_) => random.nextInt(256));
+    final generated = base64UrlEncode(bytes);
+    await writeSecret(_masterKeyName, generated);
+    return generated;
+  }
+
+  Future<String?> readSecret(String key) async {
+    if (_useMemoryOnlyForTesting) {
+      return _memoryStore[key];
+    }
+
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        final val = await _channel.invokeMethod<String>('read', {'key': key});
+        if (val != null) return val;
+      } on MissingPluginException {
+        // Running inside widget/unit test without Android host
+      } catch (_) {}
+    }
+
+    if (!kIsWeb) {
+      try {
+        final file = await _resolveDesktopKeyFile();
+        if (file != null && await file.exists()) {
+          final encrypted = await file.readAsString();
+          final decrypted = DataCipher.decrypt(
+            encrypted,
+            password: _deriveHostKey(),
+          );
+          if (decrypted != null) {
+            final map = jsonDecode(decrypted) as Map<String, dynamic>;
+            return map[key] as String?;
+          }
+        }
+      } on MissingPluginException {
+        // path_provider unavailable in unit test environment
+      } catch (_) {}
+    }
+
+    return _memoryStore[key];
+  }
+
+  Future<void> writeSecret(String key, String value) async {
+    _memoryStore[key] = value;
+    if (_useMemoryOnlyForTesting) return;
+
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await _channel.invokeMethod('write', {'key': key, 'value': value});
+        return;
+      } on MissingPluginException {
+        // Test environment
+      } catch (_) {}
+    }
+
+    if (!kIsWeb) {
+      try {
+        final file = await _resolveDesktopKeyFile();
+        if (file != null) {
+          Map<String, dynamic> map = {};
+          if (await file.exists()) {
+            final existing = await file.readAsString();
+            final dec = DataCipher.decrypt(
+              existing,
+              password: _deriveHostKey(),
+            );
+            if (dec != null) {
+              map = Map<String, dynamic>.from(jsonDecode(dec) as Map);
+            }
+          }
+          map[key] = value;
+          final enc = DataCipher.encrypt(
+            jsonEncode(map),
+            password: _deriveHostKey(),
+          );
+          if (enc != null) {
+            await file.parent.create(recursive: true);
+            await file.writeAsString(enc, flush: true);
+          }
+        }
+      } on MissingPluginException {
+        // Test environment
+      } catch (_) {}
+    }
+  }
+
+  Future<void> deleteSecret(String key) async {
+    _memoryStore.remove(key);
+    if (_useMemoryOnlyForTesting) return;
+
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await _channel.invokeMethod('delete', {'key': key});
+      } catch (_) {}
+    }
+  }
+
+  Future<File?> _resolveDesktopKeyFile() async {
+    final dir = await getApplicationSupportDirectory();
+    return File(p.join(dir.path, '.ryubreed_keystore.dat'));
+  }
+
+  String _deriveHostKey() {
+    final hostMaterial =
+        '${Platform.operatingSystem}:${Platform.localHostname}:ryubreed_ks_v1';
+    return sha256.convert(utf8.encode(hostMaterial)).toString();
+  }
+}

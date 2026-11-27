@@ -4,6 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:responsive_framework/responsive_framework.dart';
 import 'package:ryubreedacedemia/app/navigation/app_shell.dart';
 import 'package:ryubreedacedemia/app/navigation/floating_bottom_nav_bar.dart';
+import 'package:ryubreedacedemia/core/subscription/subscription_model.dart';
+import 'package:ryubreedacedemia/core/subscription/subscription_provider.dart';
+import 'package:ryubreedacedemia/core/subscription/subscription_service.dart';
 import 'package:ryubreedacedemia/core/ui/empty_view.dart';
 import 'package:ryubreedacedemia/core/ui/error_view.dart';
 import 'package:ryubreedacedemia/core/ui/loading_view.dart';
@@ -16,6 +19,18 @@ import 'package:ryubreedacedemia/providers/batches_provider.dart';
 import 'package:ryubreedacedemia/providers/students_provider.dart';
 import 'package:ryubreedacedemia/state/app_state.dart';
 import 'package:ryubreedacedemia/theme/app_theme.dart';
+
+class _ActiveTestSubscriptionNotifier extends SubscriptionNotifier {
+  _ActiveTestSubscriptionNotifier() : super() {
+    state = SubscriptionModel(
+      instituteId: 'test_inst',
+      planId: 'smart199',
+      plan: PlanTier.smart199,
+      status: 'active',
+      validUntil: DateTime.now().toUtc().add(const Duration(days: 30)),
+    );
+  }
+}
 
 class FakeBatchesNotifier extends BatchesNotifier {
   final List<BatchModel> initialBatches;
@@ -397,6 +412,8 @@ void main() {
               totalFeeDueProvider.overrideWith((ref) => 2000.0),
               studentsProvider.overrideWith(() => FakeStudentsNotifier([])),
               batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+              screenEntitlementProvider(AppScreenKey.reports).overrideWithValue(AccessMode.full),
+              subscriptionProvider.overrideWith((ref) => _ActiveTestSubscriptionNotifier()),
             ],
             child: MaterialApp(
               theme: AppTheme.lightTheme,
@@ -496,6 +513,8 @@ void main() {
               totalFeeDueProvider.overrideWith((ref) => 3000.0),
               studentsProvider.overrideWith(() => FakeStudentsNotifier([])),
               batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+              screenEntitlementProvider(AppScreenKey.reports).overrideWithValue(AccessMode.full),
+              subscriptionProvider.overrideWith((ref) => _ActiveTestSubscriptionNotifier()),
             ],
             child: MaterialApp(
               theme: AppTheme.lightTheme,

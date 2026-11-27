@@ -54,6 +54,18 @@ class _StubSubscriptionNotifier extends SubscriptionNotifier {
   }
 }
 
+class _ActiveTestSubscriptionNotifier extends SubscriptionNotifier {
+  _ActiveTestSubscriptionNotifier() : super() {
+    state = SubscriptionModel(
+      instituteId: 'test_inst',
+      planId: 'smart199',
+      plan: PlanTier.smart199,
+      status: 'active',
+      validUntil: DateTime.now().toUtc().add(const Duration(days: 30)),
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
@@ -967,6 +979,8 @@ void main() {
               studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
               batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
               noticesProvider.overrideWith(() => _EmptyNoticesNotifier()),
+              screenEntitlementProvider(AppScreenKey.notices).overrideWithValue(AccessMode.full),
+              subscriptionProvider.overrideWith((ref) => _ActiveTestSubscriptionNotifier()),
             ],
             child: MaterialApp(
               theme: AppTheme.lightTheme,

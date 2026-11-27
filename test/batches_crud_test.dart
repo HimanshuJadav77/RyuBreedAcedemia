@@ -10,6 +10,8 @@ import 'package:ryubreedacedemia/features/batches/presentation/batch_details_scr
 import 'package:ryubreedacedemia/features/batches/presentation/batch_form_sheet.dart';
 import 'package:ryubreedacedemia/core/ui/empty_view.dart';
 import 'package:ryubreedacedemia/theme/app_theme.dart';
+import 'package:ryubreedacedemia/core/subscription/subscription_model.dart';
+import 'package:ryubreedacedemia/core/subscription/subscription_provider.dart';
 
 class FakeBatchesNotifier extends BatchesNotifier {
   final List<BatchModel> initialBatches;
@@ -292,6 +294,7 @@ void main() {
       ProviderScope(
         overrides: [
           batchesProvider.overrideWith(() => mockNotifier),
+          screenEntitlementProvider(AppScreenKey.batches).overrideWithValue(AccessMode.full),
         ],
         child: MaterialApp(
           theme: AppTheme.lightTheme,
