@@ -10,7 +10,9 @@ import '../../../core/ui/error_view.dart';
 import '../../../core/ui/gradient_button.dart';
 import 'staff_form_sheet.dart';
 import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_feature_guard.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
+import '../../../core/subscription/subscription_model.dart';
 
 /// Clean Material 3 Staff Management Screen.
 /// Google Classroom simplicity: Faculty & staff directory, role badges, assigned batches, and plan quota indicator.
@@ -27,19 +29,26 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
   String _selectedRoleFilter = 'all'; // 'all', 'teacher', 'admin', 'accountant'
 
   void _openAddStaff(BuildContext context) {
-    final sub = ref.read(subscriptionProvider);
-    final staffCount = ref.read(staffProvider).valueOrNull?.length ?? 0;
-    if (!sub.canAddStaff(staffCount)) {
-      SubscriptionGuardModal.show(
-        context,
-        FeatureKey.cloudSync,
-        customMessage: sub.isValid
-            ? 'Your current plan (${sub.plan.title}) allows up to ${sub.maxStaff} staff members. Upgrade to add more staff.'
-            : 'Your subscription or trial has expired. Subscribe to add new staff members.',
-      );
-      return;
-    }
-    StaffFormSheet.show(context);
+    SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.staff,
+      () {
+        final sub = ref.read(subscriptionProvider);
+        final staffCount = ref.read(staffProvider).valueOrNull?.length ?? 0;
+        if (!sub.canAddStaff(staffCount)) {
+          SubscriptionGuardModal.showForQuota(
+            context,
+            'staff',
+            customMessage: sub.isValid
+                ? 'Your current plan (${sub.resolveDisplayTitle()}) allows up to ${sub.maxStaff} staff members. Upgrade to add more staff.'
+                : 'Your subscription or trial has expired. Subscribe to add new staff members.',
+          );
+          return;
+        }
+        StaffFormSheet.show(context);
+      },
+    );
   }
 
   @override
@@ -61,6 +70,14 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
     required String name,
     required VoidCallback onConfirm,
   }) async {
+    if (!SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.staff,
+      () {},
+    )) {
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -98,11 +115,13 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
     final batchesAsync = ref.watch(batchesProvider);
     final batchNameMap = {for (final b in (batchesAsync.value ?? <BatchModel>[])) b.id: b.name};
 
-    final maxStaffAllowed = appState.maxStaff;
-    final planTitle = appState.activePlan.title;
+    final sub = ref.watch(subscriptionProvider);
+    final maxStaffAllowed = sub.maxStaff;
+    final planTitle = sub.resolveDisplayTitle();
 
     final staffCount = staffAsync.value?.length ?? 0;
-    final isLimitReached = staffCount >= maxStaffAllowed;
+    final isLimitReached =
+        !sub.effectiveQuotas.isStaffUnlimited && staffCount >= maxStaffAllowed;
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -145,9 +164,9 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                           style: TextStyle(fontSize: 11, color: AppColors.error, fontWeight: FontWeight.w600),
                         ),
                       )
-                    else if (appState.isFreeTier)
+                    else if (!sub.isValid)
                       Text(
-                        'Core Plan unlocks 5 staff',
+                        'Subscribe to unlock staff management',
                         style: TextStyle(fontSize: 11, color: AppColors.accent, fontWeight: FontWeight.w500),
                       ),
                   ],

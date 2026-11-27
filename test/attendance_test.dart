@@ -195,6 +195,7 @@ void main() {
           batchesProvider.overrideWith(() => FakeBatchesNotifier([batch])),
           studentsProvider.overrideWith(() => FakeStudentsNotifier([student])),
           attendanceRecordsProvider.overrideWith(() => fakeAttendance),
+          screenEntitlementProvider(AppScreenKey.attendance).overrideWithValue(AccessMode.full),
         ],
         child: MaterialApp(
           theme: AppTheme.lightTheme,

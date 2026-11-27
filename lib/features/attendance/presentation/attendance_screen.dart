@@ -71,6 +71,14 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     StudentModel student,
     String newStatus,
   ) async {
+    if (!SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.attendance,
+      () {},
+    )) {
+      return;
+    }
     setState(() {
       _attendanceMap[student.id] = newStatus;
     });

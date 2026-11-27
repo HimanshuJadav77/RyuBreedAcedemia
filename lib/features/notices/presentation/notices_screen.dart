@@ -6,6 +6,8 @@ import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
 import '../../../core/ui/gradient_button.dart';
+import '../../../core/subscription/subscription_feature_guard.dart';
+import '../../../core/subscription/subscription_model.dart';
 import 'notice_form_sheet.dart';
 
 /// Clean Material 3 Notices & Circulars Screen.
@@ -41,6 +43,14 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
     required String title,
     required VoidCallback onConfirm,
   }) async {
+    if (!SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.notices,
+      () {},
+    )) {
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -435,7 +445,12 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
       ),
       floatingActionButton: AppGradientFab(
         heroTag: null,
-        onPressed: () => NoticeFormSheet.show(context),
+        onPressed: () => SubscriptionFeatureGuard.protectScreen(
+          context,
+          ref,
+          AppScreenKey.notices,
+          () => NoticeFormSheet.show(context),
+        ),
         icon: const Icon(Icons.add),
         label: const Text('Broadcast'),
       ),

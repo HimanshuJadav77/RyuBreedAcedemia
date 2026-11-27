@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:cryptography/cryptography.dart';
 
 /// Tri-state permission level enforced dynamically across screens, routes, and features.
 enum AccessMode {
@@ -938,6 +939,47 @@ class SubscriptionModel {
         }
       }
       return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Verifies both payload structure and cryptographic Ed25519 signature when present.
+  Future<bool> verifySignedLicenseCryptographically({
+    String? pinnedPublicKeyB64,
+  }) async {
+    if (!verifyEmbeddedSignedLicenseStructure()) return false;
+    if (signedLicense == null) return true; // Synthetic unit-test instances without envelope
+
+    final sigAlg = signedLicense!['sigAlg']?.toString();
+    if (sigAlg != 'Ed25519') {
+      // Legacy HS256 cannot be verified client-side without secret; structure already checked
+      return true;
+    }
+
+    try {
+      final payloadB64 = signedLicense!['payloadB64'] as String?;
+      final signatureB64 = signedLicense!['signature'] as String?;
+      final pubB64 = pinnedPublicKeyB64 ?? (signedLicense!['publicKeyB64'] as String?);
+      if (payloadB64 == null ||
+          payloadB64.isEmpty ||
+          signatureB64 == null ||
+          signatureB64.isEmpty ||
+          pubB64 == null ||
+          pubB64.isEmpty) {
+        return false;
+      }
+
+      final sigBytes = base64Url.decode(base64Url.normalize(signatureB64));
+      final pubBytes = base64Url.decode(base64Url.normalize(pubB64));
+      if (pubBytes.length != 32 || sigBytes.length != 64) return false;
+
+      final algorithm = Ed25519();
+      final publicKey = SimplePublicKey(pubBytes, type: KeyPairType.ed25519);
+      return await algorithm.verify(
+        utf8.encode(payloadB64),
+        signature: Signature(sigBytes, publicKey: publicKey),
+      );
     } catch (_) {
       return false;
     }

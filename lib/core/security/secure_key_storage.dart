@@ -6,13 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:crypto/crypto.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'data_cipher.dart';
 
 /// Platform-appropriate secure key storage used to protect cached license keys
 /// and offline entitlement payloads without storing secrets in plain SharedPreferences.
 /// - Android: backed by AndroidKeyStore hardware/OS keystore via MethodChannel.
 /// - Desktop (Windows/Linux/macOS): encrypted private keystore file in Application Support dir.
-/// - Web / Test harness fallback: deterministic scoped process store + in-memory override.
+/// - Web: encrypted vault stored via SharedPreferences (`window.localStorage`) using DataCipher.
 class SecureKeyStorage {
   SecureKeyStorage._internal();
   static final SecureKeyStorage instance = SecureKeyStorage._internal();
@@ -21,6 +22,7 @@ class SecureKeyStorage {
     'com.ryubreed.academia/secure_storage',
   );
   static const String _masterKeyName = 'ryubreed_license_vault_key_v1';
+  static const String _webPrefix = 'ryu_sec_v1_';
 
   final Map<String, String> _memoryStore = {};
   bool _useMemoryOnlyForTesting = false;
@@ -76,6 +78,20 @@ class SecureKeyStorage {
       } catch (_) {}
     }
 
+    if (kIsWeb) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final enc = prefs.getString('$_webPrefix$key');
+        if (enc != null && enc.isNotEmpty) {
+          final dec = DataCipher.decrypt(enc, password: _deriveHostKey());
+          if (dec != null) {
+            _memoryStore[key] = dec;
+            return dec;
+          }
+        }
+      } catch (_) {}
+    }
+
     return _memoryStore[key];
   }
 
@@ -121,6 +137,16 @@ class SecureKeyStorage {
         // Test environment
       } catch (_) {}
     }
+
+    if (kIsWeb) {
+      try {
+        final enc = DataCipher.encrypt(value, password: _deriveHostKey());
+        if (enc != null) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('$_webPrefix$key', enc);
+        }
+      } catch (_) {}
+    }
   }
 
   Future<void> deleteSecret(String key) async {
@@ -132,6 +158,13 @@ class SecureKeyStorage {
         await _channel.invokeMethod('delete', {'key': key});
       } catch (_) {}
     }
+
+    if (kIsWeb) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('$_webPrefix$key');
+      } catch (_) {}
+    }
   }
 
   Future<File?> _resolveDesktopKeyFile() async {
@@ -140,8 +173,9 @@ class SecureKeyStorage {
   }
 
   String _deriveHostKey() {
-    final hostMaterial =
-        '${Platform.operatingSystem}:${Platform.localHostname}:ryubreed_ks_v1';
+    final hostMaterial = kIsWeb
+        ? 'web:ryubreed_browser_vault:ryubreed_ks_v1'
+        : '${Platform.operatingSystem}:${Platform.localHostname}:ryubreed_ks_v1';
     return sha256.convert(utf8.encode(hostMaterial)).toString();
   }
 }

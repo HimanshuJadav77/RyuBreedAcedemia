@@ -338,8 +338,8 @@ class SubscriptionService {
       }
 
       final model = SubscriptionModel.fromBackendJson(instituteId, parsed);
-      if (!model.verifyEmbeddedSignedLicenseStructure()) {
-        AppLogger.warning('Security alert: Signed license structure tampering detected');
+      if (!await model.verifySignedLicenseCryptographically()) {
+        AppLogger.warning('Security alert: Signed license cryptographic verification failed');
         return SubscriptionModel.expired(instituteId);
       }
 

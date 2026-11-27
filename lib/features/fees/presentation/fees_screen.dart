@@ -12,7 +12,9 @@ import '../../../core/ui/gradient_button.dart';
 import '../../../services/pdf_service.dart';
 import 'payment_collection_sheet.dart';
 import '../../../core/subscription/subscription_provider.dart';
+import '../../../core/subscription/subscription_feature_guard.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
+import '../../../core/subscription/subscription_model.dart';
 
 /// Clean Material 3 Fees Management Screen.
 /// Inspired by Google Classroom simplicity: Outstanding dues list, payment ledger, and instant PDF receipts.
@@ -83,7 +85,12 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
   }
 
   void _openCollectPayment(BuildContext context, StudentModel s) {
-    PaymentCollectionSheet.show(context, preselectedStudent: s);
+    SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.fees,
+      () => PaymentCollectionSheet.show(context, preselectedStudent: s),
+    );
   }
 
   @override

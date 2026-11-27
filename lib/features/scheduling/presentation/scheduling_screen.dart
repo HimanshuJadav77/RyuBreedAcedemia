@@ -7,6 +7,8 @@ import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
+import '../../../core/subscription/subscription_feature_guard.dart';
+import '../../../core/subscription/subscription_model.dart';
 import 'timetable_form_sheet.dart';
 import 'holiday_form_sheet.dart';
 
@@ -88,6 +90,14 @@ class _SchedulingScreenState extends ConsumerState<SchedulingScreen> with Single
   }
 
   Future<void> _confirmDeleteSlot(BuildContext context, TimetableSlotModel slot) async {
+    if (!SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.scheduling,
+      () {},
+    )) {
+      return;
+    }
     final confirmed = await AppDialogs.showConfirm(
       context,
       title: 'Remove Class Slot?',
@@ -109,6 +119,14 @@ class _SchedulingScreenState extends ConsumerState<SchedulingScreen> with Single
   }
 
   Future<void> _confirmDeleteHoliday(BuildContext context, String id, String name) async {
+    if (!SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.scheduling,
+      () {},
+    )) {
+      return;
+    }
     final confirmed = await AppDialogs.showConfirm(
       context,
       title: 'Remove Holiday?',
@@ -183,11 +201,18 @@ class _SchedulingScreenState extends ConsumerState<SchedulingScreen> with Single
       floatingActionButton: AppGradientFab(
         heroTag: null,
         onPressed: () {
-          if (_tabController.index == 0) {
-            TimetableFormSheet.show(context, initialDay: _selectedDay);
-          } else {
-            HolidayFormSheet.show(context);
-          }
+          SubscriptionFeatureGuard.protectScreen(
+            context,
+            ref,
+            AppScreenKey.scheduling,
+            () {
+              if (_tabController.index == 0) {
+                TimetableFormSheet.show(context, initialDay: _selectedDay);
+              } else {
+                HolidayFormSheet.show(context);
+              }
+            },
+          );
         },
         icon: Icon(_tabController.index == 0 ? Icons.add_alarm_outlined : Icons.add_circle_outline),
         label: Text(_tabController.index == 0 ? '+ Add Class' : '+ Add Holiday'),
