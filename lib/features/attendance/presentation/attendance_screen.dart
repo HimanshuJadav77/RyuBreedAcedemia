@@ -12,6 +12,8 @@ import '../../../core/ui/app_dialogs.dart';
 import '../../batches/presentation/batch_form_sheet.dart';
 import '../../students/presentation/student_form_sheet.dart';
 import 'absence_notification_sheet.dart';
+import '../../../core/subscription/subscription_feature_guard.dart';
+import '../../../core/subscription/subscription_model.dart';
 
 /// Clean Material 3 Attendance Marking and Daily Register Screen.
 /// Inspired by Google Classroom simplicity and ease of use.
@@ -109,6 +111,14 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
   }
 
   Future<void> _markAllPresent(List<StudentModel> batchStudents) async {
+    if (!SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.attendance,
+      () {},
+    )) {
+      return;
+    }
     if (batchStudents.isEmpty) return;
 
     final hasNonPresent = batchStudents.any((s) => (_attendanceMap[s.id] ?? 'Present') != 'Present');

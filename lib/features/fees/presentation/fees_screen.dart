@@ -49,7 +49,7 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
       SubscriptionGuardModal.show(
         context,
         FeatureKey.pdfReceipts,
-        customMessage: 'Custom PDF receipt generation is available on Core and Smart plans.',
+        customMessage: 'Custom PDF receipt generation is not enabled on your current plan.',
       );
       return;
     }

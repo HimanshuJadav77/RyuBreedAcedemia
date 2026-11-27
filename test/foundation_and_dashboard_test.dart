@@ -6,7 +6,6 @@ import 'package:ryubreedacedemia/app/navigation/app_shell.dart';
 import 'package:ryubreedacedemia/app/navigation/floating_bottom_nav_bar.dart';
 import 'package:ryubreedacedemia/core/subscription/subscription_model.dart';
 import 'package:ryubreedacedemia/core/subscription/subscription_provider.dart';
-import 'package:ryubreedacedemia/core/subscription/subscription_service.dart';
 import 'package:ryubreedacedemia/core/ui/empty_view.dart';
 import 'package:ryubreedacedemia/core/ui/error_view.dart';
 import 'package:ryubreedacedemia/core/ui/loading_view.dart';
@@ -297,96 +296,105 @@ void main() {
   });
 
   group('Material 3 Navigation Shell (AppShell) Verification', () {
-    testWidgets('AppShell renders FloatingBottomNavBar with 5 core single-line tabs and no AppBar theme toggle', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(360, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() => tester.view.resetPhysicalSize());
+    testWidgets(
+      'AppShell renders FloatingBottomNavBar with 5 core single-line tabs and no AppBar theme toggle',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
 
-      final appState = AppState();
+        final appState = AppState();
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            studentsCountProvider.overrideWith((ref) => 20),
-            batchesCountProvider.overrideWith((ref) => 3),
-            presentStudentsCountProvider.overrideWith((ref) => 18),
-            totalFeePaidProvider.overrideWith((ref) => 25000.0),
-            totalFeeDueProvider.overrideWith((ref) => 5000.0),
-            studentsProvider.overrideWith(() => FakeStudentsNotifier([])),
-            batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            builder: (context, child) => ResponsiveBreakpoints.builder(
-              child: child!,
-              breakpoints: [
-                const Breakpoint(start: 0, end: 480, name: MOBILE),
-                const Breakpoint(start: 481, end: 800, name: TABLET),
-                const Breakpoint(
-                  start: 801,
-                  end: double.infinity,
-                  name: DESKTOP,
-                ),
-              ],
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentsCountProvider.overrideWith((ref) => 20),
+              batchesCountProvider.overrideWith((ref) => 3),
+              presentStudentsCountProvider.overrideWith((ref) => 18),
+              totalFeePaidProvider.overrideWith((ref) => 25000.0),
+              totalFeeDueProvider.overrideWith((ref) => 5000.0),
+              studentsProvider.overrideWith(() => FakeStudentsNotifier([])),
+              batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              builder: (context, child) => ResponsiveBreakpoints.builder(
+                child: child!,
+                breakpoints: [
+                  const Breakpoint(start: 0, end: 480, name: MOBILE),
+                  const Breakpoint(start: 481, end: 800, name: TABLET),
+                  const Breakpoint(
+                    start: 801,
+                    end: double.infinity,
+                    name: DESKTOP,
+                  ),
+                ],
+              ),
+              home: AppShell(state: appState),
             ),
-            home: AppShell(state: appState),
           ),
-        ),
-      );
-      await tester.pump();
+        );
+        await tester.pump();
 
-      // AppBar must NOT have any theme toggle button
-      final appBarFinder = find.byType(AppBar);
-      expect(
-        find.descendant(
-          of: appBarFinder,
-          matching: find.byIcon(Icons.light_mode_outlined),
-        ),
-        findsNothing,
-      );
-      expect(
-        find.descendant(
-          of: appBarFinder,
-          matching: find.byIcon(Icons.dark_mode_outlined),
-        ),
-        findsNothing,
-      );
+        // AppBar must NOT have any theme toggle button
+        final appBarFinder = find.byType(AppBar);
+        expect(
+          find.descendant(
+            of: appBarFinder,
+            matching: find.byIcon(Icons.light_mode_outlined),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: appBarFinder,
+            matching: find.byIcon(Icons.dark_mode_outlined),
+          ),
+          findsNothing,
+        );
 
-      // FloatingBottomNavBar with 5 single-line items
-      final navBarFinder = find.byType(FloatingBottomNavBar);
-      expect(navBarFinder, findsOneWidget);
-      for (final label in ['Home', 'Students', 'Batches', 'Attendance', 'Fees']) {
-        final labelFinder =
-            find.descendant(of: navBarFinder, matching: find.text(label));
-        expect(labelFinder, findsOneWidget);
-        expect(tester.widget<Text>(labelFinder).maxLines, equals(1));
-        expect(tester.widget<Text>(labelFinder).softWrap, isFalse);
-      }
+        // FloatingBottomNavBar with 5 single-line items
+        final navBarFinder = find.byType(FloatingBottomNavBar);
+        expect(navBarFinder, findsOneWidget);
+        for (final label in [
+          'Home',
+          'Students',
+          'Batches',
+          'Attendance',
+          'Fees',
+        ]) {
+          final labelFinder = find.descendant(
+            of: navBarFinder,
+            matching: find.text(label),
+          );
+          expect(labelFinder, findsOneWidget);
+          expect(tester.widget<Text>(labelFinder).maxLines, equals(1));
+          expect(tester.widget<Text>(labelFinder).softWrap, isFalse);
+        }
 
-      // Verify switching tab to Students works cleanly via tap & settles PageView
-      await tester.tap(
-        find.descendant(of: navBarFinder, matching: find.text('Students')),
-      );
-      await tester.pumpAndSettle();
+        // Verify switching tab to Students works cleanly via tap & settles PageView
+        await tester.tap(
+          find.descendant(of: navBarFinder, matching: find.text('Students')),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.byType(StudentsScreen), findsOneWidget);
-      expect(
-        tester.widget<FloatingBottomNavBar>(navBarFinder).selectedIndex,
-        equals(1),
-      );
+        expect(find.byType(StudentsScreen), findsOneWidget);
+        expect(
+          tester.widget<FloatingBottomNavBar>(navBarFinder).selectedIndex,
+          equals(1),
+        );
 
-      // Verify horizontal swipe back to Home synchronizes FloatingBottomNavBar selection
-      await tester.dragFrom(const Offset(50, 320), const Offset(300, 0));
-      await tester.pumpAndSettle();
+        // Verify horizontal swipe back to Home synchronizes FloatingBottomNavBar selection
+        await tester.dragFrom(const Offset(50, 320), const Offset(300, 0));
+        await tester.pumpAndSettle();
 
-      expect(find.byType(DashboardScreen), findsOneWidget);
-      expect(
-        tester.widget<FloatingBottomNavBar>(navBarFinder).selectedIndex,
-        equals(0),
-      );
-    });
+        expect(find.byType(DashboardScreen), findsOneWidget);
+        expect(
+          tester.widget<FloatingBottomNavBar>(navBarFinder).selectedIndex,
+          equals(0),
+        );
+      },
+    );
 
     testWidgets(
       'AppShell NavigationDrawer has gradient header -> ProfilePage, Title Case groups, subtle selected highlight, and no Theme toggle',
@@ -412,8 +420,12 @@ void main() {
               totalFeeDueProvider.overrideWith((ref) => 2000.0),
               studentsProvider.overrideWith(() => FakeStudentsNotifier([])),
               batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
-              screenEntitlementProvider(AppScreenKey.reports).overrideWithValue(AccessMode.full),
-              subscriptionProvider.overrideWith((ref) => _ActiveTestSubscriptionNotifier()),
+              screenEntitlementProvider(
+                AppScreenKey.reports,
+              ).overrideWithValue(AccessMode.full),
+              subscriptionProvider.overrideWith(
+                (ref) => _ActiveTestSubscriptionNotifier(),
+              ),
             ],
             child: MaterialApp(
               theme: AppTheme.lightTheme,
@@ -476,16 +488,19 @@ void main() {
         await tester.tap(find.byIcon(Icons.menu));
         await tester.pumpAndSettle();
         expect(
-          tester.widget<Semantics>(
-            find
-                .ancestor(
-                  of: find.text('Reports'),
-                  matching: find.byWidgetPredicate(
-                    (w) => w is Semantics && w.properties.selected == true,
-                  ),
-                )
-                .first,
-          ).properties.selected,
+          tester
+              .widget<Semantics>(
+                find
+                    .ancestor(
+                      of: find.text('Reports'),
+                      matching: find.byWidgetPredicate(
+                        (w) => w is Semantics && w.properties.selected == true,
+                      ),
+                    )
+                    .first,
+              )
+              .properties
+              .selected,
           isTrue,
         );
         await tester.tap(find.text('zenith@edu.org'));
@@ -513,8 +528,12 @@ void main() {
               totalFeeDueProvider.overrideWith((ref) => 3000.0),
               studentsProvider.overrideWith(() => FakeStudentsNotifier([])),
               batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
-              screenEntitlementProvider(AppScreenKey.reports).overrideWithValue(AccessMode.full),
-              subscriptionProvider.overrideWith((ref) => _ActiveTestSubscriptionNotifier()),
+              screenEntitlementProvider(
+                AppScreenKey.reports,
+              ).overrideWithValue(AccessMode.full),
+              subscriptionProvider.overrideWith(
+                (ref) => _ActiveTestSubscriptionNotifier(),
+              ),
             ],
             child: MaterialApp(
               theme: AppTheme.lightTheme,

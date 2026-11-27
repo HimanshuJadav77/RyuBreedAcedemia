@@ -517,14 +517,23 @@ void main() {
 
         expect(find.text('Available Quotas'), findsOneWidget);
         expect(find.text('Plan Details'), findsOneWidget);
-        await tester.scrollUntilVisible(find.text('Available Plans'), 200);
+        await tester.scrollUntilVisible(
+          find.text('Available Plans'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('Available Plans'), findsOneWidget);
-        await tester.scrollUntilVisible(find.text('Subscribe'), 200);
+        await tester.scrollUntilVisible(
+          find.text('Subscribe'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('Subscribe'), findsOneWidget);
         expect(find.text('Start 7-Day Free Trial'), findsOneWidget);
         await tester.scrollUntilVisible(
           find.text('Previous & Expired Plans'),
           200,
+          scrollable: find.byType(Scrollable).first,
         );
         expect(find.text('Previous & Expired Plans'), findsOneWidget);
       },
@@ -580,9 +589,17 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.scrollUntilVisible(find.text('Renew'), 200);
+        await tester.scrollUntilVisible(
+          find.text('Renew'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('Renew'), findsOneWidget);
-        await tester.scrollUntilVisible(find.text('₹99'), 200);
+        await tester.scrollUntilVisible(
+          find.text('₹99'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('₹99'), findsOneWidget);
       },
     );

@@ -10,6 +10,8 @@ import 'package:ryubreedacedemia/providers/attendance_provider.dart';
 import 'package:ryubreedacedemia/features/attendance/presentation/attendance_screen.dart';
 import 'package:ryubreedacedemia/core/ui/empty_view.dart';
 import 'package:ryubreedacedemia/theme/app_theme.dart';
+import 'package:ryubreedacedemia/core/subscription/subscription_model.dart';
+import 'package:ryubreedacedemia/core/subscription/subscription_provider.dart';
 
 class FakeAttendanceNotifier extends AttendanceRecordsNotifier {
   final List<AttendanceRecordModel> initialRecords;
@@ -226,6 +228,7 @@ void main() {
           batchesProvider.overrideWith(() => FakeBatchesNotifier([batch])),
           studentsProvider.overrideWith(() => FakeStudentsNotifier([s1, s2])),
           attendanceRecordsProvider.overrideWith(() => fakeAttendance),
+          screenEntitlementProvider(AppScreenKey.attendance).overrideWithValue(AccessMode.full),
         ],
         child: MaterialApp(
           theme: AppTheme.lightTheme,
