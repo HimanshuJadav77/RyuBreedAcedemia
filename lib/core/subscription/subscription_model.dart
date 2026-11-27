@@ -944,23 +944,50 @@ class SubscriptionModel {
     }
   }
 
+  /// Pinned Ed25519 public keys keyed by `keyId` for safe key rotation.
+  /// Inject via `--dart-define=LICENSE_PUBLIC_KEY_V1=...` (and `V2` for rotation).
+  static const String _envPubKeyV1 = String.fromEnvironment('LICENSE_PUBLIC_KEY_V1');
+  static const String _envPubKeyV2 = String.fromEnvironment('LICENSE_PUBLIC_KEY_V2');
+
+  static Map<String, String> get pinnedEd25519PublicKeys => {
+        if (_envPubKeyV1.isNotEmpty) 'ed25519-v1': _envPubKeyV1,
+        if (_envPubKeyV2.isNotEmpty) 'ed25519-v2': _envPubKeyV2,
+      };
+
   /// Verifies both payload structure and cryptographic Ed25519 signature when present.
   Future<bool> verifySignedLicenseCryptographically({
     String? pinnedPublicKeyB64,
+    Map<String, String>? pinnedKeysByKeyId,
   }) async {
     if (!verifyEmbeddedSignedLicenseStructure()) return false;
     if (signedLicense == null) return true; // Synthetic unit-test instances without envelope
 
     final sigAlg = signedLicense!['sigAlg']?.toString();
     if (sigAlg != 'Ed25519') {
-      // Legacy HS256 cannot be verified client-side without secret; structure already checked
-      return true;
+      // Reject unknown/legacy unsigned envelopes in production if Ed25519 keys are pinned
+      final activePins = pinnedKeysByKeyId ?? pinnedEd25519PublicKeys;
+      return activePins.isEmpty;
     }
 
     try {
       final payloadB64 = signedLicense!['payloadB64'] as String?;
       final signatureB64 = signedLicense!['signature'] as String?;
-      final pubB64 = pinnedPublicKeyB64 ?? (signedLicense!['publicKeyB64'] as String?);
+      final keyId = signedLicense!['keyId']?.toString() ?? 'ed25519-v1';
+      final activePins = pinnedKeysByKeyId ?? pinnedEd25519PublicKeys;
+
+      // Key rotation: if pinned keys are configured, strictly resolve by keyId (never trust envelope publicKeyB64)
+      final String? pubB64;
+      if (pinnedPublicKeyB64 != null && pinnedPublicKeyB64.isNotEmpty) {
+        pubB64 = pinnedPublicKeyB64;
+      } else if (activePins.isNotEmpty) {
+        pubB64 = activePins[keyId];
+      } else {
+        // Dev/test environment without pinned keys: allow envelope publicKeyB64 only for dev keys
+        pubB64 = keyId.startsWith('ed25519-dev-')
+            ? (signedLicense!['publicKeyB64'] as String?)
+            : null;
+      }
+
       if (payloadB64 == null ||
           payloadB64.isEmpty ||
           signatureB64 == null ||
