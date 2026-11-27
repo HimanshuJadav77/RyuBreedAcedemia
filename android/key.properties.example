@@ -1,8 +1,6 @@
-# Production Android Keystore Configuration Template
-# Copy this file to 'android/key.properties' and fill in your private release keystore credentials.
-# NEVER commit android/key.properties to version control.
-storePassword=YOUR_STORE_PASSWORD
-keyPassword=YOUR_KEY_PASSWORD
-keyAlias=YOUR_KEY_ALIAS
-storeFile=YOUR_KEYSTORE_PATH.jks
-
+# Copy this file to android/key.properties (never commit android/key.properties or *.jks)
+# Alternatively, provide ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD env vars.
+storeFile=path/to/release-keystore.jks
+storePassword=
+keyAlias=
+keyPassword=
