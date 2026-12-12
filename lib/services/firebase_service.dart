@@ -100,7 +100,7 @@ class FirebaseService {
       // Create the native notification channel and request OS permission.
       await AppNotificationService.instance.initialize();
 
-      // Attach registration listener to automatically update rotated tokens
+      // Attach registration listener to automatically update rotated FID/FCM tokens
       await _fcmTokenRefreshSubscription?.cancel();
       _fcmTokenRefreshSubscription = messaging.onRegistered.listen(
         (newToken) async {
@@ -159,7 +159,7 @@ class FirebaseService {
         } catch (e) {
           AppLogger.warning('FCM getToken failed', e);
         }
-        // Also register app instance to trigger onRegistered listener
+        // Register app instance to trigger onRegistered listener (FID in firebase_messaging 17+)
         await messaging.register();
       }
     } catch (e) {
@@ -170,7 +170,7 @@ class FirebaseService {
 
   /// Persist active FCM token to Firestore institute document & settings/fcm
   Future<void> updateFcmToken(String instituteId, String token) async {
-    if (instituteId.isEmpty || token.isEmpty) return;
+    if (instituteId.isEmpty || token.trim().isEmpty) return;
     bool synced = false;
 
     // 1. Always persist to settings/fcm subcollection first (allowed by firestore.rules for institute owner)

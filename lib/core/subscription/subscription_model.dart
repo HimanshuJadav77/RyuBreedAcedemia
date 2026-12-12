@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart';
 
 /// Tri-state permission level enforced dynamically across screens, routes, and features.
 enum AccessMode {
@@ -1191,9 +1192,12 @@ class SubscriptionModel {
         pubB64 = activePins[keyId];
       } else {
         // Dev/test environment without pinned keys: allow envelope publicKeyB64 only for dev keys
-        pubB64 = keyId.startsWith('ed25519-dev-')
-            ? (signedLicense!['publicKeyB64'] as String?)
-            : null;
+        // Fail-closed in release builds: never trust envelope publicKeyB64 when no pins are configured
+        if (!kReleaseMode && keyId.startsWith('ed25519-dev-')) {
+          pubB64 = signedLicense!['publicKeyB64'] as String?;
+        } else {
+          pubB64 = null;
+        }
       }
 
       if (payloadB64 == null ||

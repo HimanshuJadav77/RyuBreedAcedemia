@@ -306,7 +306,10 @@ class SubscriptionApiClient {
         (headers) => _client
             .post(
               uri,
-              headers: headers,
+              headers: {
+                ...headers,
+                'Idempotency-Key': 'pay_${orderId}_$paymentId',
+              },
               body: jsonEncode({
                 'instituteId': instituteId,
                 'planId': planId,
