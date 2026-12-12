@@ -212,8 +212,25 @@ class FirebaseService {
     await _auth.sendPasswordResetEmail(email: email.trim());
   }
 
-  /// Sign out current institute and cleanup listeners
+  /// Sign out current institute, remove device FCM token, and cleanup listeners
   Future<void> signOut() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid != null && uid.isNotEmpty) {
+      try {
+        await _firestore
+            .collection('institutes')
+            .doc(uid)
+            .collection('settings')
+            .doc('fcm')
+            .set({
+          'fcmToken': FieldValue.delete(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (_) {}
+      try {
+        await FirebaseMessaging.instance.unregister();
+      } catch (_) {}
+    }
     try {
       await _fcmTokenRefreshSubscription?.cancel();
       _fcmTokenRefreshSubscription = null;

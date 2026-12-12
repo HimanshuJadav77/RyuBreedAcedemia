@@ -957,7 +957,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   children: [
                     Flexible(
                       child: Text(
-                        'Daily Cloud Operations Left',
+                        'Daily Backup & Restore Limit',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -972,7 +972,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ? 'Locked'
                           : (backupUnlimited
                                 ? 'Unlimited'
-                                : '${sub.dailyBackupOps.remaining}/$backupLimit'),
+                                : '${sub.dailyBackupOps.dateKey.isEmpty && sub.dailyBackupOps.used == 0 ? backupLimit : sub.dailyBackupOps.remaining}/$backupLimit'),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,

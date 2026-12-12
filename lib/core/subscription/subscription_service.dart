@@ -681,11 +681,17 @@ class SubscriptionService {
       quotas: _current.quotas,
       screenPermissions: _current.screenPermissions,
       featurePermissions: _current.featurePermissions,
+      effectiveEntitlements: _current.effectiveEntitlements,
       features: _current.features,
       dailyBackupOps: summary,
       signedLicense: _current.signedLicense,
       clockTampered: _current.clockTampered,
       verifiedAtLocalMs: _current.verifiedAtLocalMs,
+      accountStatus: _current.accountStatus,
+      revokedReason: _current.revokedReason,
+      cancellationReason: _current.cancellationReason,
+      revokedAt: _current.revokedAt,
+      cancelledAt: _current.cancelledAt,
     );
   }
 
