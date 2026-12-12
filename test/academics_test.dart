@@ -311,6 +311,6 @@ void main() {
 
     expect(find.byType(EmptyView), findsOneWidget);
     expect(find.text('No Homework Assignments'), findsOneWidget);
-    expect(find.text('Create Assignment'), findsOneWidget);
+    expect(find.text('Create'), findsOneWidget);
   });
 }

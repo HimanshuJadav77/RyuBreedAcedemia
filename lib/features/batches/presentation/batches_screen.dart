@@ -247,10 +247,6 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                     subtitle: batches.isEmpty
                         ? 'Set up batches to schedule classes and assign students.'
                         : 'No batch found matching the current search criteria.',
-                    actionLabel: batches.isEmpty ? 'Create Batch' : null,
-                    onAction: batches.isEmpty
-                        ? () => _openCreateBatch(context)
-                        : null,
                   );
                 }
 

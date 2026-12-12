@@ -52,33 +52,30 @@ class FileExportService {
       }
 
       if (Platform.isAndroid || Platform.isIOS) {
-        final tempDir = await getTemporaryDirectory();
-        final filePath = '${tempDir.path}/$filename';
-        final file = File(filePath);
-        await file.writeAsBytes(bytes, flush: true);
+        final docsDir = await getApplicationDocumentsDirectory();
+        final backupsDir = Directory('${docsDir.path}/backups');
+        if (!await backupsDir.exists()) {
+          await backupsDir.create(recursive: true);
+        }
+        final localBackupFile = File('${backupsDir.path}/$filename');
+        await localBackupFile.writeAsBytes(bytes, flush: true);
 
-        // On Android, also attempt to save a copy directly into the public Downloads directory
-        if (Platform.isAndroid) {
-          try {
-            final downloadDir = Directory('/storage/emulated/0/Download');
-            if (await downloadDir.exists()) {
-              final downloadFile = File('${downloadDir.path}/$filename');
-              await downloadFile.writeAsBytes(bytes, flush: true);
-              AppLogger.info('Saved file copy to Android Downloads: ${downloadFile.path}');
-            }
-          } catch (e) {
-            AppLogger.info('Could not save to public Downloads folder: $e');
-          }
+        final tempDir = await getTemporaryDirectory();
+        final shareFile = File('${tempDir.path}/$filename');
+        await shareFile.writeAsBytes(bytes, flush: true);
+
+        if (!await shareFile.exists() || await shareFile.length() == 0) {
+          throw FileSystemException('Backup file could not be verified on disk', shareFile.path);
         }
 
-        final xFile = XFile(filePath, mimeType: mimeType, name: filename);
+        final xFile = XFile(shareFile.path, mimeType: mimeType, name: filename);
         final params = ShareParams(
           files: [xFile],
           subject: shareSubject ?? filename,
           text: 'Exported from RyuBreed Academia',
         );
         final result = await SharePlus.instance.share(params);
-        return result.status != ShareResultStatus.dismissed;
+        return result.status != ShareResultStatus.dismissed || await localBackupFile.exists();
       }
 
       // Desktop: Windows, macOS, Linux
@@ -127,27 +124,50 @@ class FileExportService {
     );
 
     if (kIsWeb) {
-      final location = await getSaveLocation(
-        suggestedName: suggestedFilename,
-        acceptedTypeGroups: [jsonGroup],
-      );
-      if (location == null) {
-        // Browsers generally download via saveTo(filename)
-        final xFile = XFile.fromData(
-          bytes,
-          name: suggestedFilename,
-          mimeType: 'application/json',
-        );
-        await xFile.saveTo(suggestedFilename);
-        return FileSaveResult(outcome: FileExportOutcome.saved, path: suggestedFilename);
-      }
+      // Browsers do not support native save pickers reliably; saveTo triggers
+      // a direct download with the suggested filename.
       final xFile = XFile.fromData(
         bytes,
         name: suggestedFilename,
         mimeType: 'application/json',
       );
-      await xFile.saveTo(location.path);
-      return FileSaveResult(outcome: FileExportOutcome.saved, path: location.path);
+      await xFile.saveTo(suggestedFilename);
+      return FileSaveResult(
+        outcome: FileExportOutcome.saved,
+        path: suggestedFilename,
+      );
+    }
+
+    // Mobile platforms (Android/iOS): save locally in ApplicationDocuments/backups AND share verified temp copy
+    if (Platform.isAndroid || Platform.isIOS) {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final backupsDir = Directory('${docsDir.path}/backups');
+      if (!await backupsDir.exists()) {
+        await backupsDir.create(recursive: true);
+      }
+      final localFile = File('${backupsDir.path}/$suggestedFilename');
+      await localFile.writeAsBytes(bytes, flush: true);
+      if (!await localFile.exists() || await localFile.length() == 0) {
+        throw FileSystemException('Failed to persist local backup file', localFile.path);
+      }
+
+      final tempDir = await getTemporaryDirectory();
+      final shareFile = File('${tempDir.path}/$suggestedFilename');
+      await shareFile.writeAsBytes(bytes, flush: true);
+      if (await shareFile.exists() && await shareFile.length() > 0) {
+        try {
+          await SharePlus.instance.share(
+            ShareParams(
+              files: [XFile(shareFile.path, mimeType: 'application/json', name: suggestedFilename)],
+              subject: 'RyuBreed Academia Database Backup',
+              text: 'Exported from RyuBreed Academia',
+            ),
+          );
+        } catch (e) {
+          AppLogger.info('Share sheet notice (local backup still saved): $e');
+        }
+      }
+      return FileSaveResult(outcome: FileExportOutcome.saved, path: localFile.path);
     }
 
     // Try native Save File dialog first (Desktop + platforms supporting getSaveLocation)
@@ -163,28 +183,9 @@ class FileExportService {
       await file.writeAsBytes(bytes, flush: true);
       return FileSaveResult(outcome: FileExportOutcome.saved, path: saveLocation.path);
     } on UnimplementedError {
-      // Mobile platforms that only expose folder selection instead of Save File dialog
+      // Fallback below
     } catch (e) {
       AppLogger.info('getSaveLocation fallback triggered: $e');
-    }
-
-    // Attempt directory picker so user can still choose save folder (Android SAF / iOS)
-    try {
-      final dirPath = await getDirectoryPath(confirmButtonText: 'Save Here');
-      if (dirPath == null || dirPath.isEmpty) {
-        return const FileSaveResult(outcome: FileExportOutcome.cancelled);
-      }
-      final separator = Platform.pathSeparator;
-      final cleanDir = dirPath.endsWith(separator)
-          ? dirPath.substring(0, dirPath.length - 1)
-          : dirPath;
-      final targetPath = '$cleanDir$separator$suggestedFilename';
-      await File(targetPath).writeAsBytes(bytes, flush: true);
-      return FileSaveResult(outcome: FileExportOutcome.saved, path: targetPath);
-    } on UnimplementedError {
-      // Fallback to share sheet if directory picker is unsupported on this OS version
-    } catch (e) {
-      AppLogger.info('getDirectoryPath fallback triggered: $e');
     }
 
     final shared = await saveOrShareFile(

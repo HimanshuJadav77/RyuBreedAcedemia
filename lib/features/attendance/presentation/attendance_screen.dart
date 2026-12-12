@@ -200,8 +200,59 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     }
   }
 
+  Future<void> _showSubmitSummaryDialog({
+    required int total,
+    required int presentCount,
+    required int absentCount,
+    required int lateCount,
+    required int unmarkedCount,
+  }) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.check_circle_outline, color: Color(0xFF16A34A)),
+            SizedBox(width: 8),
+            Text('Attendance Submitted'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Date: $_dateKey'),
+            if (_selectedBatch != null) Text('Batch: $_selectedBatch'),
+            const SizedBox(height: 12),
+            Text('Total Students: $total', style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Text('Present: $presentCount', style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w600)),
+            Text('Absent: $absentCount', style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600)),
+            if (lateCount > 0)
+              Text('Late: $lateCount', style: const TextStyle(color: Color(0xFFD97706), fontWeight: FontWeight.w600)),
+            if (unmarkedCount > 0)
+              Text('Unmarked: $unmarkedCount', style: const TextStyle(color: Color(0xFF64748B))),
+          ],
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _notifyAbsentees(List<StudentModel> absentStudents) async {
     if (absentStudents.isEmpty) return;
+    final allowed = SubscriptionFeatureGuard.protect(
+      context,
+      ref,
+      FeatureKey.whatsappReports,
+      () {},
+    );
+    if (!allowed) return;
     await AbsenceNotificationSheet.show(
       context,
       date: _selectedDate,
@@ -487,6 +538,28 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                                   padding: const EdgeInsets.symmetric(vertical: 10),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                 ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            FilledButton.icon(
+                              onPressed: batchStudents.isEmpty || _isSaving
+                                  ? null
+                                  : () => _showSubmitSummaryDialog(
+                                        total: batchStudents.length,
+                                        presentCount: presentCount,
+                                        absentCount: absentCount,
+                                        lateCount: lateCount,
+                                        unmarkedCount: (batchStudents.length -
+                                                presentCount -
+                                                absentCount -
+                                                lateCount)
+                                            .clamp(0, batchStudents.length),
+                                      ),
+                              icon: const Icon(Icons.check_circle_outline, size: 16),
+                              label: const Text('Submit'),
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                               ),
                             ),
                             if (absentCount > 0) ...[

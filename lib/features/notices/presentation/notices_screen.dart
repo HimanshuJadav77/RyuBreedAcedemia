@@ -241,8 +241,6 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
                         ? 'No announcements match the selected filter.'
                         : 'Broadcast important circulars, schedules, and alerts here.',
                     icon: Icons.campaign_outlined,
-                    actionLabel: 'Broadcast Notice',
-                    onAction: () => NoticeFormSheet.show(context),
                   );
                 }
 

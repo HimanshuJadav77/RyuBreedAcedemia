@@ -152,18 +152,6 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                             ),
                           ],
                         ),
-
-                        const SizedBox(height: 12),
-
-                        // Row 2: Collect Fee CTA Button
-                        AppGradientButton(
-                          expand: true,
-                          borderRadius: 10,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          onPressed: () => PaymentCollectionSheet.show(context),
-                          icon: const Icon(Icons.add_card_outlined, size: 18),
-                          child: const Text('Collect Fee Payment'),
-                        ),
                       ],
                     ),
                   ),
@@ -222,6 +210,17 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
             ),
           ],
         ),
+      ),
+      floatingActionButton: AppGradientFab(
+        heroTag: null,
+        onPressed: () => SubscriptionFeatureGuard.protectScreen(
+          context,
+          ref,
+          AppScreenKey.fees,
+          () => PaymentCollectionSheet.show(context),
+        ),
+        icon: const Icon(Icons.add_card_outlined),
+        label: const Text('Collect Fee'),
       ),
     );
   }
@@ -492,10 +491,6 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                         subtitle: payments.isEmpty
                             ? 'Collect fees from students to populate the payment ledger.'
                             : 'No payment record matching "$query".',
-                        actionLabel: payments.isEmpty ? 'Collect Fee' : null,
-                        onAction: payments.isEmpty
-                            ? () => PaymentCollectionSheet.show(context)
-                            : null,
                       ),
                     )
                   : ListView.separated(

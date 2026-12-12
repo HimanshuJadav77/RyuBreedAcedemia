@@ -32,6 +32,8 @@ class SubscriptionCheckoutController {
   AppState? _activeState;
   WidgetRef? _activeRef;
   bool _popAfterTrial = false;
+  String? _inFlightPaymentId;
+  final Set<String> _completedPaymentIds = <String>{};
 
   void init() {
     if (!kIsWeb &&
@@ -343,39 +345,108 @@ class SubscriptionCheckoutController {
       return;
     }
 
+    final normalizedPid = paymentId.trim();
+    if (_inFlightPaymentId == normalizedPid || _completedPaymentIds.contains(normalizedPid)) {
+      return;
+    }
+    _inFlightPaymentId = normalizedPid;
+
     final planId = planIdOverride ?? _pendingPlanId ?? '';
     final planTitle = planTitleOverride ?? _pendingPlanTitle ?? 'Subscription Plan';
 
-    onLoadingChanged(isPaymentLoading: true);
-    final result = await SubscriptionService.instance.verifyAndActivateSubscription(
-      instituteId: state.instituteId,
-      planId: planId,
-      paymentId: paymentId,
-      orderId: orderId,
-      signature: signature,
-    );
-    onLoadingChanged(isPaymentLoading: false);
+    try {
+      onLoadingChanged(isPaymentLoading: true);
+      final result = await SubscriptionService.instance.verifyAndActivateSubscription(
+        instituteId: state.instituteId,
+        planId: planId,
+        paymentId: normalizedPid,
+        orderId: orderId,
+        signature: signature,
+      );
 
-    if (!result.isSuccess) {
-      if (context.mounted) {
-        await _showNotice(
-          context,
-          result.errorMessage ?? 'Server payment verification was rejected.',
-          tone: AppDialogTone.error,
-          title: 'Verification Failed',
-        );
+      if (!result.isSuccess) {
+        final msg = (result.errorMessage ?? '').toLowerCase();
+        final alreadyProcessed =
+            msg.contains('already been processed') || msg.contains('already activated');
+        if (alreadyProcessed) {
+          ref.read(subscriptionProvider.notifier).refresh();
+          var refreshed = ref.read(subscriptionProvider);
+          if (!refreshed.isValid || refreshed.clockTampered) {
+            await ref.read(subscriptionProvider.notifier).loadSubscription(
+              state.instituteId,
+              forceRefresh: true,
+            );
+            refreshed = ref.read(subscriptionProvider);
+          }
+          if (refreshed.isValid && !refreshed.clockTampered) {
+            final activeKey = refreshed.licenseKey ?? 'LIC-RYU-${planId.toUpperCase()}';
+            state.activateSmartLicense(
+              refreshed.planId.isNotEmpty ? refreshed.planId : planId,
+              activeKey,
+            );
+            ref.invalidate(subscriptionHistoryProvider);
+            _completedPaymentIds.add(normalizedPid);
+            onPaymentVerifiedSuccess(planTitle, normalizedPid, activeKey);
+            return;
+          }
+          if (context.mounted) {
+            await _showNotice(
+              context,
+              'Your payment ($normalizedPid) was received, and subscription activation is still synchronizing. Please tap Refresh shortly.',
+              tone: AppDialogTone.info,
+              title: 'Activation Pending',
+            );
+          }
+          return;
+        }
+
+        if (context.mounted) {
+          await _showNotice(
+            context,
+            result.errorMessage ?? 'Server payment verification was rejected.',
+            tone: AppDialogTone.error,
+            title: 'Verification Failed',
+          );
+        }
+        return;
       }
-      return;
-    }
 
-    final licenseKey = result.licenseKey ?? 'LIC-RYU-${planId.toUpperCase()}';
-    state.activateSmartLicense(planId, licenseKey);
-    await ref.read(subscriptionProvider.notifier).loadSubscription(
-      state.instituteId,
-      forceRefresh: true,
-    );
-    ref.invalidate(subscriptionHistoryProvider);
-    onPaymentVerifiedSuccess(planTitle, paymentId, licenseKey);
+      // The service already force-refreshes the license after a successful
+      // worker verification, so reuse that state instead of issuing another
+      // status request (which can observe stale eventual consistency).
+      ref.read(subscriptionProvider.notifier).refresh();
+      var refreshed = ref.read(subscriptionProvider);
+      if (!refreshed.isValid || refreshed.clockTampered) {
+        await ref.read(subscriptionProvider.notifier).loadSubscription(
+          state.instituteId,
+          forceRefresh: true,
+        );
+        refreshed = ref.read(subscriptionProvider);
+      }
+      if (!refreshed.isValid || refreshed.clockTampered) {
+        if (context.mounted) {
+          await _showNotice(
+            context,
+            'Payment ($normalizedPid) was verified, but subscription activation is still pending. Please tap Refresh.',
+            tone: AppDialogTone.warning,
+            title: 'Activation Pending',
+          );
+        }
+        return;
+      }
+
+      final licenseKey = refreshed.licenseKey ?? result.licenseKey ?? 'LIC-RYU-${planId.toUpperCase()}';
+      state.activateSmartLicense(
+        refreshed.planId.isNotEmpty ? refreshed.planId : planId,
+        licenseKey,
+      );
+      ref.invalidate(subscriptionHistoryProvider);
+      _completedPaymentIds.add(normalizedPid);
+      onPaymentVerifiedSuccess(planTitle, normalizedPid, licenseKey);
+    } finally {
+      _inFlightPaymentId = null;
+      onLoadingChanged(isPaymentLoading: false);
+    }
   }
 
   void _handlePaymentSuccess(PaymentSuccessResponse response) {

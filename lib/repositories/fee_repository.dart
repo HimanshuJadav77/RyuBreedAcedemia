@@ -60,6 +60,27 @@ class FeeRepository {
         }
 
         final roundedAmount = ((payment.amount * 100).round()) / 100.0;
+        if (roundedAmount <= 0) {
+          throw ArgumentError('Payment amount must be greater than zero.');
+        }
+
+        // Prevent overpayment against existing positive student due
+        final stuRows = await txn.query(
+          'Students',
+          columns: ['feeDue'],
+          where: 'id = ? AND instituteId = ?',
+          whereArgs: [payment.studentId, instituteId],
+          limit: 1,
+        );
+        if (stuRows.isNotEmpty) {
+          final currentDue = (stuRows.first['feeDue'] as num?)?.toDouble() ?? 0.0;
+          if (currentDue > 0 && roundedAmount > currentDue + 0.001) {
+            throw ArgumentError(
+              'Payment amount (₹${roundedAmount.toStringAsFixed(0)}) exceeds remaining due (₹${currentDue.toStringAsFixed(0)}).',
+            );
+          }
+        }
+
         final amountPaise = (roundedAmount * 100).round();
 
         final payData = {
@@ -73,12 +94,12 @@ class FeeRepository {
           'paymentMethod': payment.paymentMethod,
           'receiptNo': payment.receiptNo,
           'paymentDate': payment.paymentDate.millisecondsSinceEpoch,
-          'notes': DataCipher.encrypt(payment.notes),
+          'notes': DataCipher.encryptFast(payment.notes),
           'receiptUrl': payment.receiptUrl,
           'status': payment.status.name,
-          'gatewayTxnId': DataCipher.encrypt(payment.gatewayTxnId),
+          'gatewayTxnId': DataCipher.encryptFast(payment.gatewayTxnId),
           'razorpayOrderId': payment.razorpayOrderId,
-          'razorpayPaymentId': DataCipher.encrypt(payment.razorpayPaymentId),
+          'razorpayPaymentId': DataCipher.encryptFast(payment.razorpayPaymentId),
           'syncStatus': 0,
           'lastModified': now,
         };
@@ -118,6 +139,63 @@ class FeeRepository {
       if (!completer.isCompleted) {
         completer.complete();
       }
+    }
+  }
+
+  Future<void> upsertBatchFeeStructure({
+    required String instituteId,
+    required String batchId,
+    required String batchName,
+    required double amount,
+    String frequency = 'monthly',
+    int dueDay = 1,
+  }) async {
+    if (amount < 0) {
+      throw ArgumentError('Batch fee amount cannot be negative.');
+    }
+    final db = await dbService.database;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final existing = await db.query(
+      'FeeStructures',
+      where: 'instituteId = ? AND batchId = ?',
+      whereArgs: [instituteId, batchId],
+      limit: 1,
+    );
+    final rounded = ((amount * 100).round()) / 100.0;
+    final paise = (rounded * 100).round();
+    final normFreq = frequency.trim().toLowerCase();
+
+    if (existing.isNotEmpty) {
+      await dbService.update(
+        'FeeStructures',
+        {
+          'batchName': batchName,
+          'amount': rounded,
+          'amountPaise': paise,
+          'frequency': normFreq,
+          'dueDay': dueDay.clamp(1, 31),
+          'isActive': rounded > 0 ? 1 : 0,
+          'lastModified': now,
+          'syncStatus': 0,
+        },
+        'id',
+        existing.first['id'].toString(),
+      );
+    } else if (rounded > 0) {
+      await dbService.insert('FeeStructures', {
+        'id': 'FEE-$batchId',
+        'instituteId': instituteId,
+        'batchId': batchId,
+        'batchName': batchName,
+        'amount': rounded,
+        'amountPaise': paise,
+        'frequency': normFreq,
+        'dueDay': dueDay.clamp(1, 31),
+        'description': 'Batch fee for $batchName',
+        'isActive': 1,
+        'lastModified': now,
+        'syncStatus': 0,
+      });
     }
   }
 

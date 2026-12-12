@@ -256,7 +256,7 @@ void main() {
 
     expect(find.byType(EmptyView), findsOneWidget);
     expect(find.text('No Classes on Sunday'), findsOneWidget);
-    expect(find.text('+ Add Class'), findsNWidgets(2)); // EmptyView CTA and FAB
+    expect(find.text('+ Add Class'), findsOneWidget); // FAB only
   });
 
   testWidgets('SchedulingScreen renders Holidays tab with upcoming/passed badges', (tester) async {

@@ -16,6 +16,13 @@ import 'floating_bottom_nav_bar.dart';
 import '../../providers/app_providers.dart';
 import '../../sync/sync_manager.dart';
 import '../../routes/app_routes.dart';
+import '../../core/subscription/subscription_provider.dart';
+import '../../core/subscription/subscription_service.dart';
+import '../../core/config/app_config_provider.dart';
+import '../../core/config/app_config_service.dart';
+import '../../core/config/app_config_widgets.dart';
+import '../../core/ui/app_dialogs.dart';
+import '../../database/sqlite_service.dart';
 
 /// Clean Material 3 Root Navigation Shell.
 /// Features:
@@ -36,8 +43,11 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  int _lastResumeSubRefreshMs = 0;
+  static String? _lastStartupSyncedInstituteId;
 
   // 0: Home (Dashboard), 1: Students, 2: Batches, 3: Attendance, 4: Fees
   // 5+: Drawer modules (Academics, Notices, Reports, Staff, Scheduling, Settings)
@@ -59,11 +69,13 @@ class _AppShellState extends ConsumerState<AppShell> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialIndex != widget.initialIndex &&
         _selectedNavIndex != widget.initialIndex) {
-      setState(() {
-        _selectedNavIndex = widget.initialIndex;
-      });
+      _selectedNavIndex = widget.initialIndex;
       if (_selectedNavIndex < 5) {
-        _jumpOrRecreatePageController(_selectedNavIndex);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _jumpOrRecreatePageController(_selectedNavIndex);
+          }
+        });
       }
     }
   }
@@ -71,16 +83,60 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pageController = PageController(
       initialPage: _selectedNavIndex < 5 ? _selectedNavIndex : 0,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncInitialSubscriptionWithPopup();
       _triggerDailyAutoSync();
+      final instId = widget.state.instituteId;
+      ref.read(appConfigProvider.notifier).loadCached(instituteId: instId).then((_) {
+        if (mounted) {
+          ref.read(appConfigProvider.notifier).refresh(instituteId: instId);
+        }
+      });
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      final instituteId = widget.state.instituteId;
+      if (instituteId.isEmpty || instituteId.startsWith('mock-')) return;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (nowMs - _lastResumeSubRefreshMs < 15000) return;
+      _lastResumeSubRefreshMs = nowMs;
+      ref
+          .read(appConfigProvider.notifier)
+          .refresh(instituteId: instituteId)
+          .catchError((_) {});
+      ref
+          .read(subscriptionProvider.notifier)
+          .loadSubscription(instituteId, forceRefresh: true)
+          .then((_) {
+            if (!mounted) return;
+            final sub = ref.read(subscriptionProvider);
+            widget.state.setPlan(sub.isValid ? sub.plan : PlanTier.free);
+            if (sub.isValid &&
+                sub.licenseKey != null &&
+                sub.licenseKey!.isNotEmpty) {
+              widget.state.activateSmartLicense(
+                sub.effectivePlanId,
+                sub.licenseKey!,
+              );
+            }
+          })
+          .catchError((_) {});
+    }
+  }
+
+  @override
   void dispose() {
+    if (widget.state.instituteId.isEmpty) {
+      _lastStartupSyncedInstituteId = null;
+    }
+    WidgetsBinding.instance.removeObserver(this);
     _pageController?.dispose();
     super.dispose();
   }
@@ -94,21 +150,150 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
   }
 
+  Future<void> _syncInitialSubscriptionWithPopup() async {
+    final instituteId = widget.state.instituteId;
+    if (instituteId.isEmpty ||
+        instituteId.startsWith('mock-') ||
+        Firebase.apps.isEmpty) {
+      return;
+    }
+    if (_lastStartupSyncedInstituteId == instituteId) return;
+    _lastStartupSyncedInstituteId = instituteId;
+
+    // If a valid, non-expired local license cache exists (before its original
+    // validUntil expiry), use it locally without blocking Home with a popup.
+    try {
+      final cached = await SubscriptionService.instance.loadCachedSubscription(
+        instituteId,
+      );
+      if (!mounted) return;
+      if (cached.isValid && !cached.clockTampered) {
+        widget.state.setPlan(cached.plan);
+        if (cached.licenseKey != null && cached.licenseKey!.isNotEmpty) {
+          widget.state.activateSmartLicense(
+            cached.effectivePlanId,
+            cached.licenseKey!,
+          );
+        }
+        ref.read(subscriptionProvider.notifier).refresh();
+        return;
+      }
+    } catch (_) {}
+
+    bool dialogOpen = false;
+    if (mounted) {
+      dialogOpen = true;
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) {
+          final isDark = Theme.of(ctx).brightness == Brightness.dark;
+          return PopScope(
+            canPop: false,
+            child: AlertDialog(
+              backgroundColor:
+                  isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              content: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    const SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 3,
+                        color: AppColors.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 18),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Loading Subscription & Data',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: isDark
+                                  ? AppColors.darkTextPrimary
+                                  : AppColors.lightTextPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Fetching your latest plan from cloud...',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: isDark
+                                  ? AppColors.darkTextSecondary
+                                  : AppColors.lightTextSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    try {
+      await ref
+          .read(subscriptionProvider.notifier)
+          .loadSubscription(instituteId, forceRefresh: true);
+      if (!mounted) return;
+      final sub = ref.read(subscriptionProvider);
+      widget.state.setPlan(sub.isValid ? sub.plan : PlanTier.free);
+      if (sub.isValid &&
+          sub.licenseKey != null &&
+          sub.licenseKey!.isNotEmpty) {
+        widget.state.activateSmartLicense(
+          sub.effectivePlanId,
+          sub.licenseKey!,
+        );
+      }
+      ref.invalidate(subscriptionPlansProvider);
+    } catch (_) {
+    } finally {
+      if (dialogOpen && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
+  }
+
   Future<void> _triggerDailyAutoSync() async {
     final instituteId = widget.state.instituteId;
     if (instituteId.isEmpty) return;
 
-    final result = await SyncManager().performSync(instituteId, force: false);
-    if (result.recordsPulled > 0 && mounted) {
-      ref.invalidate(studentsProvider);
-      ref.invalidate(batchesProvider);
-      ref.invalidate(attendanceRecordsProvider);
-      ref.invalidate(feePaymentsProvider);
-      ref.invalidate(feeStructuresProvider);
-      ref.invalidate(homeworksProvider);
-      ref.invalidate(testsProvider);
-      ref.invalidate(noticesProvider);
-    }
+    try {
+      // Only contact Firebase when SQLite actually has unsynced local changes.
+      final unsyncedCount = await SQLiteService().getUnsyncedCountAllTables(
+        SyncManager.allSyncableTables,
+        instituteId: instituteId,
+      );
+      if (unsyncedCount == 0) return;
+
+      final result = await SyncManager().performSync(instituteId, force: false);
+      if (result.recordsPulled > 0 && mounted) {
+        ref.invalidate(studentsProvider);
+        ref.invalidate(batchesProvider);
+        ref.invalidate(attendanceRecordsProvider);
+        ref.invalidate(feePaymentsProvider);
+        ref.invalidate(feeStructuresProvider);
+        ref.invalidate(homeworksProvider);
+        ref.invalidate(testsProvider);
+        ref.invalidate(noticesProvider);
+      }
+    } catch (_) {}
   }
 
   void _syncRouterToIndex(int index) {
@@ -341,7 +526,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                 alignment: Alignment.topCenter,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 1400),
-                  child: SizedBox.expand(child: _buildAnimatedBodyContent()),
+                  child: Column(
+                    children: [
+                      _TrialStatusBanner(state: state),
+                      _buildAnnouncementBannerSlot(),
+                      Expanded(child: _buildGatedBodyContent()),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -364,7 +555,13 @@ class _AppShellState extends ConsumerState<AppShell> {
               (mq.padding.bottom - mq.viewPadding.bottom).clamp(0.0, 200.0);
           return FloatingNavClearanceScope(
             bottomClearance: bottomNavOverlay,
-            child: _buildAnimatedBodyContent(),
+            child: Column(
+              children: [
+                _TrialStatusBanner(state: state),
+                _buildAnnouncementBannerSlot(),
+                Expanded(child: _buildGatedBodyContent()),
+              ],
+            ),
           );
         },
       ),
@@ -423,6 +620,15 @@ class _AppShellState extends ConsumerState<AppShell> {
               label: const Text('Edit'),
             ),
           ),
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: IconButton(
+            icon: const Icon(Icons.notifications_outlined,
+                size: 20, color: AppColors.lightTextSecondary),
+            tooltip: 'Notifications',
+            onPressed: () => context.go(AppRoutes.notifications),
+          ),
+        ),
       ],
     );
   }
@@ -642,6 +848,42 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
+  Widget _buildAnnouncementBannerSlot() {
+    final runtimeCfg = ref.watch(appConfigProvider);
+    final instId = widget.state.instituteId;
+    final active = runtimeCfg.visibleAnnouncements(instId);
+    if (active.isEmpty) return const SizedBox.shrink();
+    final top = active.first;
+    return InAppAnnouncementBanner(
+      announcement: top,
+      onDismiss: () {
+        ref.read(appConfigProvider.notifier).dismissAnnouncement(instId, top.id);
+      },
+    );
+  }
+
+  Widget _buildGatedBodyContent() {
+    final runtimeCfg = ref.watch(appConfigProvider);
+    final cfg = runtimeCfg.config;
+    if (cfg.isUpdateRequired(AppConfigService.installedAppVersion)) {
+      return ForceUpdateGateScreen(
+        config: cfg,
+        installedVersion: AppConfigService.installedAppVersion,
+        onOpenAccountOrSubscription: () => context.push(AppRoutes.subscription),
+      );
+    }
+    if (cfg.maintenanceMode && _selectedNavIndex != 10) {
+      return MaintenanceGateScreen(
+        config: cfg,
+        onRetry: () => ref
+            .read(appConfigProvider.notifier)
+            .refresh(instituteId: widget.state.instituteId, forceRefresh: true),
+        onOpenAccountOrSubscription: () => context.push(AppRoutes.subscription),
+      );
+    }
+    return _buildAnimatedBodyContent();
+  }
+
   Widget _buildBodyContent() {
     return buildScreenContent(_selectedNavIndex, _navigateToIndex);
   }
@@ -821,5 +1063,292 @@ class _LockablePageScrollPhysics extends PageScrollPhysics {
   double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {
     if (isLocked()) return 0.0;
     return super.applyPhysicsToUserOffset(position, offset);
+  }
+}
+
+/// Dedicated Trial Status Banner Section displayed immediately below the AppBar.
+class _TrialStatusBanner extends ConsumerWidget {
+  final AppState state;
+  const _TrialStatusBanner({required this.state});
+
+  Widget _buildBannerLayout({
+    required BuildContext context,
+    required Color backgroundColor,
+    required Widget leading,
+    required Widget trailing,
+    Decoration? decoration,
+  }) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    return Container(
+      width: double.infinity,
+      decoration: decoration ?? BoxDecoration(color: backgroundColor),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 460 ||
+              (constraints.maxWidth < 600 && textScale > 1.25);
+          return Flex(
+            direction: isNarrow ? Axis.vertical : Axis.horizontal,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment:
+                isNarrow ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+            children: [
+              if (isNarrow) leading else Flexible(child: leading),
+              if (isNarrow)
+                const SizedBox(height: 6)
+              else
+                const SizedBox(width: 12),
+              trailing,
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sub = ref.watch(subscriptionProvider);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final textAccent =
+        isDark ? const Color(0xFF93C5FD) : const Color(0xFF1E3A8A);
+    final textError =
+        isDark ? const Color(0xFFFCA5A5) : const Color(0xFF991B1B);
+
+    // Do not show banner for valid paid active non-trial subscriptions
+    if (sub.status == 'active' &&
+        !sub.isTrial &&
+        sub.isValid &&
+        !sub.clockTampered) {
+      return const SizedBox.shrink();
+    }
+
+    // 0. CLOCK TAMPERED STATE
+    if (sub.clockTampered) {
+      return _buildBannerLayout(
+        context: context,
+        backgroundColor: AppColors.error.withValues(alpha: 0.12),
+        leading: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.schedule_outlined, size: 18, color: textError),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                'Device Clock Error • Enable automatic network time to verify subscription',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: textError,
+                ),
+              ),
+            ),
+          ],
+        ),
+        trailing: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => GoRouter.of(context).push(AppRoutes.subscription),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Text(
+              'Verify Now',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: textError,
+                decoration: TextDecoration.underline,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 0b. REVOKED STATE
+    if (sub.status == 'revoked') {
+      return _buildBannerLayout(
+        context: context,
+        backgroundColor: AppColors.error.withValues(alpha: 0.12),
+        leading: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.block_outlined, size: 18, color: textError),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                'Subscription Revoked • Please renew a plan or contact support',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: textError,
+                ),
+              ),
+            ),
+          ],
+        ),
+        trailing: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => GoRouter.of(context).push(AppRoutes.subscription),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Text(
+              'View Plans',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: textError,
+                decoration: TextDecoration.underline,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 1. ACTIVE TRIAL STATE
+    if (sub.isTrial && sub.isValid) {
+      final days = sub.daysRemaining;
+      final timeText =
+          days > 0 ? '$days ${days == 1 ? "day" : "days"} remaining' : 'Expires today';
+
+      return _buildBannerLayout(
+        context: context,
+        backgroundColor: isDark
+            ? AppColors.accent.withValues(alpha: 0.20)
+            : AppColors.accent.withValues(alpha: 0.12),
+        leading: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.timer_outlined, size: 18, color: textAccent),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                '7-Day Free Trial Active • $timeText',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: textAccent,
+                ),
+              ),
+            ),
+          ],
+        ),
+        trailing: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => GoRouter.of(context).push(AppRoutes.subscription),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Text(
+              'Upgrade Plan',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: textAccent,
+                decoration: TextDecoration.underline,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 2. UN-ACTIVATED TRIAL STATE (Eligible for trial)
+    if (sub.trialEligible && !sub.trialUsed && !sub.isValid) {
+      return _buildBannerLayout(
+        context: context,
+        backgroundColor: Colors.transparent,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: isDark
+                ? [
+                    AppColors.accent.withValues(alpha: 0.22),
+                    AppColors.gradientIndigo.withValues(alpha: 0.16),
+                  ]
+                : [
+                    AppColors.accent.withValues(alpha: 0.12),
+                    AppColors.gradientIndigo.withValues(alpha: 0.08),
+                  ],
+          ),
+        ),
+        leading: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.auto_awesome, size: 18, color: textAccent),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                'Unlock all features with a 7-Day Free Trial',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: textAccent,
+                ),
+              ),
+            ),
+          ],
+        ),
+        trailing: ElevatedButton(
+          onPressed: () async {
+            final confirm = await AppDialogs.showConfirm(
+              context,
+              title: 'Start 7-Day Free Trial',
+              message:
+                  'Start your 100% free 7-day trial of RyuBreed Academia? No credit card required.',
+              confirmLabel: 'Start Trial',
+            );
+            if (confirm == true) {
+              final success = await ref
+                  .read(subscriptionProvider.notifier)
+                  .startTrial(state.instituteId);
+              if (success) {
+                final verified = ref.read(subscriptionProvider);
+                state.activateSmartLicense(
+                  verified.effectivePlanId,
+                  verified.licenseKey ?? 'LIC-TRIAL',
+                );
+              }
+              if (context.mounted) {
+                if (success) {
+                  await AppDialogs.showSuccess(
+                    context,
+                    'Your 7-day free trial is now active! All premium features are unlocked.',
+                    title: 'Trial Activated',
+                  );
+                } else {
+                  await AppDialogs.showError(
+                    context,
+                    'Failed to activate trial. Please check your network connection and try again.',
+                  );
+                }
+              }
+            }
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.accent,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            minimumSize: const Size(44, 34),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+            elevation: 0,
+          ),
+          child: const Text(
+            'Start Trial',
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+          ),
+        ),
+      );
+    }
+
+    // 3. EXPIRED TRIAL / EXPIRED SUBSCRIPTION STATE
+    // Removed duplicate top banner; SubscriptionPage & SubscriptionGuardModal handle expired state.
+    if (sub.status == 'expired' ||
+        (sub.isTrial && !sub.isValid) ||
+        (sub.trialUsed && !sub.isValid)) {
+      return const SizedBox.shrink();
+    }
+
+    return const SizedBox.shrink();
   }
 }

@@ -56,8 +56,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         !state.instituteId.startsWith('mock-') &&
         Firebase.apps.isNotEmpty) {
       try {
-        final profile = await FirebaseService.instance
-            .getInstituteProfile(state.instituteId);
+        final profile = await FirebaseService.instance.getInstituteProfile(
+          state.instituteId,
+        );
         final phone = profile?['phone']?.toString().trim();
         if (mounted && phone != null && phone.isNotEmpty) {
           setState(() => _phone = phone);
@@ -81,25 +82,29 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       router.push(AppRoutes.subscription);
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const SubscriptionPage()),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const SubscriptionPage()));
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textPrimary =
-        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final surfaceColor =
-        isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
+    final surfaceColor = isDark
+        ? AppColors.darkSurface
+        : AppColors.lightSurfaceElevated;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
     final state = ref.watch(appStateProvider);
     final sub = ref.watch(subscriptionProvider);
-    final dynamicPlans = ref.watch(subscriptionPlansProvider).valueOrNull ??
+    final dynamicPlans =
+        ref.watch(subscriptionPlansProvider).valueOrNull ??
         SubscriptionService.instance.cachedPlans;
 
     final batches = ref.watch(batchesProvider).valueOrNull ?? [];
@@ -265,7 +270,10 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             child: Column(
               children: [
                 ListTile(
-                  leading: const Icon(Icons.school_outlined, color: AppColors.accent),
+                  leading: const Icon(
+                    Icons.school_outlined,
+                    color: AppColors.accent,
+                  ),
                   title: const Text('Institute Name'),
                   subtitle: Text(instituteName),
                 ),
@@ -275,7 +283,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                     isEmailVerified
                         ? Icons.verified_user_outlined
                         : Icons.email_outlined,
-                    color: isEmailVerified ? AppColors.success : AppColors.warning,
+                    color: isEmailVerified
+                        ? AppColors.success
+                        : AppColors.warning,
                   ),
                   title: const Text('Email Address'),
                   subtitle: Text(
@@ -283,19 +293,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                         ? '$displayEmail • Verified'
                         : '$displayEmail • Unverified',
                   ),
-                  trailing: (!isEmailVerified && !isMockUser)
-                      ? FilledButton.tonal(
-                          onPressed: () =>
-                              GoRouter.maybeOf(context)?.push(AppRoutes.verifyEmail),
-                          child: const Text('Verify'),
-                        )
-                      : null,
                 ),
                 if (_phone != null && _phone!.isNotEmpty) ...[
                   Divider(height: 1, color: borderColor),
                   ListTile(
-                    leading:
-                        const Icon(Icons.phone_outlined, color: AppColors.accent),
+                    leading: const Icon(
+                      Icons.phone_outlined,
+                      color: AppColors.accent,
+                    ),
                     title: const Text('Contact Phone'),
                     subtitle: Text(_phone!),
                   ),
@@ -303,12 +308,17 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 if (state.instituteId.isNotEmpty) ...[
                   Divider(height: 1, color: borderColor),
                   ListTile(
-                    leading:
-                        const Icon(Icons.badge_outlined, color: AppColors.accent),
+                    leading: const Icon(
+                      Icons.badge_outlined,
+                      color: AppColors.accent,
+                    ),
                     title: const Text('Institute ID'),
                     subtitle: Text(
                       state.instituteId,
-                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                      ),
                     ),
                   ),
                 ],
@@ -415,10 +425,7 @@ class _StatCard extends StatelessWidget {
                   ),
                   Text(
                     label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: textSecondary,
-                    ),
+                    style: TextStyle(fontSize: 12, color: textSecondary),
                   ),
                 ],
               ),

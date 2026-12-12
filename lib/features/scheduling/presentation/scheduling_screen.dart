@@ -334,10 +334,8 @@ class _SchedulingScreenState extends ConsumerState<SchedulingScreen> with Single
                     icon: Icons.calendar_today_outlined,
                     title: 'No Classes on $_selectedDay',
                     subtitle: _selectedBatchFilter != null
-                        ? 'No schedule for this batch. Tap below to add a class.'
+                        ? 'No schedule for this batch. Tap the + button to add a class.'
                         : 'No lectures scheduled across the institute for $_selectedDay.',
-                    actionLabel: '+ Add Class',
-                    onAction: () => TimetableFormSheet.show(context, initialDay: _selectedDay),
                   ),
                 );
               }
@@ -545,8 +543,6 @@ class _SchedulingScreenState extends ConsumerState<SchedulingScreen> with Single
               icon: Icons.celebration_outlined,
               title: 'No Holidays Configured',
               subtitle: 'Add upcoming festival breaks, exams, or national holidays to the institute calendar.',
-              actionLabel: '+ Add Holiday',
-              onAction: () => HolidayFormSheet.show(context),
             ),
           );
         }

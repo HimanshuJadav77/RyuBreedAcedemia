@@ -139,8 +139,7 @@ class SyncManager {
               'value': val,
               'lastModified': localTs,
               'instituteId': instituteId,
-            }, SetOptions(merge: true))
-            .timeout(const Duration(seconds: 12));
+            }, SetOptions(merge: true));
         await _dbService.setSetting('${baseKey}_dirty_$instituteId', '0');
       } catch (e) {
         AppLogger.warning(
@@ -158,8 +157,7 @@ class SyncManager {
             .doc(instituteId)
             .collection('settings')
             .doc(baseKey)
-            .get()
-            .timeout(const Duration(seconds: 12));
+            .get();
         if (!doc.exists) continue;
         final data = doc.data();
         if (data == null || data['value'] == null) continue;
@@ -333,7 +331,7 @@ class SyncManager {
       );
     }
 
-    // Authoritative 3-operations-per-day combined backup/restore limit enforcement
+    // Authoritative plan-based daily backup/restore limit enforcement
     if (!_bypassAuthForTesting || _enforceQuotaInTesting) {
       final opId = 'backup_${instituteId}_${DateTime.now().toUtc().millisecondsSinceEpoch}';
       final authRes = await SubscriptionService.instance.authorizeBackupOrRestore(
@@ -369,8 +367,7 @@ class SyncManager {
         await _firestore
             .collection('institutes')
             .doc(instituteId)
-            .get()
-            .timeout(const Duration(seconds: 12));
+            .get();
       } catch (probeError) {
         AppLogger.info(
           'Cloud probe notice (Firestore unreachable, operating in local mode): $probeError',
@@ -431,7 +428,7 @@ class SyncManager {
                 batch.set(docRef, dataToPush, SetOptions(merge: true));
               }
 
-              await batch.commit().timeout(const Duration(seconds: 15));
+              await batch.commit();
 
               // Mark chunk as synced in SQLite only upon successful batch commit
               for (final row in chunk) {
@@ -514,7 +511,7 @@ class SyncManager {
               pushedCount++;
             }
 
-            await deleteBatch.commit().timeout(const Duration(seconds: 15));
+            await deleteBatch.commit();
 
             // Delete ONLY the successfully committed chunk of tombstones from SQLite
             final db = await _dbService.database;
@@ -571,9 +568,7 @@ class SyncManager {
             );
           }
 
-          final querySnapshot = await query.get().timeout(
-            const Duration(seconds: 15),
-          );
+          final querySnapshot = await query.get();
 
           for (final doc in querySnapshot.docs) {
             try {
@@ -834,7 +829,7 @@ class SyncManager {
       }
     }
 
-    // Authoritative 3-operations-per-day combined backup/restore limit enforcement
+    // Authoritative plan-based daily backup/restore limit enforcement
     if (!_bypassAuthForTesting || _enforceQuotaInTesting) {
       final opId = 'restore_${instituteId}_${DateTime.now().toUtc().millisecondsSinceEpoch}';
       final authRes = await SubscriptionService.instance.authorizeBackupOrRestore(
@@ -869,8 +864,7 @@ class SyncManager {
         await _firestore
             .collection('institutes')
             .doc(instituteId)
-            .get()
-            .timeout(const Duration(seconds: 12));
+            .get();
       } catch (probeError) {
         AppLogger.info(
           'Cloud restore probe notice (Firestore unreachable, using local data): $probeError',
@@ -888,6 +882,7 @@ class SyncManager {
         );
       }
 
+      // Process all collections; individual failures are caught per-collection
       for (final mapping in syncTableMappings) {
         final table = mapping['table']!;
         final collection = mapping['collection']!;
@@ -901,8 +896,7 @@ class SyncManager {
               .collection('institutes')
               .doc(instituteId)
               .collection(collection)
-              .get()
-              .timeout(const Duration(seconds: 15));
+              .get();
 
           for (final doc in querySnapshot.docs) {
             try {
@@ -961,13 +955,15 @@ class SyncManager {
         );
       }
 
+      // Always pull synced settings (staff directory, timetable, holidays) even if collections failed
+      await _pullSyncedSettings(instituteId);
+
       // Also restore institute profile document if available
       try {
         final profileDoc = await _firestore
             .collection('institutes')
             .doc(instituteId)
-            .get()
-            .timeout(const Duration(seconds: 10));
+            .get();
         final profileData = profileDoc.data();
         if (profileData != null) {
           if (profileData['name'] != null &&
@@ -985,8 +981,6 @@ class SyncManager {
           }
         }
       } catch (_) {}
-
-      await _pullSyncedSettings(instituteId);
 
       if (failedCollections.isNotEmpty) {
         // DO NOT advance checkpoints if ANY required collection failed!
@@ -1161,7 +1155,8 @@ class SyncManager {
     if (!currentSub.canAccess(FeatureKey.cloudSync)) {
       return null;
     }
-    if (currentSub.dailyBackupOps.limit > 0 && currentSub.dailyBackupOps.remaining <= 0) {
+    if (currentSub.dailyBackupOps.limit != 0 &&
+        !currentSub.dailyBackupOps.canOperate) {
       AppLogger.info('Automatic backup paused: daily backup/restore quota reached.');
       return null;
     }

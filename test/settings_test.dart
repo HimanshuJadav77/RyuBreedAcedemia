@@ -107,7 +107,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Subscription'), findsOneWidget);
-    expect(find.text('Local Only'), findsOneWidget);
     expect(find.text('Manage'), findsOneWidget);
 
     // Ensure quotas, pricing, history, or renewal details are not shown in Settings Subscription container
@@ -116,7 +115,8 @@ void main() {
     expect(find.textContaining('Unlimited'), findsNothing);
 
     await tester.tap(find.text('Manage'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(SubscriptionPage), findsOneWidget);
   });
 

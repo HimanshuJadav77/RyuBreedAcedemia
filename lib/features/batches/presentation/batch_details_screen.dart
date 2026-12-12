@@ -4,6 +4,10 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/subscription/subscription_feature_guard.dart';
+import '../../../core/subscription/subscription_guard_modal.dart';
+import '../../../core/subscription/subscription_model.dart';
+import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../students/presentation/student_details_screen.dart';
@@ -28,6 +32,14 @@ class BatchDetailsScreen extends ConsumerWidget {
     WidgetRef ref,
     BatchModel currentBatch,
   ) async {
+    if (!SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.batches,
+      () {},
+    )) {
+      return;
+    }
     final confirmed = await AppDialogs.showConfirm(
       context,
       title: 'Delete Batch',
@@ -99,8 +111,12 @@ class BatchDetailsScreen extends ConsumerWidget {
           IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: 'Edit Batch',
-            onPressed: () =>
-                BatchFormSheet.show(context, batchToEdit: currentBatch),
+            onPressed: () => SubscriptionFeatureGuard.protectScreen(
+              context,
+              ref,
+              AppScreenKey.batches,
+              () => BatchFormSheet.show(context, batchToEdit: currentBatch),
+            ),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline, color: AppColors.error),
@@ -274,7 +290,26 @@ class BatchDetailsScreen extends ConsumerWidget {
               TextButton.icon(
                 icon: const Icon(Icons.person_add_outlined, size: 16),
                 label: const Text('Add Student'),
-                onPressed: () => StudentFormSheet.show(context),
+                onPressed: () => SubscriptionFeatureGuard.protectScreen(
+                  context,
+                  ref,
+                  AppScreenKey.students,
+                  () {
+                    final sub = ref.read(subscriptionProvider);
+                    final count = (studentsAsync.value ?? []).length;
+                    if (!sub.canAddStudent(count)) {
+                      SubscriptionGuardModal.showForQuota(
+                        context,
+                        'students',
+                        customMessage: sub.isValid
+                            ? 'Your current plan allows up to ${sub.maxStudents} students. Upgrade to enroll more.'
+                            : 'An active subscription or trial is required to enroll students.',
+                      );
+                      return;
+                    }
+                    StudentFormSheet.show(context);
+                  },
+                ),
               ),
             ],
           ),
@@ -283,24 +318,36 @@ class BatchDetailsScreen extends ConsumerWidget {
 
           // Students Roster List
           if (enrolledStudents.isEmpty)
-            Card(
-              color: surfaceColor,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: borderColor),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: 24,
+                horizontal: 16,
               ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 24,
-                  horizontal: 16,
-                ),
-                child: EmptyView(
-                  icon: Icons.people_outline,
-                  title: 'No Students in this Batch',
-                  subtitle:
-                      'Enroll students into ${currentBatch.name} to track attendance and fees.',
-                  actionLabel: 'Enroll Student',
-                  onAction: () => StudentFormSheet.show(context),
+              child: EmptyView(
+                icon: Icons.people_outline,
+                title: 'No Students in this Batch',
+                subtitle:
+                    'Enroll students into ${currentBatch.name} to track attendance and fees.',
+                actionLabel: 'Enroll Student',
+                onAction: () => SubscriptionFeatureGuard.protectScreen(
+                  context,
+                  ref,
+                  AppScreenKey.students,
+                  () {
+                    final sub = ref.read(subscriptionProvider);
+                    final count = (studentsAsync.value ?? []).length;
+                    if (!sub.canAddStudent(count)) {
+                      SubscriptionGuardModal.showForQuota(
+                        context,
+                        'students',
+                        customMessage: sub.isValid
+                            ? 'Your current plan allows up to ${sub.maxStudents} students. Upgrade to enroll more.'
+                            : 'An active subscription or trial is required to enroll students.',
+                      );
+                      return;
+                    }
+                    StudentFormSheet.show(context);
+                  },
                 ),
               ),
             )

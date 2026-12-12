@@ -20,6 +20,7 @@ class PdfService {
     required double amountPaidNow,
     required String paymentMode,
     String? transactionId,
+    String paymentStatus = 'PAID',
   }) async {
     final pdf = pw.Document();
     final nowFormatted = DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.now());
@@ -253,7 +254,7 @@ class PdfService {
                     pw.Text('Payment Mode: $paymentMode', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey800)),
                     if (transactionId != null && transactionId.isNotEmpty)
                       pw.Text('Transaction ID: $transactionId', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey800)),
-                    pw.Text('Status: SUCCESS / VERIFIED', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
+                    pw.Text('Status: $paymentStatus', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
                   ],
                 ),
               ),
@@ -656,6 +657,7 @@ class PdfService {
     required double amountPaidNow,
     required String paymentMode,
     String? transactionId,
+    String paymentStatus = 'PAID',
   }) async {
     final bytes = await generateFeeReceiptBytes(
       instituteName: instituteName,
@@ -664,6 +666,7 @@ class PdfService {
       amountPaidNow: amountPaidNow,
       paymentMode: paymentMode,
       transactionId: transactionId,
+      paymentStatus: paymentStatus,
     );
 
     await Printing.sharePdf(

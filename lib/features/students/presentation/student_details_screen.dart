@@ -5,6 +5,8 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/subscription/subscription_feature_guard.dart';
+import '../../../core/subscription/subscription_model.dart';
 import '../../../core/ui/app_dialogs.dart';
 import 'student_form_sheet.dart';
 
@@ -22,6 +24,14 @@ class StudentDetailsScreen extends ConsumerWidget {
   }
 
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
+    if (!SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.students,
+      () {},
+    )) {
+      return;
+    }
     final confirmed = await AppDialogs.showConfirm(
       context,
       title: 'Delete Student',
@@ -97,8 +107,12 @@ class StudentDetailsScreen extends ConsumerWidget {
           IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: 'Edit Student',
-            onPressed: () =>
-                StudentFormSheet.show(context, studentToEdit: currentStudent),
+            onPressed: () => SubscriptionFeatureGuard.protectScreen(
+              context,
+              ref,
+              AppScreenKey.students,
+              () => StudentFormSheet.show(context, studentToEdit: currentStudent),
+            ),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline, color: AppColors.error),

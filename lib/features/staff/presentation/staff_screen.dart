@@ -29,33 +29,30 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
   String _selectedRoleFilter = 'all'; // 'all', 'teacher', 'admin', 'accountant'
 
   void _openAddStaff(BuildContext context) {
-    SubscriptionFeatureGuard.protectScreen(
-      context,
-      ref,
-      AppScreenKey.staff,
-      () {
-        final sub = ref.read(subscriptionProvider);
-        final staffCount = ref.read(staffProvider).valueOrNull?.length ?? 0;
-        if (!sub.canAddStaff(staffCount)) {
-          SubscriptionGuardModal.showForQuota(
-            context,
-            'staff',
-            customMessage: sub.isValid
-                ? 'Your current plan (${sub.resolveDisplayTitle()}) allows up to ${sub.maxStaff} staff members. Upgrade to add more staff.'
-                : 'Your subscription or trial has expired. Subscribe to add new staff members.',
-          );
-          return;
-        }
-        StaffFormSheet.show(context);
-      },
-    );
+    SubscriptionFeatureGuard.protectScreen(context, ref, AppScreenKey.staff, () {
+      final sub = ref.read(subscriptionProvider);
+      final staffCount = ref.read(staffProvider).valueOrNull?.length ?? 0;
+      if (!sub.canAddStaff(staffCount)) {
+        SubscriptionGuardModal.showForQuota(
+          context,
+          'staff',
+          customMessage: sub.isValid
+              ? 'Your current plan (${sub.resolveDisplayTitle()}) allows up to ${sub.maxStaff} staff members. Upgrade to add more staff.'
+              : 'Your subscription or trial has expired. Subscribe to add new staff members.',
+        );
+        return;
+      }
+      StaffFormSheet.show(context);
+    });
   }
 
   @override
   void initState() {
     super.initState();
     _searchController.addListener(() {
-      setState(() => _searchQuery = _searchController.text.trim().toLowerCase());
+      setState(
+        () => _searchQuery = _searchController.text.trim().toLowerCase(),
+      );
     });
   }
 
@@ -82,7 +79,9 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Remove Staff Member?'),
-        content: Text('Are you sure you want to remove "$name" from the staff directory?'),
+        content: Text(
+          'Are you sure you want to remove "$name" from the staff directory?',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -105,15 +104,23 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final surfaceColor = isDark
+        ? AppColors.darkSurface
+        : AppColors.lightSurfaceElevated;
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.lightTextSecondary;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
     final appState = ref.watch(appStateProvider);
     final staffAsync = ref.watch(staffProvider);
     final batchesAsync = ref.watch(batchesProvider);
-    final batchNameMap = {for (final b in (batchesAsync.value ?? <BatchModel>[])) b.id: b.name};
+    final batchNameMap = {
+      for (final b in (batchesAsync.value ?? <BatchModel>[])) b.id: b.name,
+    };
 
     final sub = ref.watch(subscriptionProvider);
     final maxStaffAllowed = sub.maxStaff;
@@ -139,7 +146,11 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.badge_outlined, size: 16, color: AppColors.accent),
+                        const Icon(
+                          Icons.badge_outlined,
+                          size: 16,
+                          color: AppColors.accent,
+                        ),
                         const SizedBox(width: 6),
                         Text(
                           'Staff Quota: $staffCount/$maxStaffAllowed ($planTitle)',
@@ -153,21 +164,34 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                     ),
                     if (isLimitReached)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.error.withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
+                          border: Border.all(
+                            color: AppColors.error.withValues(alpha: 0.3),
+                          ),
                         ),
                         child: const Text(
                           'Limit Reached',
-                          style: TextStyle(fontSize: 11, color: AppColors.error, fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppColors.error,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       )
                     else if (!sub.isValid)
                       Text(
                         'Subscribe to unlock staff management',
-                        style: TextStyle(fontSize: 11, color: AppColors.accent, fontWeight: FontWeight.w500),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.accent,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                   ],
                 ),
@@ -182,7 +206,10 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                       hintText: 'Search staff by name, email, phone...',
                       hintStyle: TextStyle(fontSize: 13, color: textSecondary),
                       prefixIcon: const Icon(Icons.search, size: 20),
-                      contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
+                      contentPadding: const EdgeInsets.symmetric(
+                        vertical: 0,
+                        horizontal: 12,
+                      ),
                       suffixIcon: _searchQuery.isNotEmpty
                           ? IconButton(
                               icon: const Icon(Icons.clear, size: 16),
@@ -206,48 +233,68 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                       FilterChip(
                         label: const Text('All Staff'),
                         selected: _selectedRoleFilter == 'all',
-                        onSelected: (_) => setState(() => _selectedRoleFilter = 'all'),
+                        onSelected: (_) =>
+                            setState(() => _selectedRoleFilter = 'all'),
                         selectedColor: AppColors.accent.withValues(alpha: 0.15),
                         labelStyle: TextStyle(
                           fontSize: 12,
-                          fontWeight: _selectedRoleFilter == 'all' ? FontWeight.w600 : FontWeight.normal,
-                          color: _selectedRoleFilter == 'all' ? AppColors.accent : textSecondary,
+                          fontWeight: _selectedRoleFilter == 'all'
+                              ? FontWeight.w600
+                              : FontWeight.normal,
+                          color: _selectedRoleFilter == 'all'
+                              ? AppColors.accent
+                              : textSecondary,
                         ),
                       ),
                       const SizedBox(width: 8),
                       FilterChip(
                         label: const Text('Teachers'),
                         selected: _selectedRoleFilter == 'teacher',
-                        onSelected: (_) => setState(() => _selectedRoleFilter = 'teacher'),
+                        onSelected: (_) =>
+                            setState(() => _selectedRoleFilter = 'teacher'),
                         selectedColor: AppColors.accent.withValues(alpha: 0.15),
                         labelStyle: TextStyle(
                           fontSize: 12,
-                          fontWeight: _selectedRoleFilter == 'teacher' ? FontWeight.w600 : FontWeight.normal,
-                          color: _selectedRoleFilter == 'teacher' ? AppColors.accent : textSecondary,
+                          fontWeight: _selectedRoleFilter == 'teacher'
+                              ? FontWeight.w600
+                              : FontWeight.normal,
+                          color: _selectedRoleFilter == 'teacher'
+                              ? AppColors.accent
+                              : textSecondary,
                         ),
                       ),
                       const SizedBox(width: 8),
                       FilterChip(
                         label: const Text('Admins'),
                         selected: _selectedRoleFilter == 'admin',
-                        onSelected: (_) => setState(() => _selectedRoleFilter = 'admin'),
+                        onSelected: (_) =>
+                            setState(() => _selectedRoleFilter = 'admin'),
                         selectedColor: AppColors.accent.withValues(alpha: 0.15),
                         labelStyle: TextStyle(
                           fontSize: 12,
-                          fontWeight: _selectedRoleFilter == 'admin' ? FontWeight.w600 : FontWeight.normal,
-                          color: _selectedRoleFilter == 'admin' ? AppColors.accent : textSecondary,
+                          fontWeight: _selectedRoleFilter == 'admin'
+                              ? FontWeight.w600
+                              : FontWeight.normal,
+                          color: _selectedRoleFilter == 'admin'
+                              ? AppColors.accent
+                              : textSecondary,
                         ),
                       ),
                       const SizedBox(width: 8),
                       FilterChip(
                         label: const Text('Accountants'),
                         selected: _selectedRoleFilter == 'accountant',
-                        onSelected: (_) => setState(() => _selectedRoleFilter = 'accountant'),
+                        onSelected: (_) =>
+                            setState(() => _selectedRoleFilter = 'accountant'),
                         selectedColor: AppColors.accent.withValues(alpha: 0.15),
                         labelStyle: TextStyle(
                           fontSize: 12,
-                          fontWeight: _selectedRoleFilter == 'accountant' ? FontWeight.w600 : FontWeight.normal,
-                          color: _selectedRoleFilter == 'accountant' ? AppColors.accent : textSecondary,
+                          fontWeight: _selectedRoleFilter == 'accountant'
+                              ? FontWeight.w600
+                              : FontWeight.normal,
+                          color: _selectedRoleFilter == 'accountant'
+                              ? AppColors.accent
+                              : textSecondary,
                         ),
                       ),
                     ],
@@ -261,7 +308,8 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
           // Staff List
           Expanded(
             child: staffAsync.when(
-              loading: () => const LoadingView(message: 'Loading staff directory...'),
+              loading: () =>
+                  const LoadingView(message: 'Loading staff directory...'),
               error: (err, _) => ErrorView(
                 message: 'Failed to load staff: $err',
                 onRetry: () => ref.read(staffProvider.notifier).refresh(),
@@ -269,14 +317,16 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
               data: (staffList) {
                 final filtered = staffList.where((s) {
                   // Role Filter
-                  if (_selectedRoleFilter != 'all' && s.role.toLowerCase() != _selectedRoleFilter) {
+                  if (_selectedRoleFilter != 'all' &&
+                      s.role.toLowerCase() != _selectedRoleFilter) {
                     return false;
                   }
 
                   // Search Filter
                   if (_searchQuery.isNotEmpty) {
                     final q = _searchQuery;
-                    final matches = s.name.toLowerCase().contains(q) ||
+                    final matches =
+                        s.name.toLowerCase().contains(q) ||
                         s.email.toLowerCase().contains(q) ||
                         s.phone.toLowerCase().contains(q) ||
                         s.role.toLowerCase().contains(q) ||
@@ -288,15 +338,16 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                 }).toList();
 
                 if (filtered.isEmpty) {
-                  final isFilteredOrSearched = _searchQuery.isNotEmpty || _selectedRoleFilter != 'all';
+                  final isFilteredOrSearched =
+                      _searchQuery.isNotEmpty || _selectedRoleFilter != 'all';
                   return EmptyView(
-                    title: isFilteredOrSearched ? 'No Staff Members Found' : 'No Staff Members',
+                    title: isFilteredOrSearched
+                        ? 'No Staff Members Found'
+                        : 'No Staff Members',
                     subtitle: isFilteredOrSearched
                         ? 'No staff match the search query.'
                         : 'Faculty teachers and staff members will appear here.',
                     icon: Icons.badge_outlined,
-                    actionLabel: '+ Add Staff',
-                    onAction: () => _openAddStaff(context),
                   );
                 }
 
@@ -311,12 +362,13 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                           16,
                           80 + MediaQuery.paddingOf(context).bottom,
                         ),
-                        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 520,
-                          mainAxisExtent: 175,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                        ),
+                        gridDelegate:
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                              maxCrossAxisExtent: 520,
+                              mainAxisExtent: 175,
+                              crossAxisSpacing: 12,
+                              mainAxisSpacing: 12,
+                            ),
                         itemCount: filtered.length,
                         itemBuilder: (context, index) {
                           return _buildStaffItem(
@@ -385,7 +437,13 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
 
     // Extract Initials
     final initials = member.name.trim().isNotEmpty
-        ? member.name.trim().split(' ').map((p) => p.isNotEmpty ? p[0] : '').take(2).join().toUpperCase()
+        ? member.name
+              .trim()
+              .split(' ')
+              .map((p) => p.isNotEmpty ? p[0] : '')
+              .take(2)
+              .join()
+              .toUpperCase()
         : 'ST';
 
     return Card(
@@ -407,7 +465,13 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                 CircleAvatar(
                   backgroundColor: AppColors.accent.withValues(alpha: 0.12),
                   foregroundColor: AppColors.accent,
-                  child: Text(initials, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  child: Text(
+                    initials,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 12),
 
@@ -428,9 +492,14 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                       Row(
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
                             decoration: BoxDecoration(
-                              color: _getRoleBadgeColor(member.role).withValues(alpha: 0.1),
+                              color: _getRoleBadgeColor(
+                                member.role,
+                              ).withValues(alpha: 0.1),
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
@@ -447,7 +516,9 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                             member.isActive ? 'Active' : 'Inactive',
                             style: TextStyle(
                               fontSize: 11,
-                              color: member.isActive ? Colors.green : Colors.grey,
+                              color: member.isActive
+                                  ? Colors.green
+                                  : Colors.grey,
                             ),
                           ),
                         ],
@@ -463,13 +534,17 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                     if (val == 'edit') {
                       StaffFormSheet.show(context, staffToEdit: member);
                     } else if (val == 'toggle') {
-                      ref.read(staffProvider.notifier).toggleStaffStatus(member.id);
+                      ref
+                          .read(staffProvider.notifier)
+                          .toggleStaffStatus(member.id);
                     } else if (val == 'delete') {
                       _confirmRemove(
                         context: context,
                         name: member.name,
                         onConfirm: () {
-                          ref.read(staffProvider.notifier).removeStaff(member.id);
+                          ref
+                              .read(staffProvider.notifier)
+                              .removeStaff(member.id);
                           appState.removeStaff(member.id);
                         },
                       );
@@ -490,9 +565,16 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                       value: 'toggle',
                       child: Row(
                         children: [
-                          Icon(member.isActive ? Icons.block_outlined : Icons.check_circle_outline, size: 18),
+                          Icon(
+                            member.isActive
+                                ? Icons.block_outlined
+                                : Icons.check_circle_outline,
+                            size: 18,
+                          ),
                           const SizedBox(width: 8),
-                          Text(member.isActive ? 'Mark Inactive' : 'Mark Active'),
+                          Text(
+                            member.isActive ? 'Mark Inactive' : 'Mark Active',
+                          ),
                         ],
                       ),
                     ),
@@ -500,9 +582,16 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                       value: 'delete',
                       child: Row(
                         children: [
-                          Icon(Icons.delete_outline, size: 18, color: AppColors.error),
+                          Icon(
+                            Icons.delete_outline,
+                            size: 18,
+                            color: AppColors.error,
+                          ),
                           SizedBox(width: 8),
-                          Text('Remove', style: TextStyle(color: AppColors.error)),
+                          Text(
+                            'Remove',
+                            style: TextStyle(color: AppColors.error),
+                          ),
                         ],
                       ),
                     ),
@@ -517,7 +606,10 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
               children: [
                 Icon(Icons.phone_outlined, size: 14, color: textSecondary),
                 const SizedBox(width: 6),
-                Text(member.phone, style: TextStyle(fontSize: 12, color: textSecondary)),
+                Text(
+                  member.phone,
+                  style: TextStyle(fontSize: 12, color: textSecondary),
+                ),
                 const SizedBox(width: 16),
                 Icon(Icons.email_outlined, size: 14, color: textSecondary),
                 const SizedBox(width: 6),
@@ -540,14 +632,20 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                 children: member.batchIds.map((bId) {
                   final displayName = batchNameMap[bId] ?? bId;
                   return Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
                     decoration: BoxDecoration(
                       color: AppColors.accent.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
                       displayName,
-                      style: const TextStyle(fontSize: 11, color: AppColors.accent),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.accent,
+                      ),
                     ),
                   );
                 }).toList(),

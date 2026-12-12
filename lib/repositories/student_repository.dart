@@ -2,6 +2,7 @@ import '../database/sqlite_service.dart';
 import '../state/app_state.dart';
 import 'base_repository.dart';
 import '../core/security/app_logger.dart';
+import '../core/subscription/subscription_service.dart';
 
 class StudentRepository implements BaseRepository<StudentModel> {
   @override
@@ -26,8 +27,16 @@ class StudentRepository implements BaseRepository<StudentModel> {
     return _fromMap(rows.first);
   }
 
+  Future<void> _enforceStudentQuota({int addCount = 1}) async {
+    final sub = SubscriptionService.instance.current;
+    if (sub.instituteId.isEmpty) return;
+    final existing = await dbService.queryAll(tableName);
+    sub.assertCanAddStudents(existing.length, addCount: addCount);
+  }
+
   @override
   Future<int> insert(StudentModel student, {String? instituteId}) async {
+    await _enforceStudentQuota(addCount: 1);
     return await dbService.insert(tableName, _toMap(student, instituteId: instituteId));
   }
 
@@ -58,6 +67,7 @@ class StudentRepository implements BaseRepository<StudentModel> {
     String? batchId, {
     String? instituteId,
   }) async {
+    await _enforceStudentQuota(addCount: 1);
     final db = await dbService.database;
     final scopeId = (instituteId != null && instituteId.isNotEmpty)
         ? instituteId
@@ -67,6 +77,28 @@ class StudentRepository implements BaseRepository<StudentModel> {
       final data = _toMap(student, instituteId: scopeId);
       data['lastModified'] = now;
       data['syncStatus'] = 0;
+
+      // Apply batch fee structure automatically if student has no explicit initial due/paid
+      if ((student.feeDue == 0 && student.feePaid == 0) &&
+          student.batch.trim().isNotEmpty &&
+          scopeId != null &&
+          scopeId.isNotEmpty) {
+        final feeRows = await txn.query(
+          'FeeStructures',
+          columns: ['amount'],
+          where: 'instituteId = ? AND LOWER(batchName) = ? AND isActive = 1',
+          whereArgs: [scopeId, student.batch.trim().toLowerCase()],
+          limit: 1,
+        );
+        if (feeRows.isNotEmpty) {
+          final batchFee = (feeRows.first['amount'] as num?)?.toDouble() ?? 0.0;
+          if (batchFee > 0) {
+            data['feeDue'] = batchFee;
+            data['feeDuePaise'] = (batchFee * 100).round();
+          }
+        }
+      }
+
       await txn.insert(tableName, data);
 
       if (batchId != null &&
@@ -94,6 +126,7 @@ class StudentRepository implements BaseRepository<StudentModel> {
     String? instituteId,
   }) async {
     if (students.isEmpty) return;
+    await _enforceStudentQuota(addCount: students.length);
     final db = await dbService.database;
     final scopeId = (instituteId != null && instituteId.isNotEmpty)
         ? instituteId

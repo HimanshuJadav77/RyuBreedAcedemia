@@ -105,7 +105,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       try {
         final sub = await SubscriptionService.instance.fetchAndVerifyLicense(
           instituteId,
+          forceRefresh: true,
         );
+        await ref.read(subscriptionProvider.notifier).refreshBackupQuota(instituteId);
         state.setPlan(sub.plan);
         if (sub.licenseKey != null && sub.licenseKey!.isNotEmpty) {
           state.activateSmartLicense(sub.effectivePlanId, sub.licenseKey!);
@@ -470,6 +472,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final result = await BackupService.instance.importFullBackup(
         decoded,
         instituteId: state.instituteId,
+        allowCrossInstitute: false,
       );
 
       if (!mounted) return;
@@ -564,6 +567,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     final state = ref.watch(appStateProvider);
     final sub = ref.watch(subscriptionProvider);
+    final backupUnlimited = sub.isDailyBackupUnlimited;
+    final backupLimit = sub.effectiveDailyBackupLimit;
+    final backupQuotaReached =
+        sub.isValid &&
+        !backupUnlimited &&
+        backupLimit > 0 &&
+        sub.dailyBackupOps.remaining <= 0;
     final dynamicPlans =
         ref.watch(subscriptionPlansProvider).valueOrNull ??
         SubscriptionService.instance.cachedPlans;
@@ -945,22 +955,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'Daily Cloud Operations Left',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: textSecondary,
+                    Flexible(
+                      child: Text(
+                        'Daily Cloud Operations Left',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: textSecondary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
-                      sub.isValid
-                          ? '${sub.dailyBackupOps.remaining}/${sub.dailyBackupOps.limit > 0 ? sub.dailyBackupOps.limit : 3}'
-                          : 'Locked',
+                      !sub.isValid
+                          ? 'Locked'
+                          : (backupUnlimited
+                                ? 'Unlimited'
+                                : '${sub.dailyBackupOps.remaining}/$backupLimit'),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: (sub.isValid && sub.dailyBackupOps.remaining == 0 && sub.dailyBackupOps.limit > 0)
+                        color: backupQuotaReached
                             ? AppColors.warning
                             : accentFg,
                       ),
@@ -968,7 +984,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ],
                 ),
               ),
-              if (sub.isValid && sub.dailyBackupOps.limit > 0 && sub.dailyBackupOps.remaining == 0)
+              if (backupQuotaReached)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
                   child: Align(
@@ -1058,7 +1074,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
         const SizedBox(height: 20),
 
-        // 5. Account (Sign Out only)
+        // 5. Account (with optional 2FA Email OTP)
         Padding(
           padding: const EdgeInsets.only(left: 4, bottom: 8),
           child: Text(
@@ -1077,21 +1093,61 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             side: BorderSide(color: borderColor),
           ),
           color: surfaceColor,
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 6,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Two-Factor Email OTP (2FA) Switch
+                SwitchListTile.adaptive(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  title: Text(
+                    'Two-Factor Email OTP (2FA)',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Requires 6-digit email OTP on every login',
+                    style: TextStyle(fontSize: 12, color: textSecondary),
+                  ),
+                  value: state.twoFactorEnabled,
+                  onChanged: (value) async {
+                    setState(() {});
+                    await state.setTwoFactorEnabled(value);
+                  },
+                ),
+                const SizedBox(height: 12),
+                Card(
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(color: borderColor),
+                  ),
+                  color: surfaceColor,
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 6,
+                    ),
+                    leading: const Icon(Icons.lock_outlined,
+                        color: AppColors.warning),
+                    title: const Text(
+                      'Sign Out',
+                      style: TextStyle(
+                        color: AppColors.error,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: const Text('Keep local data safe on this device'),
+                    onTap: () => _confirmSignOut(context, state),
+                  ),
+                ),
+              ],
             ),
-            leading: const Icon(Icons.logout_rounded, color: AppColors.error),
-            title: const Text(
-              'Sign Out',
-              style: TextStyle(
-                color: AppColors.error,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            subtitle: const Text('Keep local data safe on this device'),
-            onTap: () => _confirmSignOut(context, state),
           ),
         ),
         const SizedBox(height: 28),

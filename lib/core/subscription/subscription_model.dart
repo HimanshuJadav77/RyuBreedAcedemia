@@ -109,6 +109,13 @@ class PlanTierConfig {
   });
 }
 
+class SubscriptionEnforcementException implements Exception {
+  final String message;
+  const SubscriptionEnforcementException(this.message);
+  @override
+  String toString() => 'SubscriptionEnforcementException: $message';
+}
+
 enum PlanTier {
   free('unsubscribed', 'No Active Plan'),
   core99('core99', 'Core Plan'),
@@ -204,12 +211,11 @@ class PlanQuotas {
       return n;
     }
 
-    final limitRaw = parseQ(json['dailyBackupRestoreLimit'], 3);
     return PlanQuotas(
       maxStudents: parseQ(json['maxStudents'], -1),
       maxBatches: parseQ(json['maxBatches'], -1),
       maxStaff: parseQ(json['maxStaff'], -1),
-      dailyBackupRestoreLimit: limitRaw < 0 ? 3 : limitRaw,
+      dailyBackupRestoreLimit: parseQ(json['dailyBackupRestoreLimit'], 3),
     );
   }
 
@@ -247,11 +253,17 @@ class DailyBackupOpsSummary {
         remaining = 0,
         resetAtIso = null;
 
+  bool get isUnlimited => limit < 0 || limit >= 999999;
+  bool get canOperate => isUnlimited || remaining > 0;
+
   factory DailyBackupOpsSummary.fromJson(Map<String, dynamic>? json) {
     if (json == null) return const DailyBackupOpsSummary.empty();
     final used = (json['used'] as num?)?.toInt() ?? 0;
     final limit = (json['limit'] as num?)?.toInt() ?? 0;
-    final remaining = (json['remaining'] as num?)?.toInt() ?? (limit - used).clamp(0, 999);
+    final unlimited = limit < 0 || limit >= 999999;
+    final remaining = unlimited
+        ? 999999
+        : ((json['remaining'] as num?)?.toInt() ?? (limit - used).clamp(0, 999999));
     return DailyBackupOpsSummary(
       dateKey: json['dateKey']?.toString() ?? '',
       used: used,
@@ -407,6 +419,56 @@ class DynamicPlanInfo {
 }
 
 /// Canonical dynamic subscription & entitlement model
+/// Resolved entitlement record for a single screen or feature returned by the
+/// shared Feature Registry contract.
+class EffectiveFeatureEntitlement {
+  final String featureId;
+  final AccessMode planAllowed;
+  final bool globallyEnabled;
+  final bool instituteRestricted;
+  final AccessMode effectiveAccess;
+  final List<String> allowedActions;
+  final String? restrictionReason;
+
+  const EffectiveFeatureEntitlement({
+    required this.featureId,
+    required this.planAllowed,
+    required this.globallyEnabled,
+    required this.instituteRestricted,
+    required this.effectiveAccess,
+    this.allowedActions = const [],
+    this.restrictionReason,
+  });
+
+  factory EffectiveFeatureEntitlement.fromJson(Map<String, dynamic> json) {
+    final rawActions = json['allowed_actions'];
+    return EffectiveFeatureEntitlement(
+      featureId: (json['feature_id'] ?? '').toString(),
+      planAllowed: AccessMode.parse(json['plan_allowed'], fallback: AccessMode.locked),
+      globallyEnabled: json['globally_enabled'] != false,
+      instituteRestricted: json['institute_restricted'] == true,
+      effectiveAccess: AccessMode.parse(
+        json['effective_access'],
+        fallback: AccessMode.locked,
+      ),
+      allowedActions: rawActions is List
+          ? rawActions.map((e) => e.toString()).toList()
+          : const [],
+      restrictionReason: json['restriction_reason']?.toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'feature_id': featureId,
+        'plan_allowed': planAllowed.toWireString(),
+        'globally_enabled': globallyEnabled,
+        'institute_restricted': instituteRestricted,
+        'effective_access': effectiveAccess.toWireString(),
+        'allowed_actions': allowedActions,
+        if (restrictionReason != null) 'restriction_reason': restrictionReason,
+      };
+}
+
 class SubscriptionModel {
   final String instituteId;
   final String? licenseKey;
@@ -436,11 +498,17 @@ class SubscriptionModel {
   final PlanQuotas quotas;
   final Map<AppScreenKey, AccessMode> screenPermissions;
   final Map<FeatureKey, AccessMode> featurePermissions;
+  final Map<String, EffectiveFeatureEntitlement> effectiveEntitlements;
   final List<String> features;
   final DailyBackupOpsSummary dailyBackupOps;
   final Map<String, dynamic>? signedLicense;
   final bool clockTampered;
   final int? verifiedAtLocalMs;
+  final String? accountStatus;
+  final String? revokedReason;
+  final String? cancellationReason;
+  final DateTime? revokedAt;
+  final DateTime? cancelledAt;
 
   const SubscriptionModel({
     required this.instituteId,
@@ -471,14 +539,21 @@ class SubscriptionModel {
     PlanQuotas? quotas,
     Map<AppScreenKey, AccessMode>? screenPermissions,
     Map<FeatureKey, AccessMode>? featurePermissions,
+    Map<String, EffectiveFeatureEntitlement>? effectiveEntitlements,
     this.features = const [],
     this.dailyBackupOps = const DailyBackupOpsSummary.empty(),
     this.signedLicense,
     this.clockTampered = false,
     this.verifiedAtLocalMs,
+    this.accountStatus,
+    this.revokedReason,
+    this.cancellationReason,
+    this.revokedAt,
+    this.cancelledAt,
   })  : quotas = quotas ?? const PlanQuotas._uninitialized(),
         screenPermissions = screenPermissions ?? const {},
-        featurePermissions = featurePermissions ?? const {};
+        featurePermissions = featurePermissions ?? const {},
+        effectiveEntitlements = effectiveEntitlements ?? const {};
 
   // Backward-compatible constructor parameter alias
   num? get planPriceINR => planPrice;
@@ -537,6 +612,19 @@ class SubscriptionModel {
   int get maxBatches => effectiveQuotas.maxBatches < 0 ? 999999 : effectiveQuotas.maxBatches;
   int get maxStaff => effectiveQuotas.maxStaff < 0 ? 999999 : effectiveQuotas.maxStaff;
 
+  /// Daily cloud backup/restore limit resolved from the live worker summary,
+  /// falling back to the plan quota. Negative means unlimited.
+  int get effectiveDailyBackupLimit {
+    final liveLimit = dailyBackupOps.limit;
+    if (liveLimit != 0) return liveLimit;
+    return effectiveQuotas.dailyBackupRestoreLimit;
+  }
+
+  bool get isDailyBackupUnlimited {
+    final limit = effectiveDailyBackupLimit;
+    return limit < 0 || limit >= 999999;
+  }
+
   bool canAddStudent(int currentCount) {
     if (!isValid) return false;
     final q = effectiveQuotas;
@@ -555,8 +643,56 @@ class SubscriptionModel {
     return q.isStaffUnlimited || currentCount < q.maxStaff;
   }
 
+  void assertCanAddStudents(int currentCount, {int addCount = 1}) {
+    if (screenAccess(AppScreenKey.students) != AccessMode.full) {
+      throw SubscriptionEnforcementException(
+        'Students module is read-only or locked under your current subscription.',
+      );
+    }
+    if (addCount > 0 && !canAddStudent(currentCount + addCount - 1)) {
+      throw SubscriptionEnforcementException(
+        'Student quota exceeded ($currentCount/$maxStudents).',
+      );
+    }
+  }
+
+  void assertCanAddBatches(int currentCount, {int addCount = 1}) {
+    if (screenAccess(AppScreenKey.batches) != AccessMode.full) {
+      throw SubscriptionEnforcementException(
+        'Batches module is read-only or locked under your current subscription.',
+      );
+    }
+    if (addCount > 0 && !canAddBatch(currentCount + addCount - 1)) {
+      throw SubscriptionEnforcementException(
+        'Batch quota exceeded ($currentCount/$maxBatches).',
+      );
+    }
+  }
+
+  void assertCanAddStaff(int currentCount, {int addCount = 1}) {
+    if (screenAccess(AppScreenKey.staff) != AccessMode.full) {
+      throw SubscriptionEnforcementException(
+        'Staff module is read-only or locked under your current subscription.',
+      );
+    }
+    if (addCount > 0 && !canAddStaff(currentCount + addCount - 1)) {
+      throw SubscriptionEnforcementException(
+        'Staff quota exceeded ($currentCount/$maxStaff).',
+      );
+    }
+  }
+
   /// Screen-level dynamic access control (`full`, `read_only`, `locked`)
   AccessMode screenAccess(AppScreenKey screen) {
+    final resolved = effectiveEntitlements[screen.name];
+    if (resolved != null) {
+      if (resolved.instituteRestricted || !resolved.globallyEnabled) {
+        return resolved.effectiveAccess;
+      }
+      if (isValid) {
+        return resolved.effectiveAccess;
+      }
+    }
     if (!isValid) {
       // Restricted non-active mode: core views readable (read-only), settings reachable, modules locked
       final explicit = screenPermissions[screen];
@@ -594,7 +730,14 @@ class SubscriptionModel {
 
   /// Feature-level dynamic access control (`full`, `read_only`, `locked`)
   AccessMode featureAccess(FeatureKey feature) {
+    final resolved = effectiveEntitlements[feature.name];
+    if (resolved != null && (resolved.instituteRestricted || !resolved.globallyEnabled)) {
+      return resolved.effectiveAccess;
+    }
     if (!isValid) return AccessMode.locked;
+    if (resolved != null) {
+      return resolved.effectiveAccess;
+    }
     if (featurePermissions.containsKey(feature)) {
       return featurePermissions[feature]!;
     }
@@ -620,6 +763,20 @@ class SubscriptionModel {
     }
     return AccessMode.locked;
   }
+
+  /// Resolves access by raw feature/screen ID; unknown IDs fail closed (`locked`).
+  AccessMode resolveFeatureById(String featureId) {
+    for (final s in AppScreenKey.values) {
+      if (s.name == featureId) return screenAccess(s);
+    }
+    for (final f in FeatureKey.values) {
+      if (f.name == featureId) return featureAccess(f);
+    }
+    return AccessMode.locked;
+  }
+
+  String? restrictionReasonFor(String featureId) =>
+      effectiveEntitlements[featureId]?.restrictionReason;
 
   bool canAccess(FeatureKey feature) => featureAccess(feature) == AccessMode.full;
   bool canViewFeature(FeatureKey feature) => featureAccess(feature).canView;
@@ -721,6 +878,23 @@ class SubscriptionModel {
     for (final f in FeatureKey.values) f: AccessMode.locked,
   };
 
+  bool get isRevoked => status.toLowerCase() == 'revoked';
+  bool get isCancelled => status.toLowerCase() == 'cancelled';
+  bool get isPending => status.toLowerCase() == 'pending';
+  bool get isSuspended => accountStatus?.toLowerCase() == 'suspended';
+
+  String? get statusReason {
+    if (revokedReason != null && revokedReason!.trim().isNotEmpty) {
+      return revokedReason!.trim();
+    }
+    if (cancellationReason != null && cancellationReason!.trim().isNotEmpty) {
+      return cancellationReason!.trim();
+    }
+    return null;
+  }
+
+  DateTime? get statusChangedAt => revokedAt ?? cancelledAt;
+
   bool get isExpired =>
       status.toLowerCase() == 'expired' ||
       status.toLowerCase() == 'revoked' ||
@@ -782,6 +956,23 @@ class SubscriptionModel {
         out[f] = AccessMode.parse(raw[f.name], fallback: AccessMode.locked);
       }
     }
+    return out;
+  }
+
+  static Map<String, EffectiveFeatureEntitlement> parseEffectiveEntitlements(
+    dynamic raw,
+  ) {
+    if (raw is! Map) return const {};
+    final out = <String, EffectiveFeatureEntitlement>{};
+    raw.forEach((key, value) {
+      if (value is Map) {
+        final ent = EffectiveFeatureEntitlement.fromJson(
+          Map<String, dynamic>.from(value),
+        );
+        final id = ent.featureId.isNotEmpty ? ent.featureId : key.toString();
+        out[id] = ent;
+      }
+    });
     return out;
   }
 
@@ -877,15 +1068,30 @@ class SubscriptionModel {
           : (serverValid == true ? null : const PlanQuotas.zero()),
       screenPermissions: parseScreenPermissions(json['screenPermissions']),
       featurePermissions: parseFeaturePermissions(json['featurePermissions']),
+      effectiveEntitlements: parseEffectiveEntitlements(json['effectiveEntitlements']),
       features: parsedFeatures,
       dailyBackupOps: DailyBackupOpsSummary.fromJson(rawBackupOps),
       signedLicense: rawSigned,
       verifiedAtLocalMs: (json['verifiedAtLocalMs'] as num?)?.toInt() ??
           nowUtc.millisecondsSinceEpoch,
+      accountStatus: json['accountStatus']?.toString(),
+      revokedReason: json['revokedReason']?.toString(),
+      cancellationReason: json['cancellationReason']?.toString(),
+      revokedAt: json['revokedAt'] != null
+          ? DateTime.tryParse(json['revokedAt'].toString())
+          : null,
+      cancelledAt: json['cancelledAt'] != null
+          ? DateTime.tryParse(json['cancelledAt'].toString())
+          : null,
     );
   }
 
   Map<String, dynamic> toCacheJson() => {
+    'accountStatus': accountStatus,
+    'revokedReason': revokedReason,
+    'cancellationReason': cancellationReason,
+    'revokedAt': revokedAt?.toIso8601String(),
+    'cancelledAt': cancelledAt?.toIso8601String(),
     'instituteId': instituteId,
     'licenseKey': licenseKey,
     'planId': effectivePlanId,
@@ -913,6 +1119,8 @@ class SubscriptionModel {
     'quotas': effectiveQuotas.toJson(),
     'screenPermissions': screenPermissions.map((k, v) => MapEntry(k.name, v.toWireString())),
     'featurePermissions': featurePermissions.map((k, v) => MapEntry(k.name, v.toWireString())),
+    if (effectiveEntitlements.isNotEmpty)
+      'effectiveEntitlements': effectiveEntitlements.map((k, v) => MapEntry(k, v.toJson())),
     'features': features,
     'dailyBackupOps': dailyBackupOps.toJson(),
     if (signedLicense != null) 'signedLicense': signedLicense,

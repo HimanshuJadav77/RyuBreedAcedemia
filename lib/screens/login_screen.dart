@@ -16,6 +16,7 @@ import '../core/ui/app_dialogs.dart';
 import '../core/ui/gradient_button.dart';
 import '../core/subscription/subscription_service.dart';
 import '../core/subscription/subscription_provider.dart';
+import '../core/subscription/subscription_api_client.dart';
 import '../providers/app_providers.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -160,17 +161,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
               ? localPart[0].toUpperCase() + localPart.substring(1)
               : 'RyuBreed Institute';
         }
-        try {
-          final profile = await FirebaseService.instance
-              .getInstituteProfile(uid)
-              .timeout(const Duration(seconds: 4));
-          final cloudName = profile?['name']?.toString().trim();
-          if (cloudName != null && cloudName.isNotEmpty) {
-            instituteName = cloudName;
-          }
-        } catch (_) {}
+        if (user.displayName == null || user.displayName!.trim().isEmpty) {
+          try {
+            final profile = await FirebaseService.instance
+                .getInstituteProfile(uid);
+            final cloudName = profile?['name']?.toString().trim();
+            if (cloudName != null && cloudName.isNotEmpty) {
+              instituteName = cloudName;
+            }
+          } catch (_) {}
+        }
       }
       await _persistCredentials(email);
+
+      final isMock = !kReleaseMode && uid.startsWith('mock-');
+      final needsVerification =
+          authUser != null && !authUser.emailVerified && !isMock;
 
       PlanTier plan = PlanTier.free;
       String? licenseKey;
@@ -178,18 +184,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
         plan = PlanTier.smart199;
       } else if (planTierStr == 'free') {
         plan = PlanTier.free;
-      } else if (uid.isNotEmpty && !uid.startsWith('mock-')) {
+      } else if (!needsVerification && uid.isNotEmpty && !isMock) {
         try {
           final sub = await SubscriptionService.instance
-              .fetchAndVerifyLicense(uid)
-              .timeout(const Duration(seconds: 4));
+              .loadCachedSubscription(uid);
           plan = sub.plan;
           licenseKey = sub.licenseKey;
           if (mounted) {
             ref.read(subscriptionProvider.notifier).refresh();
           }
         } catch (e) {
-          AppLogger.info('Login license check notice: $e');
+          AppLogger.info('Login cached license notice: $e');
         }
       }
 
@@ -202,8 +207,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
         licenseKey: licenseKey,
       );
 
+      // Best-effort: sync twoFactorEnabled from Firestore after login (persists across uninstall/reinstall)
+      if (!isMock) {
+        await widget.state.syncTwoFactorFromCloud(uid);
+      }
+
+      // Best-effort login notification email (non-blocking)
+      if (!isMock) {
+        unawaited(
+          SubscriptionApiClient().notifyLogin(
+            method: 'Email & Password',
+            deviceInfo: kIsWeb ? 'Web' : defaultTargetPlatform.name,
+          ),
+        );
+      }
+
       // If requested, restore existing cloud records directly into local SQLite before navigating
-      if (_restoreCloudDataOnLogin && uid.isNotEmpty && !uid.startsWith('mock-')) {
+      if (!needsVerification &&
+          _restoreCloudDataOnLogin &&
+          uid.isNotEmpty &&
+          !isMock) {
         try {
           final syncResult = await SyncManager().pullInitialDataFromCloud(uid);
           AppLogger.info('Login cloud restore (${syncResult.status.name}): fetched ${syncResult.recordsPulled} records for $uid.');
@@ -225,18 +248,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
         invalidateAllAcademicProviders(ref);
       }
 
-      final isMock = uid.startsWith('mock-');
-      final needsVerification = authUser != null && !authUser.emailVerified && !isMock;
-
       if (mounted) {
         final displayName = instituteName.isNotEmpty ? instituteName : 'Institute';
         if (needsVerification) {
+          context.go(AppRoutes.verifyEmail);
           await AppDialogs.showWarning(
             context,
             'Signed in as $displayName. Please verify your email to continue.',
             title: 'Verify Email',
           );
-          if (mounted) context.go(AppRoutes.verifyEmail);
         } else {
           context.go(AppRoutes.dashboard);
         }
@@ -326,12 +346,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
       final uid = user.uid;
       await _persistCredentials(email);
 
-      // Automatically send Firebase email verification link upon registration
-      try {
-        await user.sendEmailVerification();
-      } catch (evErr) {
-        AppLogger.info('Email verification notice: $evErr');
-      }
+      
 
       if (mounted) {
         await AppDialogs.showSuccess(
@@ -356,9 +371,71 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
       }
     } on FirebaseAuthException catch (e) {
       AppLogger.warning('FirebaseAuthException during registration: [${e.code}]');
+      if (e.code == 'email-already-in-use') {
+        try {
+          final existingCred = await FirebaseService.instance.signInInstitute(
+            email: email,
+            password: password,
+          );
+          final existingUser = existingCred.user;
+          if (existingUser != null && !existingUser.emailVerified) {
+            await _persistCredentials(email);
+            try {
+              if (existingUser.displayName == null ||
+                  existingUser.displayName!.trim().isEmpty) {
+                await existingUser.updateDisplayName(name);
+              }
+            } catch (_) {}
+
+            widget.state.loginInstitute(
+              id: existingUser.uid,
+              name: (existingUser.displayName != null &&
+                      existingUser.displayName!.trim().isNotEmpty)
+                  ? existingUser.displayName!.trim()
+                  : name,
+              email: email,
+              plan: PlanTier.free,
+            );
+            ref.read(subscriptionProvider.notifier).reset();
+            invalidateAllAcademicProviders(ref);
+
+            if (mounted) {
+              await AppDialogs.showInfo(
+                context,
+                title: 'Email Verification Pending',
+                message:
+                    'This email is already registered but not yet verified. A fresh verification email has been sent to $email.',
+              );
+              if (mounted) {
+                context.go(AppRoutes.verifyEmail);
+              }
+            }
+            return;
+          } else {
+            // Already verified: sign out so user signs in explicitly on Sign In tab
+            try {
+              await FirebaseAuth.instance.signOut();
+            } catch (_) {}
+            if (mounted) {
+              setState(() {
+                _errorMessage =
+                    'This email is already registered and verified. Please sign in.';
+                _signInEmailController.text = email;
+                _tabController.animateTo(0);
+              });
+            }
+            return;
+          }
+        } on FirebaseAuthException {
+          // Wrong password for existing account -> fall through to Sign In tab message
+        } catch (_) {}
+      }
+
+      if (!mounted) return;
       setState(() {
         if (e.code == 'email-already-in-use') {
-          _errorMessage = 'An account already exists with this email. We have switched you to Sign In.';
+          _errorMessage =
+              'An account already exists with this email. Please sign in or use Forgot Password.';
           _signInEmailController.text = email;
           _tabController.animateTo(0);
         } else if (e.code == 'weak-password') {
@@ -420,14 +497,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
                         // Right Pane: Max-width Constrained Auth Card
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 460),
-                          child: _buildAuthCard(isDark, borderColor, surfaceColor),
+                          child: _buildAuthCard(isDark, borderColor, surfaceColor, isWide: true),
                         ),
                       ],
                     ),
                   )
                 : ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 460),
-                    child: _buildAuthCard(isDark, borderColor, surfaceColor),
+                    child: _buildAuthCard(isDark, borderColor, surfaceColor, isWide: false),
                   ),
           ),
         ),
@@ -437,7 +514,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
 
   Widget _buildDesktopHero(bool isDark) {
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
 
     return Padding(
       padding: const EdgeInsets.only(right: 12),
@@ -447,119 +523,39 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
         children: [
           Row(
             children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: AppColors.accent,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.15),
-                    width: 1,
-                  ),
-                ),
-                child: const Center(
-                  child: Text(
-                    'R',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.asset(
+                  'assets/images/app_logo.png',
+                  width: 48,
+                  height: 48,
+                  fit: BoxFit.contain,
                 ),
               ),
               const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'RYUBREED ACADEMIA',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.0,
-                      color: AppColors.accent,
-                    ),
+              const Flexible(
+                child: Text(
+                  'RYUBREED ACADEMIA',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                    color: AppColors.accent,
                   ),
-                  Text(
-                    'ENTERPRISE ACADEMIC MANAGEMENT SUITE',
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.2,
-                      color: textSecondary,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           Text(
             'Smart, Offline-First Institute Management',
             style: TextStyle(
-              fontSize: 30,
-              fontWeight: FontWeight.w900,
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
               color: textPrimary,
-              letterSpacing: -0.6,
+              letterSpacing: -0.5,
               height: 1.2,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Engineered for modern coaching centers, academies, and private schools. Enjoy zero-latency local operations with seamless background cloud synchronization.',
-            style: TextStyle(
-              fontSize: 14,
-              color: textSecondary,
-              height: 1.45,
-            ),
-          ),
-          const SizedBox(height: 24),
-          _buildHeroFeature(
-            icon: Icons.offline_bolt_rounded,
-            title: 'Offline-First Local SQLite Database',
-            desc: 'Zero-latency local operations. Access student records, attendance, and fees anytime without internet.',
-            isDark: isDark,
-          ),
-          const SizedBox(height: 14),
-          _buildHeroFeature(
-            icon: Icons.checklist_rtl_rounded,
-            title: 'Automated Attendance & WhatsApp Alerts',
-            desc: 'Quick class roll-call with automated sequential parent WhatsApp notifications and retry queues.',
-            isDark: isDark,
-          ),
-          const SizedBox(height: 14),
-          _buildHeroFeature(
-            icon: Icons.account_balance_wallet_rounded,
-            title: 'Fee Collection & GST PDF Receipts',
-            desc: 'Track outstanding dues, collect fees with Razorpay, and print official branded PDF invoices.',
-            isDark: isDark,
-          ),
-          const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: AppColors.accent.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.accent.withValues(alpha: 0.2)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.verified_user_rounded, color: AppColors.accent, size: 16),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    'Enterprise-grade security with role-based access control',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                    ),
-                  ),
-                ),
-              ],
             ),
           ),
         ],
@@ -567,53 +563,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
     );
   }
 
-  Widget _buildHeroFeature({
-    required IconData icon,
-    required String title,
-    required String desc,
-    required bool isDark,
+  Widget _buildAuthCard(
+    bool isDark,
+    Color borderColor,
+    Color surfaceColor, {
+    required bool isWide,
   }) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(7),
-          decoration: BoxDecoration(
-            color: AppColors.accent.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(9),
-          ),
-          child: Icon(icon, color: AppColors.accent, size: 18),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                ),
-              ),
-              const SizedBox(height: 1),
-              Text(
-                desc,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                  height: 1.3,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildAuthCard(bool isDark, Color borderColor, Color surfaceColor) {
     return Container(
       decoration: BoxDecoration(
         color: surfaceColor,
@@ -632,123 +587,48 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Top Official Header
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Flexible(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: AppColors.accent,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Center(
-                        child: Text(
-                          'R',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Flexible(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'RYUBREED',
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 0.8,
-                              color: AppColors.accent,
-                            ),
-                          ),
-                          Text(
-                            'ACADEMIA SUITE',
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 8,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1.0,
-                              color: Colors.grey,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+          if (!isWide) ...[
+            Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.asset(
+                    'assets/images/app_logo.png',
+                    width: 40,
+                    height: 40,
+                    fit: BoxFit.contain,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                decoration: BoxDecoration(
-                  color: AppColors.accentLight,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.accentSubtle),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.shield_rounded, size: 11, color: AppColors.accent),
-                    SizedBox(width: 4),
-                    Text(
-                      'OFFICIAL PORTAL',
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.6,
-                        color: AppColors.accent,
-                      ),
+                const SizedBox(width: 10),
+                const Flexible(
+                  child: Text(
+                    'RyuBreed Academia',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.accent,
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
 
-          const SizedBox(height: 18),
-
-          // Title and Subtitle
+          // Title
           AnimatedBuilder(
             animation: _tabController,
             builder: (context, _) {
               final isLogin = _tabController.index == 0;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isLogin ? 'Institute Login' : 'Register Institute',
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: -0.5,
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    isLogin
-                        ? 'Login to manage students, batches, cloud attendance, and fees.'
-                        : 'Create your institute account to manage classes, batches, and records.',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                      height: 1.3,
-                    ),
-                  ),
-                ],
+              return Text(
+                isLogin ? 'Institute Login' : 'Register Institute',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.4,
+                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                ),
               );
             },
           ),
@@ -989,17 +869,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
                     ),
             ),
           ),
-          const SizedBox(height: 12),
-          Center(
-            child: TextButton.icon(
-              onPressed: _isLoading ? null : () => context.go(AppRoutes.portalLogin),
-              icon: const Icon(Icons.family_restroom_rounded, size: 17),
-              label: const Text(
-                'Student or Parent? Open Portal',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ),
+          // Temporarily disabled for current stage: Parent & Student Portal
+          // const SizedBox(height: 12),
+          // Center(
+          //   child: TextButton.icon(
+          //     onPressed: _isLoading ? null : () => context.go(AppRoutes.portalLogin),
+          //     icon: const Icon(Icons.family_restroom_rounded, size: 17),
+          //     label: const Text(
+          //       'Student or Parent? Open Portal',
+          //       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+          //     ),
+          //   ),
+          // ),
         ],
       );
   }

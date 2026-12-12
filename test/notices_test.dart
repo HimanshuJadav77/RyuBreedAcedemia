@@ -222,6 +222,6 @@ void main() {
 
     expect(find.byType(EmptyView), findsOneWidget);
     expect(find.text('No Notices Found'), findsOneWidget);
-    expect(find.text('Broadcast Notice'), findsOneWidget);
+    expect(find.text('Broadcast'), findsOneWidget);
   });
 }

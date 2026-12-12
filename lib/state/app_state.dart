@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../database/sqlite_service.dart';
 import '../core/security/app_logger.dart';
 import '../core/security/data_cipher.dart';
@@ -41,10 +43,22 @@ class AppState extends ChangeNotifier {
   ThemeMode get themeMode => _themeMode;
   bool get isDarkMode => _themeMode == ThemeMode.dark;
 
+  static const String _themeKey = 'app_theme_mode';
+
+  Future<void> loadTheme() async {
+    final db = SQLiteService();
+    final saved = await db.getSetting(_themeKey);
+    if (saved != null) {
+      _themeMode = saved == 'dark' ? ThemeMode.dark : ThemeMode.light;
+      notifyListeners();
+    }
+  }
+
   void toggleTheme() {
     _themeMode = _themeMode == ThemeMode.dark
         ? ThemeMode.light
         : ThemeMode.dark;
+    SQLiteService().setSetting(_themeKey, _themeMode == ThemeMode.dark ? 'dark' : 'light');
     notifyListeners();
   }
 
@@ -53,6 +67,80 @@ class AppState extends ChangeNotifier {
   UserRole get currentRole => _currentRole;
   bool _isLoggedIn = false;
   bool get isLoggedIn => _isLoggedIn;
+
+  // Two-Factor Verification State
+  bool _twoFactorVerified = false;
+  bool get isTwoFactorVerified => _twoFactorVerified;
+  Future<void> markTwoFactorVerified() async {
+    _twoFactorVerified = true;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('two_factor_verified', true);
+    notifyListeners();
+  }
+
+  // Two-Factor Email OTP (2FA) Config State
+  bool _twoFactorEnabled = false;
+  bool get twoFactorEnabled => _twoFactorEnabled;
+  Future<void> setTwoFactorEnabled(bool val) async {
+    _twoFactorEnabled = val;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('two_factor_enabled', val);
+    // Best-effort Firestore sync so the setting persists across uninstall/reinstall
+    if (_instituteId.isNotEmpty) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('institutes')
+            .doc(_instituteId)
+            .set({'twoFactorEnabled': val}, SetOptions(merge: true));
+      } catch (e) {
+        AppLogger.warning('Firestore 2FA sync notice: $e');
+      }
+    }
+    notifyListeners();
+  }
+
+  // Load 2FA enabled & verified state from SharedPreferences
+  Future<void> loadTwoFactorEnabled() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _twoFactorEnabled = prefs.getBool('two_factor_enabled') ?? false;
+      _twoFactorVerified = prefs.getBool('two_factor_verified') ?? false;
+      notifyListeners();
+    } catch (e) {
+      AppLogger.warning('Error loading 2FA enabled state: $e');
+      _twoFactorEnabled = false;
+      _twoFactorVerified = false;
+      notifyListeners();
+    }
+  }
+
+  /// Best-effort: read institutes/{uid}.twoFactorEnabled from Firestore and update local state + SP
+  Future<void> syncTwoFactorFromCloud(String uid) async {
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('institutes')
+          .doc(uid)
+          .get();
+      if (doc.exists) {
+        final val = doc['twoFactorEnabled'] as bool?;
+        _twoFactorEnabled = val ?? false;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('two_factor_enabled', val ?? false);
+        notifyListeners();
+      } else {
+        _twoFactorEnabled = false;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('two_factor_enabled', false);
+        notifyListeners();
+      }
+    } catch (e) {
+      AppLogger.warning('Error syncing twoFactorFromCloud: $e');
+      _twoFactorEnabled = false;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('two_factor_enabled', false);
+      notifyListeners();
+    }
+  }
 
   // Institute Admin Auth
   String _instituteId = '';
@@ -122,7 +210,15 @@ class AppState extends ChangeNotifier {
     final db = SQLiteService();
     db.activeInstituteId = id;
     notifyListeners();
-    db.ensureInstituteExists(id, name: _instituteName, email: _instituteEmail);
+    // Best-effort 2FA sync from cloud on login/reinstall (non-blocking)
+    unawaited(syncTwoFactorFromCloud(id));
+    unawaited(
+      db.switchInstituteDatabase(id).then((_) async {
+        await db.ensureInstituteExists(id, name: _instituteName, email: _instituteEmail);
+      }).catchError((Object e) {
+        AppLogger.error('Institute DB initialization error for $id: $e');
+      }),
+    );
     SyncManager().startAutoSyncListener(
       id,
       onAutoSyncCompleted: (result) {
@@ -149,6 +245,8 @@ class AppState extends ChangeNotifier {
   }
 
   void logout() {
+    _twoFactorVerified = false;
+    SharedPreferences.getInstance().then((p) => p.remove('two_factor_verified')).catchError((_) => false);
     _isLoggedIn = false;
     _instituteId = '';
     _instituteName = 'RyuBreed Institute';
@@ -170,6 +268,7 @@ class AppState extends ChangeNotifier {
     _generatedGroups.clear();
     DataCipher.configureInstituteKey(null);
     SyncManager().stopAutoSyncListener();
+    unawaited(SQLiteService().closeDatabase());
     SQLiteService().activeInstituteId = null;
     notifyListeners();
   }
@@ -795,35 +894,37 @@ class AppState extends ChangeNotifier {
   bool get isSyncing => _isSyncing;
 
   /// Add single student to local database first
-  void addStudentLocally(StudentModel student) {
+  void addStudentLocally(StudentModel student, {bool persist = true}) {
     _students.insert(0, student);
     _pendingChangesCount++;
     notifyListeners();
-    // Persist to SQLite
-    SQLiteService()
-        .insert('Students', {
-          'id': student.id,
-          'studentId': student.studentId,
-          'name': student.name,
-          'batch': student.batch,
-          'rollNo': student.rollNo,
-          'phone': student.phone,
-          'parentName': student.parentName,
-          'parentPhone': student.parentPhone,
-          'attendancePct': student.attendancePct,
-          'feeDue': student.feeDue,
-          'feePaid': student.feePaid,
-          'status': student.status,
-          'admissionDate': student.admissionDate.millisecondsSinceEpoch,
-          'attendanceToday': student.attendanceToday,
-          'avatarUrl': student.avatarUrl,
-          'recentRank': student.recentRank,
-          'syncStatus': 0,
-          'lastModified': DateTime.now().millisecondsSinceEpoch,
-        })
-        .catchError((_) => 0);
-    // Apply fee structure if exists for this batch
-    applyFeeStructureToStudent(student);
+    if (persist) {
+      // Persist to SQLite
+      SQLiteService()
+          .insert('Students', {
+            'id': student.id,
+            'studentId': student.studentId,
+            'name': student.name,
+            'batch': student.batch,
+            'rollNo': student.rollNo,
+            'phone': student.phone,
+            'parentName': student.parentName,
+            'parentPhone': student.parentPhone,
+            'attendancePct': student.attendancePct,
+            'feeDue': student.feeDue,
+            'feePaid': student.feePaid,
+            'status': student.status,
+            'admissionDate': student.admissionDate.millisecondsSinceEpoch,
+            'attendanceToday': student.attendanceToday,
+            'avatarUrl': student.avatarUrl,
+            'recentRank': student.recentRank,
+            'syncStatus': 0,
+            'lastModified': DateTime.now().millisecondsSinceEpoch,
+          })
+          .catchError((_) => 0);
+      // Apply fee structure if exists for this batch
+      applyFeeStructureToStudent(student);
+    }
   }
 
   /// Add multiple students to local database first

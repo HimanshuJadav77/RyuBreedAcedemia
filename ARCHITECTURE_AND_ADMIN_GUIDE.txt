@@ -1,0 +1,115 @@
+================================================================================
+RYUBREED ACADEMIA - FULL APPLICATION ARCHITECTURE & ADMIN PANEL INTEGRATION GUIDE
+================================================================================
+
+1. HIGH-LEVEL ARCHITECTURE
+--------------------------
+RyuBreed Academia is an offline-first Flutter application using:
+- State Management: Riverpod (`flutter_riverpod`)
+- Navigation: `go_router` + `AppShell` (`lib/app/navigation/app_shell.dart`)
+- Local Database: SQLite (`lib/database/sqlite_service.dart`) via Repository layer (`lib/repositories/`)
+- Cloud & Auth: Firebase Auth, Cloud Firestore, Firebase Cloud Messaging (FCM)
+- Authoritative Licensing & Backup Quota: Cloudflare Worker (`https://ryubreed-cloudflare-worker.bigbhai1wr.workers.dev`)
+- Cryptographic License Pinning: Ed25519 signature verification (`LICENSE_PUBLIC_KEY_V1` / `LICENSE_PUBLIC_KEY_V2` via `--dart-define`)
+
+Data Flow:
+  UI (Screens/Sheets) -> Riverpod Providers (`lib/providers/`, `lib/core/subscription/subscription_provider.dart`)
+                      -> Repositories (`lib/repositories/`) & Services (`lib/services/`, `lib/core/subscription/subscription_service.dart`)
+                      -> Local SQLite (`sqlite_service.dart`) + Cloudflare Worker / Firestore (`sync_manager.dart`)
+
+--------------------------------------------------------------------------------
+2. EVERY PAGE / SCREEN IN THE APPLICATION
+--------------------------------------------------------------------------------
+A. Auth & Onboarding (`lib/screens/`)
+- `splash_screen.dart`: Initial startup screen, auth/session bootstrap.
+- `login_screen.dart`: Institute admin email/password & Google sign-in.
+- `forgot_password_screen.dart`: Password reset flow.
+- `email_verification_screen.dart`: Email verification gate.
+- `portal_login_screen.dart`: Parent/Student portal login.
+- `parent_student_portal.dart`: Read-only portal for parents/students.
+- `pricing_tier_modal.dart`: Plan comparison & upgrade modal.
+
+B. Core Feature Modules (`lib/features/`)
+1. Dashboard (`lib/features/dashboard/presentation/dashboard_screen.dart`)
+   - Overview metrics, quick actions, subscription status banner.
+2. Students (`lib/features/students/presentation/`)
+   - `students_screen.dart`: Student directory, search, filters, quota enforcement.
+   - `student_details_screen.dart`: Profile, attendance, fees, ID card / merit certificate actions.
+   - `student_form_sheet.dart` & `multi_student_form_sheet.dart`: Add/edit single or multiple students.
+   - `student_excel_import_sheet.dart` + `student_excel_service.dart`: Bulk Excel import.
+3. Batches (`lib/features/batches/presentation/`)
+   - `batches_screen.dart`: Batch list & capacity overview.
+   - `batch_details_screen.dart`: Enrolled students, schedule, fee structure.
+   - `batch_form_sheet.dart`: Create/edit batch with Teacher dropdown populated from `staffProvider`.
+4. Staff / Teachers (`lib/features/staff/presentation/`)
+   - `staff_screen.dart`: Staff/teacher directory.
+   - `staff_form_sheet.dart`: Add/edit staff (enforces staff quota).
+5. Attendance (`lib/features/attendance/presentation/`)
+   - `attendance_screen.dart`: Daily batch attendance marking, Mark All Present, Submit button with Present/Absent/Late/Unmarked summary popup, and absentee alert trigger.
+   - `absence_notification_sheet.dart`: WhatsApp/notification alert for absentees.
+6. Fees (`lib/features/fees/presentation/`)
+   - `fees_screen.dart`: Fee structures, pending/paid tracking, custom PDF receipts.
+   - `payment_collection_sheet.dart`: Collect fee payment & generate receipt.
+7. Academics (`lib/features/academics/presentation/`)
+   - `academics_screen.dart`: Homework, Tests & Medal Rank Lists, Study Materials, Lesson Plans.
+   - `homework_form_sheet.dart`, `test_form_sheet.dart`, `study_material_form_sheet.dart`.
+8. Scheduling (`lib/features/scheduling/presentation/`)
+   - `scheduling_screen.dart`: Timetable & institute holidays.
+   - `timetable_form_sheet.dart`, `holiday_form_sheet.dart`.
+9. Notices & Notifications
+   - `lib/features/notices/presentation/notices_screen.dart` & `notice_form_sheet.dart`: Institute notices.
+   - `lib/features/notifications/presentation/notifications_screen.dart`: Push & in-app notifications.
+10. Reports (`lib/features/reports/presentation/reports_screen.dart`)
+    - Institute performance PDF reports, WhatsApp reports.
+11. Profile & Settings
+    - `lib/features/profile/presentation/profile_page.dart` & `edit_institute_dialog.dart`: Institute profile.
+    - `lib/features/settings/presentation/settings_screen.dart`: Cloud backup/restore (`SyncManager`), app preferences.
+12. Subscription (`lib/features/subscription/presentation/subscription_page.dart`)
+    - Active plan status, feature access list, daily backup quota, purchase/renewal & history.
+
+--------------------------------------------------------------------------------
+3. ADMIN PANEL & CLOUDFLARE WORKER IMPLEMENTATION
+--------------------------------------------------------------------------------
+A. Subscription & Licensing
+- Source of Truth:
+  1. Cloudflare Worker (`/subscription/status?instituteId=...`) returns the signed license envelope (`signedLicense` with `sigAlg: 'Ed25519'`, `keyId: 'ed25519-v1'`, `payloadB64`, `signature`).
+  2. Flutter verifies the Ed25519 signature against `LICENSE_PUBLIC_KEY_V1` (pinned at build time via `--dart-define=LICENSE_PUBLIC_KEY_V1=...`).
+  3. Firestore fallback (`institutes/{id}/license/current`, `institutes/{id}`, `system_config/plans`) is used only when the Worker is unreachable.
+- Admin Panel must manage:
+  - Plan activation, expiry (`validUntil`), status (`active`, `trial`, `expired`, `revoked`), and `revokedReason`.
+  - Plan feature flags & quotas in `system_config/plans` / `institutes/{id}/license/current`.
+
+B. Cloud Backup & Restore Quota
+- Worker Endpoints:
+  - `GET /backup/quota?instituteId=...`: Returns `{ dateKey, used, limit, remaining, resetAt }`.
+  - `POST /backup/authorize`: Atomically checks `dailyBackupRestoreLimit` and consumes 1 operation.
+- Admin Panel controls `dailyBackupRestoreLimit` per plan.
+
+C. Push Notifications (FCM)
+- Flutter registers `FirebaseMessaging` token (`firebase_messaging_installation_id_enabled=true` in `AndroidManifest.xml`) and syncs it to Firestore `institutes/{id}`.
+- Admin Panel sends FCM notifications to the institute's stored FCM token(s) or topic.
+
+--------------------------------------------------------------------------------
+4. ALL 12 GATED FEATURES (`FeatureKey` in `subscription_model.dart`)
+--------------------------------------------------------------------------------
+Every plan in the Admin Panel must explicitly configure these 12 `FeatureKey` flags:
+1. `cloudSync`          - Cloud Synchronization (Backup & Restore)
+2. `multiDevice`        - Multi-Device Access
+3. `feeStructures`      - Batch Fee Structures
+4. `pdfReceipts`        - Custom Fee Receipts
+5. `homework`           - Homework & Submissions
+6. `tests`              - Tests & Medal Rank Lists
+7. `studyMaterials`     - Study Material Library
+8. `lessonPlans`        - Chapters & Lesson Plans
+9. `whatsappReports`    - Automated WhatsApp Reports
+10. `advancedPdfReports`- Institute Performance PDF Reports
+11. `studentIdCards`    - Student ID Card Generator
+12. `meritCertificates` - Academic Merit Certificates
+
+Plus Numeric Quotas:
+- `maxStudents`
+- `maxBatches`
+- `maxStaff`
+- `dailyBackupRestoreLimit`
+================================================================================
+

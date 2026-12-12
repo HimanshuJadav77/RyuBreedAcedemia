@@ -4,11 +4,38 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ryubreedacedemia/features/students/presentation/students_screen.dart';
 import 'package:ryubreedacedemia/features/students/presentation/student_details_screen.dart';
 import 'package:ryubreedacedemia/features/students/presentation/student_form_sheet.dart';
+import 'package:ryubreedacedemia/core/subscription/subscription_model.dart';
+import 'package:ryubreedacedemia/core/subscription/subscription_provider.dart';
 import 'package:ryubreedacedemia/providers/app_providers.dart';
 import 'package:ryubreedacedemia/providers/students_provider.dart';
 import 'package:ryubreedacedemia/providers/batches_provider.dart';
 import 'package:ryubreedacedemia/state/app_state.dart';
 import 'package:ryubreedacedemia/theme/app_theme.dart';
+
+class _ActiveTestSubscriptionNotifier extends SubscriptionNotifier {
+  @override
+  set state(SubscriptionModel value) => super.state = value;
+
+  _ActiveTestSubscriptionNotifier() {
+    state = SubscriptionModel(
+      instituteId: 'inst-test-1',
+      planId: 'smart199',
+      plan: PlanTier.smart199,
+      status: 'active',
+      validUntil: DateTime.now().toUtc().add(const Duration(days: 30)),
+      serverIsValid: true,
+      quotas: const PlanQuotas(
+        maxStudents: 250,
+        maxBatches: 25,
+        maxStaff: 25,
+        dailyBackupRestoreLimit: 3,
+      ),
+      screenPermissions: const {
+        AppScreenKey.students: AccessMode.full,
+      },
+    );
+  }
+}
 
 class FakeStudentsNotifier extends StudentsNotifier {
   final List<StudentModel> initialStudents;
@@ -232,8 +259,8 @@ void main() {
       await tester.pump();
 
       expect(find.text('No Students Enrolled'), findsOneWidget);
-      expect(find.text('Enroll your first student into a classroom batch.'), findsOneWidget);
-      expect(find.text('Enroll Student'), findsOneWidget);
+      expect(find.text('Enroll your first student into a classroom batch using + Add Student.'), findsOneWidget);
+      expect(find.text('Add Student'), findsOneWidget);
     });
   });
 
@@ -251,6 +278,7 @@ void main() {
           overrides: [
             studentsProvider.overrideWith(() => fakeNotifier),
             batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+            subscriptionProvider.overrideWith((_) => _ActiveTestSubscriptionNotifier()),
           ],
           child: MaterialApp(
             theme: AppTheme.lightTheme,
@@ -332,6 +360,7 @@ void main() {
           overrides: [
             studentsProvider.overrideWith(() => fakeNotifier),
             batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+            subscriptionProvider.overrideWith((_) => _ActiveTestSubscriptionNotifier()),
           ],
           child: MaterialApp(
             home: Scaffold(
@@ -377,6 +406,7 @@ void main() {
           overrides: [
             studentsProvider.overrideWith(() => fakeStudents),
             batchesProvider.overrideWith(() => FakeBatchesNotifier([b1])),
+            subscriptionProvider.overrideWith((_) => _ActiveTestSubscriptionNotifier()),
           ],
           child: const MaterialApp(
             home: Scaffold(

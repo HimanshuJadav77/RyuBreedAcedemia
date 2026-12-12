@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
+import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
+import '../../../repositories/fee_repository.dart';
+import '../../../repositories/scheduling_repository.dart';
 import '../../../core/subscription/subscription_model.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
@@ -38,6 +41,8 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
   late final TextEditingController _roomController;
   late final TextEditingController _timeController;
   late final TextEditingController _capacityController;
+  late final TextEditingController _feeAmountController;
+  String _feeFrequency = 'monthly';
 
   bool _isSaving = false;
 
@@ -55,6 +60,21 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
     _capacityController = TextEditingController(
       text: (b?.capacity ?? 30).toString(),
     );
+    _feeAmountController = TextEditingController();
+    if (b != null) {
+      Future.microtask(() async {
+        final structures = await FeeRepository().getAllStructures();
+        final match = structures.where((s) => s.batchId == b.id).firstOrNull;
+        if (match != null && mounted) {
+          setState(() {
+            _feeAmountController.text = match.amount > 0
+                ? match.amount.toStringAsFixed(0)
+                : '';
+            _feeFrequency = match.frequency.toLowerCase();
+          });
+        }
+      });
+    }
   }
 
   @override
@@ -65,41 +85,40 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
     _roomController.dispose();
     _timeController.dispose();
     _capacityController.dispose();
+    _feeAmountController.dispose();
     super.dispose();
   }
 
   Future<void> _pickTime() async {
-    final currentText = _timeController.text.trim();
-    TimeOfDay initial = const TimeOfDay(hour: 10, minute: 0);
+    final start = await showTimePicker(
+      context: context,
+      helpText: 'Select Batch Start Time',
+      initialTime: const TimeOfDay(hour: 9, minute: 0),
+    );
+    if (start == null || !mounted) return;
 
-    if (currentText.isNotEmpty) {
-      try {
-        final parts = currentText.split(' ');
-        final timeParts = parts[0].split(':');
-        int hour = int.parse(timeParts[0]);
-        final minute = int.parse(timeParts[1]);
-        if (parts.length > 1 && parts[1].toUpperCase() == 'PM' && hour < 12) {
-          hour += 12;
-        } else if (parts.length > 1 &&
-            parts[1].toUpperCase() == 'AM' &&
-            hour == 12) {
-          hour = 0;
-        }
-        initial = TimeOfDay(hour: hour, minute: minute);
-      } catch (_) {}
+    final end = await showTimePicker(
+      context: context,
+      helpText: 'Select Batch End Time',
+      initialTime: TimeOfDay(hour: (start.hour + 1) % 24, minute: start.minute),
+    );
+    if (!mounted) return;
+
+    String fmt(TimeOfDay t) {
+      final hh = t.hour.toString().padLeft(2, '0');
+      final mm = t.minute.toString().padLeft(2, '0');
+      return '$hh:$mm';
     }
 
-    final picked = await showTimePicker(context: context, initialTime: initial);
-
-    if (picked != null) {
-      if (!mounted) return;
-      setState(() {
-        _timeController.text = picked.format(context);
-      });
-    }
+    setState(() {
+      _timeController.text = end != null
+          ? '${fmt(start)} - ${fmt(end)}'
+          : fmt(start);
+    });
   }
 
   Future<void> _handleSave() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
 
     final sub = ref.read(subscriptionProvider);
@@ -140,6 +159,26 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
         );
 
         await notifier.updateBatch(updated);
+        if (existing.time.trim() != updated.time.trim() &&
+            updated.time.trim().isNotEmpty) {
+          await SchedulingRepository().syncSlotsForBatchTimeChange(
+            batchId: updated.id,
+            newBatchTime: updated.time,
+          );
+          ref.invalidate(timetableProvider);
+        }
+        final instId = ref.read(appStateProvider).instituteId;
+        final feeAmt = double.tryParse(_feeAmountController.text.trim()) ?? 0.0;
+        if (feeAmt >= 0 && instId.isNotEmpty) {
+          await FeeRepository().upsertBatchFeeStructure(
+            instituteId: instId,
+            batchId: updated.id,
+            batchName: updated.name,
+            amount: feeAmt,
+            frequency: _feeFrequency,
+          );
+          ref.invalidate(feeStructuresProvider);
+        }
 
         if (mounted) {
           final hostContext = Navigator.of(context).context;
@@ -165,6 +204,18 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
         );
 
         await notifier.addBatch(newBatch);
+        final instId = ref.read(appStateProvider).instituteId;
+        final feeAmt = double.tryParse(_feeAmountController.text.trim()) ?? 0.0;
+        if (feeAmt > 0 && instId.isNotEmpty) {
+          await FeeRepository().upsertBatchFeeStructure(
+            instituteId: instId,
+            batchId: newBatch.id,
+            batchName: newBatch.name,
+            amount: feeAmt,
+            frequency: _feeFrequency,
+          );
+          ref.invalidate(feeStructuresProvider);
+        }
 
         if (mounted) {
           final hostContext = Navigator.of(context).context;
@@ -300,18 +351,51 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
               ),
               const SizedBox(height: 14),
 
-              // Teacher Name Field
-              TextFormField(
-                controller: _teacherController,
-                decoration: InputDecoration(
-                  labelText: 'Teacher / Instructor',
-                  hintText: 'e.g. Dr. H. Bose',
-                  prefixIcon: const Icon(Icons.person_outline, size: 20),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                textCapitalization: TextCapitalization.words,
+              // Teacher Dropdown (shows only added staff/teachers)
+              Builder(
+                builder: (context) {
+                  final staffList = ref.watch(staffProvider).value ?? [];
+                  final teacherNames = staffList
+                      .map((s) => s.name.trim())
+                      .where((name) => name.isNotEmpty)
+                      .toSet()
+                      .toList();
+                  final currentTeacher = _teacherController.text.trim();
+                  if (currentTeacher.isNotEmpty &&
+                      !teacherNames.contains(currentTeacher)) {
+                    teacherNames.add(currentTeacher);
+                  }
+                  final selectedTeacher =
+                      currentTeacher.isNotEmpty ? currentTeacher : null;
+
+                  return DropdownButtonFormField<String>(
+                    initialValue: selectedTeacher,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: 'Teacher / Instructor',
+                      hintText: teacherNames.isEmpty
+                          ? 'No teachers added yet'
+                          : 'Select teacher',
+                      prefixIcon: const Icon(Icons.person_outline, size: 20),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    items: teacherNames
+                        .map(
+                          (name) => DropdownMenuItem<String>(
+                            value: name,
+                            child: Text(name),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (val) {
+                      setState(() {
+                        _teacherController.text = val ?? '';
+                      });
+                    },
+                  );
+                },
               ),
               const SizedBox(height: 14),
 
@@ -364,30 +448,84 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
               ),
               const SizedBox(height: 14),
 
-              // Maximum Capacity Field
-              TextFormField(
-                controller: _capacityController,
-                keyboardType: TextInputType.number,
+              // Maximum Capacity & Batch Fee Row
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _capacityController,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: 'Max Capacity *',
+                        hintText: 'e.g. 30',
+                        prefixIcon: const Icon(Icons.groups_outlined, size: 20),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) {
+                          return 'Enter capacity';
+                        }
+                        final num = int.tryParse(val.trim());
+                        if (num == null || num <= 0) {
+                          return 'Enter positive number';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _feeAmountController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: 'Batch Fee (₹)',
+                        hintText: 'e.g. 5000',
+                        prefixIcon: const Icon(Icons.currency_rupee, size: 18),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) return null;
+                        final amt = double.tryParse(val.trim());
+                        if (amt == null || amt < 0) {
+                          return 'Enter valid fee >= 0';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue: _feeFrequency,
                 decoration: InputDecoration(
-                  labelText: 'Maximum Student Capacity *',
-                  hintText: 'e.g. 30',
-                  prefixIcon: const Icon(Icons.groups_outlined, size: 20),
+                  labelText: 'Fee Frequency',
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) {
-                    return 'Enter capacity';
-                  }
-                  final num = int.tryParse(val.trim());
-                  if (num == null || num <= 0) {
-                    return 'Enter a valid positive number';
-                  }
-                  return null;
+                items: const [
+                  DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
+                  DropdownMenuItem(
+                    value: 'quarterly',
+                    child: Text('Quarterly'),
+                  ),
+                  DropdownMenuItem(value: 'annually', child: Text('Annually')),
+                  DropdownMenuItem(value: 'one-time', child: Text('One-Time')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _feeFrequency = v);
                 },
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
 
               // Submit & Cancel Buttons
               Row(

@@ -9,11 +9,41 @@ class AppLogger {
   static final RegExp _emailRegex = RegExp(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}');
   static final RegExp _phoneRegex = RegExp(r'\b\d{10}\b');
   static final RegExp _tokenRegex = RegExp(r'Bearer\s+[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*');
+  static final RegExp _authHeaderRegex = RegExp(
+    r'\b(Basic|Bearer)\s+[A-Za-z0-9\-._~+/]+=*',
+    caseSensitive: false,
+  );
+  static final RegExp _secretKeyValueRegex = RegExp(
+    r'''\b(password|passwd|pwd|secret|client_secret|key_secret|api[_-]?key|apikey|access_token|refresh_token|token)\s*=\s*("[^"]*"|'[^']*'|[^\s,;&]+)''',
+    caseSensitive: false,
+  );
+  static final RegExp _secretJsonRegex = RegExp(
+    r'''("(?:password|passwd|pwd|secret|client_secret|key_secret|api[_-]?key|apikey|access_token|refresh_token|token|otp)"\s*:\s*)("[^"]*"|[^,}\s]+)''',
+    caseSensitive: false,
+  );
+  static final RegExp _otpAssignmentRegex = RegExp(
+    r'\botp\s*=\s*\d{4,8}\b',
+    caseSensitive: false,
+  );
+  static final RegExp _razorpayKeyRegex = RegExp(r'\brzp_(?:test|live)_[A-Za-z0-9]+');
+  static final RegExp _googleApiKeyRegex = RegExp(r'\bAIza[0-9A-Za-z\-_]{35}\b');
 
   /// Sanitizes sensitive PII data before logging
   static String sanitize(String message) {
     var clean = message;
     clean = clean.replaceAllMapped(_tokenRegex, (_) => 'Bearer [REDACTED_TOKEN]');
+    clean = clean.replaceAllMapped(_authHeaderRegex, (_) => '[REDACTED_AUTH_HEADER]');
+    clean = clean.replaceAllMapped(
+      _secretJsonRegex,
+      (m) => '${m[1]}[REDACTED]',
+    );
+    clean = clean.replaceAllMapped(
+      _secretKeyValueRegex,
+      (m) => '${m[1]}=[REDACTED]',
+    );
+    clean = clean.replaceAll(_otpAssignmentRegex, 'otp=[REDACTED]');
+    clean = clean.replaceAll(_razorpayKeyRegex, '[REDACTED_RAZORPAY_KEY]');
+    clean = clean.replaceAll(_googleApiKeyRegex, '[REDACTED_FIREBASE_KEY]');
     clean = clean.replaceAllMapped(_emailRegex, (_) => '[REDACTED_EMAIL]');
     clean = clean.replaceAllMapped(_phoneRegex, (_) => '[REDACTED_PHONE]');
     return clean;

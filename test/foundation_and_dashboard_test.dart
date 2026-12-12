@@ -15,6 +15,7 @@ import 'package:ryubreedacedemia/features/students/presentation/students_screen.
 import 'package:ryubreedacedemia/features/reports/presentation/reports_screen.dart';
 import 'package:ryubreedacedemia/providers/app_providers.dart';
 import 'package:ryubreedacedemia/providers/batches_provider.dart';
+import 'package:ryubreedacedemia/providers/scheduling_provider.dart';
 import 'package:ryubreedacedemia/providers/students_provider.dart';
 import 'package:ryubreedacedemia/state/app_state.dart';
 import 'package:ryubreedacedemia/theme/app_theme.dart';
@@ -49,6 +50,14 @@ class FakeStudentsNotifier extends StudentsNotifier {
   Future<List<StudentModel>> build() async {
     return initialStudents;
   }
+}
+
+class FakeTimetableNotifier extends TimetableNotifier {
+  final List<TimetableSlotModel> initialSlots;
+  FakeTimetableNotifier([this.initialSlots = const []]);
+
+  @override
+  Future<List<TimetableSlotModel>> build() async => List.from(initialSlots);
 }
 
 void main() {
@@ -183,7 +192,7 @@ void main() {
     );
 
     testWidgets(
-      'Dashboard renders quick action chips and triggers navigation',
+      'Dashboard omits Actions section and metric cards trigger navigation',
       (tester) async {
         int? navigatedTab;
 
@@ -205,17 +214,12 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.text('Actions'), findsOneWidget);
+        expect(find.text('Actions'), findsNothing);
         expect(find.text('Quick Actions'), findsNothing);
-        expect(find.text('Mark Attendance'), findsOneWidget);
-        expect(find.text('Collect Fee'), findsOneWidget);
-        expect(find.text('Add Student'), findsOneWidget);
-        expect(find.text('Add Batch'), findsOneWidget);
 
-        // Tap 'Mark Attendance'
-        await tester.tap(find.text('Mark Attendance'));
+        await tester.tap(find.text('Students'));
         await tester.pump();
-        expect(navigatedTab, equals(3)); // Attendance tab
+        expect(navigatedTab, equals(1)); // Students tab
       },
     );
 
@@ -262,7 +266,7 @@ void main() {
     );
 
     testWidgets(
-      'Dashboard renders pending action items and empty schedule card',
+      'Dashboard renders fee metrics and empty schedule card',
       (tester) async {
         tester.view.physicalSize = const Size(400, 1000);
         tester.view.devicePixelRatio = 1.0;
@@ -288,9 +292,159 @@ void main() {
 
         expect(find.text("Today's Batch Schedule"), findsOneWidget);
         expect(find.text('No Batches Scheduled'), findsOneWidget);
-        expect(find.text('Action Items & Sync'), findsOneWidget);
-        expect(find.text('Pending Fee Dues'), findsOneWidget);
-        expect(find.text('₹3000'), findsOneWidget);
+        expect(find.text('Fees Collected'), findsOneWidget);
+        expect(find.text('Due: ₹3000'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      "Today's Schedule lists today's slots chronologically with class details",
+      (tester) async {
+        tester.view.physicalSize = const Size(420, 2200);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        final today = const [
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+          'Saturday',
+          'Sunday',
+        ][DateTime.now().weekday - 1];
+        final otherDay = today == 'Monday' ? 'Tuesday' : 'Monday';
+
+        final slots = [
+          TimetableSlotModel(
+            id: 'late',
+            batchId: 'b2',
+            batchName: 'Grade 11',
+            dayOfWeek: today,
+            startTime: '02:00 PM',
+            endTime: '03:00 PM',
+            subject: 'Late Maths',
+            teacherName: 'Ms. Rao',
+            room: 'Room 5',
+          ),
+          TimetableSlotModel(
+            id: 'morning',
+            batchId: 'b1',
+            batchName: 'Grade 12',
+            dayOfWeek: today,
+            startTime: '09:00 AM',
+            endTime: '10:00 AM',
+            subject: 'Morning Physics',
+            teacherName: 'Dr. Bose',
+            room: 'Lab 2',
+          ),
+          TimetableSlotModel(
+            id: 'other-day',
+            batchId: 'b3',
+            batchName: 'Grade 10',
+            dayOfWeek: otherDay,
+            startTime: '11:00 AM',
+            endTime: '12:00 PM',
+            subject: 'Not Today',
+            teacherName: 'Mr. Sen',
+            room: 'Room 9',
+          ),
+        ];
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentsCountProvider.overrideWith((ref) => 20),
+              batchesCountProvider.overrideWith((ref) => 2),
+              presentStudentsCountProvider.overrideWith((ref) => 18),
+              totalFeePaidProvider.overrideWith((ref) => 5000.0),
+              totalFeeDueProvider.overrideWith((ref) => 1000.0),
+              batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+              timetableProvider.overrideWith(
+                () => FakeTimetableNotifier(slots),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: const DashboardScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text("Today's Schedule"), findsOneWidget);
+        expect(find.text('Morning Physics'), findsOneWidget);
+        expect(find.text('Late Maths'), findsOneWidget);
+        expect(find.text('Grade 12 • Dr. Bose • Lab 2'), findsOneWidget);
+        expect(find.text('Grade 11 • Ms. Rao • Room 5'), findsOneWidget);
+        expect(find.text('09:00 AM'), findsOneWidget);
+        expect(find.text('10:00 AM'), findsOneWidget);
+        expect(find.text('Not Today'), findsNothing);
+
+        // Chronological order: 09:00 AM slot appears above the 02:00 PM slot.
+        final morningY = tester.getTopLeft(find.text('Morning Physics')).dy;
+        final lateY = tester.getTopLeft(find.text('Late Maths')).dy;
+        expect(morningY, lessThan(lateY));
+      },
+    );
+
+    testWidgets(
+      "Today's Schedule shows a clean empty state when nothing is scheduled today",
+      (tester) async {
+        tester.view.physicalSize = const Size(420, 2200);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        final today = const [
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+          'Saturday',
+          'Sunday',
+        ][DateTime.now().weekday - 1];
+        final otherDay = today == 'Monday' ? 'Tuesday' : 'Monday';
+
+        final slots = [
+          TimetableSlotModel(
+            id: 'other-day',
+            batchId: 'b3',
+            batchName: 'Grade 10',
+            dayOfWeek: otherDay,
+            startTime: '11:00 AM',
+            endTime: '12:00 PM',
+            subject: 'Not Today',
+            teacherName: 'Mr. Sen',
+            room: 'Room 9',
+          ),
+        ];
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentsCountProvider.overrideWith((ref) => 0),
+              batchesCountProvider.overrideWith((ref) => 0),
+              presentStudentsCountProvider.overrideWith((ref) => 0),
+              totalFeePaidProvider.overrideWith((ref) => 0.0),
+              totalFeeDueProvider.overrideWith((ref) => 0.0),
+              batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+              timetableProvider.overrideWith(
+                () => FakeTimetableNotifier(slots),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const DashboardScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text("Today's Schedule"), findsOneWidget);
+        expect(find.text('No classes scheduled today'), findsOneWidget);
+        expect(find.text('Your timetable is clear for $today.'), findsOneWidget);
+        expect(find.text('Not Today'), findsNothing);
       },
     );
   });
@@ -385,7 +539,7 @@ void main() {
         );
 
         // Verify horizontal swipe back to Home synchronizes FloatingBottomNavBar selection
-        await tester.dragFrom(const Offset(50, 320), const Offset(300, 0));
+        await tester.fling(find.byType(PageView), const Offset(400, 0), 1000.0);
         await tester.pumpAndSettle();
 
         expect(find.byType(DashboardScreen), findsOneWidget);

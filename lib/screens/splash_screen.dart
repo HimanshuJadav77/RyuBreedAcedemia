@@ -1,14 +1,12 @@
 import 'dart:async';
-import 'package:firebase_core/firebase_core.dart' show Firebase;
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../services/firebase_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
-import '../core/security/app_logger.dart';
 import '../core/subscription/subscription_service.dart';
-import '../core/subscription/subscription_provider.dart';
-import '../services/firebase_service.dart';
+import '../core/security/app_logger.dart';
+import '../providers/app_state_provider.dart';
 
 class SplashScreen extends ConsumerStatefulWidget {
   final AppState state;
@@ -50,63 +48,26 @@ class _SplashScreenState extends ConsumerState<SplashScreen> with SingleTickerPr
   }
 
   Future<void> _initializeDataAndProceed() async {
-    final startTime = DateTime.now();
-    await _checkActiveSession();
-    final elapsed = DateTime.now().difference(startTime);
-    const minDisplay = Duration(milliseconds: 500);
-    if (elapsed < minDisplay) {
-      await Future.delayed(minDisplay - elapsed);
+    // If an authenticated instituteId is present, verify license before proceeding
+    // with a short timeout so offline startup never hangs
+    final appState = ref.read(appStateProvider);
+    if (appState.instituteId.isNotEmpty) {
+      unawaited(FirebaseService.instance.initFcmToken(appState.instituteId));
+      try {
+        await SubscriptionService.instance
+            .fetchAndVerifyLicense(appState.instituteId)
+            .timeout(const Duration(seconds: 3));
+      } on TimeoutException {
+        // Timeout is acceptable; proceed offline
+        AppLogger.warning('License verification timed out, proceeding offline');
+      } catch (e) {
+        // License verification failed but startup should not hang
+        AppLogger.warning('License verification failed during startup: $e');
+      }
     }
+    await Future.delayed(const Duration(milliseconds: 500));
     if (mounted) {
       widget.onFinished();
-    }
-  }
-
-  Future<void> _checkActiveSession() async {
-    try {
-      if (Firebase.apps.isEmpty) return;
-      final user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        String name = (user.displayName != null && user.displayName!.isNotEmpty)
-            ? user.displayName!
-            : (user.email?.split('@').first ?? 'RyuBreed Institute');
-        String email = user.email ?? '';
-
-        try {
-          final profile = await FirebaseService.instance
-              .getInstituteProfile(user.uid)
-              .timeout(const Duration(seconds: 4));
-          if (profile != null) {
-            final cloudName = profile['name']?.toString().trim();
-            final cloudEmail = profile['email']?.toString().trim();
-            if (cloudName != null && cloudName.isNotEmpty) name = cloudName;
-            if (cloudEmail != null && cloudEmail.isNotEmpty) email = cloudEmail;
-          }
-        } catch (_) {}
-
-        PlanTier plan = PlanTier.free;
-        String? licenseKey;
-        try {
-          final sub = await SubscriptionService.instance
-              .fetchAndVerifyLicense(user.uid)
-              .timeout(const Duration(seconds: 4));
-          plan = sub.plan;
-          licenseKey = sub.licenseKey;
-          if (mounted) {
-            ref.read(subscriptionProvider.notifier).refresh();
-          }
-        } catch (_) {}
-
-        widget.state.loginInstitute(
-          id: user.uid,
-          name: name,
-          email: email,
-          plan: plan,
-          licenseKey: licenseKey,
-        );
-      }
-    } catch (e) {
-      AppLogger.warning('Error restoring session: $e');
     }
   }
 
@@ -137,30 +98,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen> with SingleTickerPr
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            width: 100,
-                            height: 100,
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [Color(0xFF2563EB), Color(0xFF4F46E5)],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                              ),
-                              borderRadius: BorderRadius.circular(28),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(0xFF2563EB).withValues(alpha: 0.35),
-                                  blurRadius: 24,
-                                  offset: const Offset(0, 10),
-                                ),
-                              ],
-                            ),
-                            child: const Center(
-                              child: Icon(
-                                Icons.school_rounded,
-                                color: Colors.white,
-                                size: 48,
-                              ),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(24),
+                            child: Image.asset(
+                              'assets/images/app_logo.png',
+                              width: 100,
+                              height: 100,
+                              fit: BoxFit.contain,
                             ),
                           ),
                           const SizedBox(height: 24),

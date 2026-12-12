@@ -103,6 +103,21 @@ class SubscriptionService {
     _current = sub;
   }
 
+  /// Loads only the local encrypted subscription cache without any network call.
+  Future<SubscriptionModel> loadCachedSubscription(String instituteId) async {
+    if (instituteId.isEmpty) {
+      _current = SubscriptionModel.unsubscribed('');
+      return _current;
+    }
+    final cached = await _loadEncryptedLicenseCache(instituteId);
+    if (cached != null) {
+      _current = _enforceExactExpiry(cached);
+      return _current;
+    }
+    _current = SubscriptionModel.unsubscribed(instituteId);
+    return _current;
+  }
+
   /// Verifies and refreshes the subscription license.
   /// - Enforces at most ONE online Worker verification per UTC calendar day unless [forceRefresh] is true.
   /// - Enforces exact `validUntil` timestamp locally even within the same verification day.
@@ -119,8 +134,8 @@ class SubscriptionService {
     // Load encrypted cache for this specific institute (enforces institute isolation)
     final cached = await _loadEncryptedLicenseCache(instituteId);
 
-    // Reuse today's verified cache unless forced or expired/tampered
-    if (!forceRefresh && cached != null && !cached.clockTampered) {
+    // Reuse today's verified cache only when it is still active/valid (never lock expired/unsubscribed state for 24h)
+    if (!forceRefresh && cached != null && !cached.clockTampered && cached.isValid) {
       if (cached.isFreshForToday()) {
         // Exact timestamp expiry check inside the same verification day!
         _current = _enforceExactExpiry(cached);
@@ -146,6 +161,13 @@ class SubscriptionService {
     try {
       final workerStatus = await _apiClient.fetchStatus(instituteId);
       if (workerStatus != null) {
+        if (!await workerStatus.verifySignedLicenseCryptographically()) {
+          AppLogger.warning(
+            'Security alert: Online signed license cryptographic verification failed for $instituteId',
+          );
+          _current = SubscriptionModel.expired(instituteId);
+          return _current;
+        }
         await _recordTrustedServerTime(
           workerStatus.serverTimestamp ?? nowMs,
           instituteId: instituteId,
@@ -159,6 +181,22 @@ class SubscriptionService {
       AppLogger.info('Cloudflare Worker daily verification notice: $e');
     }
 
+    // Direct Firestore fallback when Worker is unreachable/slow (reads authoritative
+    // institutes/{id}/license/current + institutes/{id} + system_config/plans).
+    if (_customFirestore != null || Firebase.apps.isNotEmpty) {
+      try {
+        final fsModel = await _fetchFirestoreLicenseFallback(instituteId);
+        if (fsModel != null) {
+          final verified = _enforceExactExpiry(fsModel);
+          _current = verified;
+          await _saveEncryptedLicenseCache(verified);
+          return _current;
+        }
+      } catch (e) {
+        AppLogger.info('Firestore license fallback notice: $e');
+      }
+    }
+
     // Offline / temporary failure fallback: preserve valid encrypted cached license
     if (cached != null) {
       _current = _enforceExactExpiry(cached);
@@ -167,6 +205,110 @@ class SubscriptionService {
 
     _current = SubscriptionModel.unsubscribed(instituteId);
     return _current;
+  }
+
+  Future<SubscriptionModel?> _fetchFirestoreLicenseFallback(
+    String instituteId,
+  ) async {
+    final fs = firestore;
+    final results = await Future.wait([
+      fs.doc('institutes/$instituteId/license/current').get(),
+      fs.doc('institutes/$instituteId').get(),
+    ]);
+
+    final licSnap = results[0];
+    final instSnap = results[1];
+    final instData = instSnap.data();
+    final licData = licSnap.data();
+
+    if (!licSnap.exists || licData == null || licData.isEmpty) {
+      if (instData == null) {
+        return SubscriptionModel.unsubscribed(
+          instituteId,
+          trialEligible: true,
+        );
+      }
+      final trialUsed = instData['trialUsed'] == true;
+      final status = (instData['subscriptionStatus'] ?? (trialUsed ? 'expired' : 'unsubscribed'))
+          .toString()
+          .toLowerCase();
+      if (status == 'revoked') {
+        return SubscriptionModel(
+          instituteId: instituteId,
+          status: 'revoked',
+          trialEligible: false,
+          trialUsed: true,
+        );
+      }
+      return SubscriptionModel.unsubscribed(
+        instituteId,
+        trialEligible: !trialUsed,
+      );
+    }
+
+    final base = SubscriptionModel.fromFirestore(instituteId, licData);
+    final instStatus = instData?['subscriptionStatus']?.toString().toLowerCase();
+    final effectiveStatus =
+        instStatus == 'revoked' ? 'revoked' : base.status.toLowerCase();
+    final trialUsed = instData?['trialUsed'] == true || base.isTrial;
+    final trialEligible = !trialUsed && effectiveStatus != 'active';
+
+    DynamicPlanInfo? matchedPlan;
+    if (base.planId.isNotEmpty) {
+      try {
+        final plans = await fetchDynamicPlans();
+        for (final p in plans) {
+          if (p.id.toLowerCase() == base.planId.toLowerCase()) {
+            matchedPlan = p;
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+
+    final isActiveStatus =
+        effectiveStatus == 'active' || effectiveStatus == 'trial';
+    final nowUtc = DateTime.now().toUtc();
+    final serverValid = isActiveStatus &&
+        base.validUntil != null &&
+        nowUtc.isBefore(base.validUntil!.toUtc());
+
+    return SubscriptionModel(
+      instituteId: instituteId,
+      licenseKey: base.licenseKey,
+      planId: base.planId,
+      planVersion: matchedPlan?.version ?? base.planVersion,
+      plan: base.plan,
+      status: effectiveStatus,
+      isTrial: base.isTrial || effectiveStatus == 'trial',
+      trialEligible: trialEligible,
+      trialUsed: trialUsed,
+      paymentId: base.paymentId,
+      activatedAt: base.activatedAt,
+      validUntil: base.validUntil,
+      serverIsValid: serverValid,
+      serverTimestamp: nowUtc.millisecondsSinceEpoch,
+      verifiedAt: nowUtc.toIso8601String(),
+      verifiedCalendarDay:
+          '${nowUtc.year.toString().padLeft(4, '0')}-${nowUtc.month.toString().padLeft(2, '0')}-${nowUtc.day.toString().padLeft(2, '0')}',
+      planName: matchedPlan?.name,
+      description: matchedPlan?.description,
+      planPrice: matchedPlan?.price,
+      annualPrice: matchedPlan?.annualPrice,
+      currency: matchedPlan?.currency ?? 'INR',
+      currencySymbol: matchedPlan?.currencySymbol ?? '₹',
+      durationDays: matchedPlan?.durationDays ?? 30,
+      quotas: serverValid && matchedPlan != null
+          ? matchedPlan.quotas
+          : (serverValid ? null : const PlanQuotas.zero()),
+      screenPermissions: serverValid && matchedPlan != null
+          ? matchedPlan.screenPermissions
+          : const {},
+      featurePermissions: serverValid && matchedPlan != null
+          ? matchedPlan.featurePermissions
+          : const {},
+      features: matchedPlan?.features ?? const [],
+    );
   }
 
   SubscriptionModel _enforceExactExpiry(SubscriptionModel model) {
@@ -181,7 +323,12 @@ class SubscriptionService {
         clockTampered: true,
       );
     }
-    if (model.validUntil != null && !model.isValid &&
+    // Enforce exact expiry: only mark expired if validUntil timestamp has actually
+    // passed relative to the device's current UTC time. Using !model.isValid is too
+    // broad: serverIsValid=false can make isValid false even when the subscription
+    // is active (e.g., transient server validation issue), incorrectly triggering expiry.
+    if (model.validUntil != null &&
+        DateTime.now().toUtc().isAfter(model.validUntil!.toUtc()) &&
         (model.status == 'active' || model.status == 'trial')) {
       return SubscriptionModel(
         instituteId: model.instituteId,
@@ -237,7 +384,7 @@ class SubscriptionService {
           'localUtcMs': localUtc,
           'instituteId': instituteId,
         });
-        final enc = DataCipher.encrypt(payload, password: masterKey);
+        final enc = await DataCipher.encryptFastAsync(payload, password: masterKey);
         if (enc != null) {
           await _db.insert('Settings', {
             'key': _hwKey,
@@ -257,7 +404,7 @@ class SubscriptionService {
     try {
       final secureEnc = await SecureKeyStorage.instance.readSecret(_hwKey);
       if (secureEnc != null) {
-        final dec = DataCipher.decrypt(secureEnc, password: masterKey);
+        final dec = await DataCipher.decryptAsync(secureEnc, password: masterKey);
         if (dec != null) {
           final parsed = jsonDecode(dec) as Map<String, dynamic>;
           final hw = (parsed['hwMs'] as num?)?.toInt() ?? 0;
@@ -269,7 +416,7 @@ class SubscriptionService {
       final rows = await _db.queryAll('Settings', where: 'key = ?', whereArgs: [_hwKey]);
       if (rows.isNotEmpty) {
         final enc = rows.first['value'] as String?;
-        final dec = DataCipher.decrypt(enc, password: masterKey);
+        final dec = await DataCipher.decryptAsync(enc, password: masterKey);
         if (dec != null) {
           final parsed = jsonDecode(dec) as Map<String, dynamic>;
           final hw = (parsed['hwMs'] as num?)?.toInt() ?? 0;
@@ -285,7 +432,7 @@ class SubscriptionService {
       final masterKey = await SecureKeyStorage.instance.getOrCreateVaultMasterKey();
       final scopedSecret = '$masterKey:${model.instituteId}';
       final cacheJson = jsonEncode(model.toCacheJson());
-      final encrypted = DataCipher.encrypt(cacheJson, password: scopedSecret);
+      final encrypted = await DataCipher.encryptFastAsync(cacheJson, password: scopedSecret);
       if (encrypted == null) return;
 
       final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
@@ -325,7 +472,7 @@ class SubscriptionService {
 
       final masterKey = await SecureKeyStorage.instance.getOrCreateVaultMasterKey();
       final scopedSecret = '$masterKey:$instituteId';
-      final decrypted = DataCipher.decrypt(encrypted, password: scopedSecret);
+      final decrypted = await DataCipher.decryptAsync(encrypted, password: scopedSecret);
       if (decrypted == null) {
         AppLogger.warning('Security alert: Encrypted license cache integrity/MAC failure for $instituteId');
         return SubscriptionModel.expired(instituteId, clockTampered: false);
@@ -375,7 +522,7 @@ class SubscriptionService {
   Future<void> _cachePlansEncrypted(List<Map<String, dynamic>> plans) async {
     try {
       final masterKey = await SecureKeyStorage.instance.getOrCreateVaultMasterKey();
-      final enc = DataCipher.encrypt(jsonEncode(plans), password: masterKey);
+      final enc = await DataCipher.encryptFastAsync(jsonEncode(plans), password: masterKey);
       if (enc != null) {
         await _db.insert('Settings', {
           'key': 'enc_plans_catalog_v2',
@@ -395,7 +542,7 @@ class SubscriptionService {
       );
       if (rows.isEmpty) return const [];
       final masterKey = await SecureKeyStorage.instance.getOrCreateVaultMasterKey();
-      final dec = DataCipher.decrypt(rows.first['value'] as String?, password: masterKey);
+      final dec = await DataCipher.decryptAsync(rows.first['value'] as String?, password: masterKey);
       if (dec == null) return const [];
       final list = jsonDecode(dec) as List;
       return list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
@@ -418,12 +565,45 @@ class SubscriptionService {
     return _current.dailyBackupOps;
   }
 
+  final Map<String, Future<BackupAuthorizationResponse>> _inFlightBackupAuth = {};
+
   /// Authorizes and atomically consumes 1 combined cloud backup/restore operation via Worker.
   Future<BackupAuthorizationResponse> authorizeBackupOrRestore({
     required String instituteId,
     required String operation,
     required String requestId,
   }) async {
+    final opKey = '$instituteId:$operation:$requestId';
+    if (_inFlightBackupAuth.containsKey(opKey)) {
+      return _inFlightBackupAuth[opKey]!;
+    }
+    final future = _authorizeBackupOrRestoreInternal(
+      instituteId: instituteId,
+      operation: operation,
+      requestId: requestId,
+    );
+    _inFlightBackupAuth[opKey] = future;
+    try {
+      return await future;
+    } finally {
+      _inFlightBackupAuth.remove(opKey);
+    }
+  }
+
+  Future<BackupAuthorizationResponse> _authorizeBackupOrRestoreInternal({
+    required String instituteId,
+    required String operation,
+    required String requestId,
+  }) async {
+    if (!_current.isValid || _current.featureAccess(FeatureKey.cloudSync) != AccessMode.full) {
+      return BackupAuthorizationResponse(
+        authorized: false,
+        summary: _current.dailyBackupOps,
+        message: _current.isRevoked
+            ? (_current.revokedReason ?? 'Subscription revoked. Cloud backup/restore is disabled.')
+            : 'Cloud backup and restore require an active subscription with Cloud Sync enabled.',
+      );
+    }
     final res = await _apiClient.authorizeBackupOperation(
       instituteId: instituteId,
       operation: operation,
@@ -448,7 +628,9 @@ class SubscriptionService {
         'Backup/restore authorization rejected.';
 
     if (status == 429 || code == 'BACKUP_DAILY_LIMIT_REACHED') {
-      final currentLimit = _current.dailyBackupOps.limit > 0 ? _current.dailyBackupOps.limit : 3;
+      final currentLimit = _current.dailyBackupOps.limit > 0
+          ? _current.dailyBackupOps.limit
+          : _current.effectiveQuotas.dailyBackupRestoreLimit;
       _updateBackupSummary(
         DailyBackupOpsSummary(
           dateKey: _current.dailyBackupOps.dateKey,
@@ -534,7 +716,14 @@ class SubscriptionService {
         await _db.setSetting('trial_retry_count_$instituteId', '0');
         await _db.setSetting('trial_last_error_$instituteId', '');
         await _db.setSetting('trial_last_retry_ts_$instituteId', nowMs.toString());
-        await fetchAndVerifyLicense(instituteId, forceRefresh: true);
+        try {
+          await fetchAndVerifyLicense(instituteId, forceRefresh: true);
+        } catch (refreshErr) {
+          AppLogger.warning(
+            'Post-trial license refresh notice for $instituteId',
+            refreshErr,
+          );
+        }
         return true;
       } else {
         final msg = result['error']?['message']?.toString() ??
@@ -625,7 +814,25 @@ class SubscriptionService {
       final msg =
           backendRes['data']?['message'] as String? ??
           backendRes['error']?['message'] as String? ??
+          backendRes['message'] as String? ??
           'Server payment verification rejected.';
+      final normalized = msg.toLowerCase();
+      final alreadyProcessed =
+          normalized.contains('already been processed') ||
+          normalized.contains('already activated');
+      if (alreadyProcessed) {
+        // Razorpay retries can re-submit a payment that the worker already
+        // activated. Treat this as success when the active license is valid.
+        final current = await fetchAndVerifyLicense(
+          instituteId,
+          forceRefresh: true,
+        );
+        if (current.isValid && !current.clockTampered) {
+          return PaymentVerificationResult.success(
+            current.licenseKey ?? 'LIC-RYU-${planId.toUpperCase()}',
+          );
+        }
+      }
       return PaymentVerificationResult.failure(msg);
     }
   }
@@ -677,129 +884,132 @@ class SubscriptionService {
 
     final entries = <String, SubscriptionHistoryEntry>{};
 
-    try {
-      final licenseDoc = await firestore
-          .collection('institutes')
-          .doc(instituteId)
-          .collection('license')
-          .doc('current')
-          .get()
-          .timeout(const Duration(seconds: 8));
-      if (licenseDoc.exists && licenseDoc.data() != null) {
-        final d = licenseDoc.data()!;
-        final planId = (d['planId'] ?? '').toString();
-        final status = (d['status'] ?? 'expired').toString();
-        final isTrial = d['isTrial'] == true;
-        final key = 'license_${licenseDoc.id}';
-        entries[key] = SubscriptionHistoryEntry(
-          id: key,
-          planId: planId,
-          planName: _resolvePlanLabel(
-            planId,
-            explicitName: d['planName'] as String?,
-            isTrial: isTrial,
-          ),
-          status: status,
-          isTrial: isTrial,
-          startedAt: _parseFlexibleDate(d['activatedAt'] ?? d['startedAt']),
-          endedAt: _parseFlexibleDate(d['validUntil'] ?? d['expiresAt']),
-          amountINR: (d['amountINR'] as num?)?.toInt() ?? (d['amount'] as num?)?.toInt(),
-          currencySymbol: (d['currencySymbol'] as String?) ?? '₹',
-          licenseKey: d['licenseKey'] as String?,
-          paymentId: d['paymentId'] as String?,
-        );
-      }
-    } catch (e) {
-      AppLogger.info('Subscription history license check notice: $e');
-    }
-
-    try {
-      final subSnap = await firestore
-          .collection('subscriptions')
-          .where('instituteId', isEqualTo: instituteId)
-          .get()
-          .timeout(const Duration(seconds: 8));
-      for (final doc in subSnap.docs) {
-        final d = doc.data();
-        final planId = (d['planId'] ?? d['planTier'] ?? '').toString();
-        final status = (d['status'] ?? 'active').toString();
-        final isTrial = d['isTrial'] == true;
-        entries['sub_${doc.id}'] = SubscriptionHistoryEntry(
-          id: 'sub_${doc.id}',
-          planId: planId,
-          planName: _resolvePlanLabel(
-            planId,
-            explicitName: d['planName'] as String?,
-            isTrial: isTrial,
-          ),
-          status: status,
-          isTrial: isTrial,
-          startedAt: _parseFlexibleDate(d['activatedAt'] ?? d['startAt'] ?? d['createdAt']),
-          endedAt: _parseFlexibleDate(d['validUntil'] ?? d['endAt']),
-          amountINR: (d['amountINR'] as num?)?.toInt() ?? (d['amount'] as num?)?.toInt(),
-          currencySymbol: (d['currencySymbol'] as String?) ?? '₹',
-          licenseKey: d['licenseKey'] as String?,
-          paymentId: d['paymentId'] as String?,
-        );
-      }
-    } catch (e) {
-      AppLogger.info('Subscription history /subscriptions query notice: $e');
-    }
-
-    try {
-      final trialSnap = await firestore
-          .collection('subscription_trials')
-          .where('instituteId', isEqualTo: instituteId)
-          .get()
-          .timeout(const Duration(seconds: 8));
-      for (final doc in trialSnap.docs) {
-        final d = doc.data();
-        final endAt = _parseFlexibleDate(d['trialEndsAt'] ?? d['validUntil'] ?? d['endAt']);
-        final expiredByTime = endAt != null && DateTime.now().toUtc().isAfter(endAt.toUtc());
-        final status = (d['status'] as String?) ?? (expiredByTime ? 'expired' : 'trial');
-        entries['trial_${doc.id}'] = SubscriptionHistoryEntry(
-          id: 'trial_${doc.id}',
-          planId: (d['planId'] ?? '').toString(),
-          planName: '7-Day Free Trial',
-          status: expiredByTime ? 'expired' : status,
-          isTrial: true,
-          startedAt: _parseFlexibleDate(d['trialStartedAt'] ?? d['startedAt'] ?? d['createdAt']),
-          endedAt: endAt,
-          licenseKey: d['licenseKey'] as String?,
-        );
-      }
-    } catch (e) {
-      AppLogger.info('Subscription history trials query notice: $e');
-    }
-
-    try {
-      final orderSnap = await firestore
-          .collection('institutes')
-          .doc(instituteId)
-          .collection('subscription_orders')
-          .where('status', isEqualTo: 'paid')
-          .get()
-          .timeout(const Duration(seconds: 8));
-      for (final doc in orderSnap.docs) {
-        final d = doc.data();
-        final planId = (d['planId'] ?? '').toString();
-        final amountRaw = (d['amount'] as num?)?.toInt();
-        entries['order_${doc.id}'] = SubscriptionHistoryEntry(
-          id: 'order_${doc.id}',
-          planId: planId,
-          planName: _resolvePlanLabel(planId),
-          status: (d['status'] ?? 'paid').toString(),
-          isTrial: false,
-          startedAt: _parseFlexibleDate(d['paidAt'] ?? d['createdAt']),
-          endedAt: _parseFlexibleDate(d['validUntil']),
-          amountINR: (d['amountINR'] as num?)?.toInt() ?? amountRaw,
-          currencySymbol: (d['currencySymbol'] as String?) ?? '₹',
-          paymentId: d['paymentId'] as String?,
-        );
-      }
-    } catch (e) {
-      AppLogger.info('Subscription history orders query notice: $e');
-    }
+    await Future.wait([
+      () async {
+        try {
+          final licenseDoc = await firestore
+              .collection('institutes')
+              .doc(instituteId)
+              .collection('license')
+              .doc('current')
+              .get();
+          if (licenseDoc.exists && licenseDoc.data() != null) {
+            final d = licenseDoc.data()!;
+            final planId = (d['planId'] ?? '').toString();
+            final status = (d['status'] ?? 'expired').toString();
+            final isTrial = d['isTrial'] == true;
+            final key = 'license_${licenseDoc.id}';
+            entries[key] = SubscriptionHistoryEntry(
+              id: key,
+              planId: planId,
+              planName: _resolvePlanLabel(
+                planId,
+                explicitName: d['planName'] as String?,
+                isTrial: isTrial,
+              ),
+              status: status,
+              isTrial: isTrial,
+              startedAt: _parseFlexibleDate(d['activatedAt'] ?? d['startedAt']),
+              endedAt: _parseFlexibleDate(d['validUntil'] ?? d['expiresAt']),
+              amountINR: (d['amountINR'] as num?)?.toInt() ?? (d['amount'] as num?)?.toInt(),
+              currencySymbol: (d['currencySymbol'] as String?) ?? '₹',
+              licenseKey: d['licenseKey'] as String?,
+              paymentId: d['paymentId'] as String?,
+            );
+          }
+        } catch (e) {
+          AppLogger.info('Subscription history license check notice: $e');
+        }
+      }(),
+      () async {
+        try {
+          final subSnap = await firestore
+              .collection('subscriptions')
+              .where('instituteId', isEqualTo: instituteId)
+              .get();
+          for (final doc in subSnap.docs) {
+            final d = doc.data();
+            final planId = (d['planId'] ?? d['planTier'] ?? '').toString();
+            final status = (d['status'] ?? 'active').toString();
+            final isTrial = d['isTrial'] == true;
+            entries['sub_${doc.id}'] = SubscriptionHistoryEntry(
+              id: 'sub_${doc.id}',
+              planId: planId,
+              planName: _resolvePlanLabel(
+                planId,
+                explicitName: d['planName'] as String?,
+                isTrial: isTrial,
+              ),
+              status: status,
+              isTrial: isTrial,
+              startedAt: _parseFlexibleDate(d['activatedAt'] ?? d['startAt'] ?? d['createdAt']),
+              endedAt: _parseFlexibleDate(d['validUntil'] ?? d['endAt']),
+              amountINR: (d['amountINR'] as num?)?.toInt() ?? (d['amount'] as num?)?.toInt(),
+              currencySymbol: (d['currencySymbol'] as String?) ?? '₹',
+              licenseKey: d['licenseKey'] as String?,
+              paymentId: d['paymentId'] as String?,
+            );
+          }
+        } catch (e) {
+          AppLogger.info('Subscription history /subscriptions query notice: $e');
+        }
+      }(),
+      () async {
+        try {
+          final trialSnap = await firestore
+              .collection('subscription_trials')
+              .where('instituteId', isEqualTo: instituteId)
+              .get();
+          for (final doc in trialSnap.docs) {
+            final d = doc.data();
+            final endAt = _parseFlexibleDate(d['trialEndsAt'] ?? d['validUntil'] ?? d['endAt']);
+            final expiredByTime = endAt != null && DateTime.now().toUtc().isAfter(endAt.toUtc());
+            final status = (d['status'] as String?) ?? (expiredByTime ? 'expired' : 'trial');
+            entries['trial_${doc.id}'] = SubscriptionHistoryEntry(
+              id: 'trial_${doc.id}',
+              planId: (d['planId'] ?? '').toString(),
+              planName: '7-Day Free Trial',
+              status: expiredByTime ? 'expired' : status,
+              isTrial: true,
+              startedAt: _parseFlexibleDate(d['trialStartedAt'] ?? d['startedAt'] ?? d['createdAt']),
+              endedAt: endAt,
+              licenseKey: d['licenseKey'] as String?,
+            );
+          }
+        } catch (e) {
+          AppLogger.info('Subscription history trials query notice: $e');
+        }
+      }(),
+      () async {
+        try {
+          final orderSnap = await firestore
+              .collection('institutes')
+              .doc(instituteId)
+              .collection('subscription_orders')
+              .where('status', isEqualTo: 'paid')
+              .get();
+          for (final doc in orderSnap.docs) {
+            final d = doc.data();
+            final planId = (d['planId'] ?? '').toString();
+            final amountRaw = (d['amount'] as num?)?.toInt();
+            entries['order_${doc.id}'] = SubscriptionHistoryEntry(
+              id: 'order_${doc.id}',
+              planId: planId,
+              planName: _resolvePlanLabel(planId),
+              status: (d['status'] ?? 'paid').toString(),
+              isTrial: false,
+              startedAt: _parseFlexibleDate(d['paidAt'] ?? d['createdAt']),
+              endedAt: _parseFlexibleDate(d['validUntil']),
+              amountINR: (d['amountINR'] as num?)?.toInt() ?? amountRaw,
+              currencySymbol: (d['currencySymbol'] as String?) ?? '₹',
+              paymentId: d['paymentId'] as String?,
+            );
+          }
+        } catch (e) {
+          AppLogger.info('Subscription history orders query notice: $e');
+        }
+      }(),
+    ]);
 
     final list = entries.values.toList();
     list.sort((a, b) {

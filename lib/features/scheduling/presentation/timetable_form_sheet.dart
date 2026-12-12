@@ -5,6 +5,7 @@ import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
+import '../../../core/scheduling/schedule_timing.dart';
 
 /// Clean Material 3 Modal Bottom Sheet for Adding and Editing Timetable Slots.
 /// Google Classroom simplicity: Batch dropdown, Day selector, Time pickers, Room, and Teacher.
@@ -144,6 +145,16 @@ class _TimetableFormSheetState extends ConsumerState<TimetableFormSheet> {
   Future<void> _handleSave() async {
     if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
+
+    final startMin = ScheduleTiming.parseTimeToMinutes(_startTimeController.text);
+    final endMin = ScheduleTiming.parseTimeToMinutes(_endTimeController.text);
+    if (startMin == null || endMin == null || endMin <= startMin) {
+      await AppDialogs.showWarning(
+        context,
+        'End time must be strictly after start time.',
+      );
+      return;
+    }
 
     setState(() => _isSaving = true);
 

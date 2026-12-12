@@ -152,7 +152,7 @@ void main() {
     expect(find.byType(EmptyView), findsOneWidget);
     expect(find.text('No Staff Members Found'), findsNothing);
     expect(find.text('No Staff Members'), findsOneWidget);
-    expect(find.text('+ Add Staff'), findsOneWidget);
+    expect(find.text('Add Staff'), findsOneWidget);
   });
 
   testWidgets('StaffScreen renders staff members with role badges and contact information', (tester) async {

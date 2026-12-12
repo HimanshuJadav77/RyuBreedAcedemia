@@ -47,7 +47,7 @@ final subscriptionProvider =
 });
 
 final subscriptionPlansProvider =
-    FutureProvider<List<Map<String, dynamic>>>((ref) async {
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   return await SubscriptionService.instance.fetchPlans();
 });
 

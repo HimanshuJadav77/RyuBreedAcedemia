@@ -170,12 +170,12 @@ class _StudentExcelImportSheetState extends ConsumerState<StudentExcelImportShee
         newStudents.add(student);
       }
 
-      // 1. Transactional persistence in SQLite
+      // 1. Transactional persistence in SQLite (sets syncStatus=0 for cloud sync)
       await ref.read(studentsProvider.notifier).addStudents(newStudents);
 
-      // 2. Local state sync
+      // 2. Local in-memory state sync (skip SQLite persist to avoid double-insert)
       for (final s in newStudents) {
-        appState.addStudentLocally(s);
+        appState.addStudentLocally(s, persist: false);
       }
 
       // 3. Batch enrollment counts sync

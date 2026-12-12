@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import '../core/security/app_logger.dart';
 import '../core/subscription/subscription_service.dart';
+import 'notification_service.dart';
 
 class FirebaseService {
   FirebaseService._();
@@ -15,6 +16,8 @@ class FirebaseService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   StreamSubscription<String>? _fcmTokenRefreshSubscription;
+  StreamSubscription<RemoteMessage>? _foregroundMessageSubscription;
+  StreamSubscription<RemoteMessage>? _messageOpenedSubscription;
   StreamSubscription<String>? get fcmTokenRefreshSubscription => _fcmTokenRefreshSubscription;
 
   User? get currentUser => _auth.currentUser;
@@ -51,7 +54,7 @@ class FirebaseService {
         'email': email.trim(),
         'phone': phone?.trim() ?? '',
         'createdAt': FieldValue.serverTimestamp(),
-      }).timeout(const Duration(seconds: 12));
+      });
     } catch (e) {
       AppLogger.info('Firestore profile document write skipped: $e');
     }
@@ -59,21 +62,6 @@ class FirebaseService {
     try {
       await initFcmToken(uid);
     } catch (_) {}
-
-    // Automatically provision backend trial license mirror doc with persistent retry tracking (REG-IMPL-03)
-    try {
-      unawaited(
-        SubscriptionService.instance.startTrial(uid).then((success) {
-          if (!success) {
-            AppLogger.warning('Initial trial provisioning notice: backend trial start returned false for institute $uid; flagged in SQLite for auto-retry');
-          }
-        }).catchError((e) {
-          AppLogger.warning('Initial trial provisioning error for institute $uid; flagged in SQLite for auto-retry', e);
-        }),
-      );
-    } catch (e) {
-      AppLogger.warning('Failed to schedule trial provisioning', e);
-    }
 
     return cred;
   }
@@ -109,37 +97,69 @@ class FirebaseService {
         sound: true,
       );
 
-      if (settings.authorizationStatus == AuthorizationStatus.authorized ||
-          settings.authorizationStatus == AuthorizationStatus.provisional) {
-        // Attach registration listener to automatically update rotated tokens
-        await _fcmTokenRefreshSubscription?.cancel();
-        _fcmTokenRefreshSubscription = messaging.onRegistered.listen(
-          (newToken) async {
-            AppLogger.info('FCM registration refreshed for institute $instituteId');
-            await updateFcmToken(instituteId, newToken);
-          },
-          onError: (err) {
-            AppLogger.warning('FCM onRegistered error', err);
-          },
-        );
+      // Create the native notification channel and request OS permission.
+      await AppNotificationService.instance.initialize();
 
-        // Listen to foreground FCM messages
-        FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-          AppLogger.info('Foreground FCM notification received: ${message.notification?.title}');
+      // Attach registration listener to automatically update rotated tokens
+      await _fcmTokenRefreshSubscription?.cancel();
+      _fcmTokenRefreshSubscription = messaging.onRegistered.listen(
+        (newToken) async {
+          AppLogger.info('FCM registration refreshed for institute $instituteId');
+          await updateFcmToken(instituteId, newToken);
+        },
+        onError: (err) {
+          AppLogger.warning('FCM onRegistered error', err);
+        },
+      );
+
+      // Android/iOS do not display FCM notifications while the app is in the
+      // foreground, so render them as native local notifications instead.
+      await _foregroundMessageSubscription?.cancel();
+      _foregroundMessageSubscription = FirebaseMessaging.onMessage.listen(
+        (RemoteMessage message) async {
+          AppLogger.info(
+            'Foreground FCM notification received: ${message.notification?.title ?? message.data['title']}',
+          );
+          await AppNotificationService.instance.showRemoteMessage(message);
           if (message.data['type'] == 'subscription_alert') {
-            SubscriptionService.instance.fetchAndVerifyLicense(instituteId);
+            await SubscriptionService.instance.fetchAndVerifyLicense(
+              instituteId,
+              forceRefresh: true,
+            );
           }
-        });
+        },
+        onError: (err) {
+          AppLogger.warning('Foreground FCM listener error', err);
+        },
+      );
 
-        // Listen to message opened from background/tray
-        FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+      // Listen to message opened from background/tray
+      await _messageOpenedSubscription?.cancel();
+      _messageOpenedSubscription = FirebaseMessaging.onMessageOpenedApp.listen(
+        (RemoteMessage message) {
           AppLogger.info('Notification tapped in system tray: ${message.notification?.title}');
           if (message.data['type'] == 'subscription_alert') {
             SubscriptionService.instance.fetchAndVerifyLicense(instituteId);
           }
-        });
+        },
+        onError: (err) {
+          AppLogger.warning('Notification opened listener error', err);
+        },
+      );
 
-        // Register app instance to generate/retrieve token
+      if (settings.authorizationStatus == AuthorizationStatus.authorized ||
+          settings.authorizationStatus == AuthorizationStatus.provisional) {
+        // Retrieve current FCM token immediately and persist to Firestore
+        try {
+          // ignore: deprecated_member_use
+          final currentToken = await messaging.getToken();
+          if (currentToken != null && currentToken.isNotEmpty) {
+            await updateFcmToken(instituteId, currentToken);
+          }
+        } catch (e) {
+          AppLogger.warning('FCM getToken failed', e);
+        }
+        // Also register app instance to trigger onRegistered listener
         await messaging.register();
       }
     } catch (e) {
@@ -148,30 +168,42 @@ class FirebaseService {
     }
   }
 
-  /// Persist active FCM token to Firestore institute document
+  /// Persist active FCM token to Firestore institute document & settings/fcm
   Future<void> updateFcmToken(String instituteId, String token) async {
     if (instituteId.isEmpty || token.isEmpty) return;
+    bool synced = false;
+
+    // 1. Always persist to settings/fcm subcollection first (allowed by firestore.rules for institute owner)
+    try {
+      await _firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('settings')
+          .doc('fcm')
+          .set({
+        'fcmToken': token,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      synced = true;
+    } catch (e) {
+      AppLogger.warning('Failed to synchronize settings/fcm token', e);
+    }
+
+    // 2. Best-effort mirror to root institutes/{id} document
     try {
       await _firestore.collection('institutes').doc(instituteId).set({
         'fcmToken': token,
         'fcmUpdatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-
-      // Also persist to settings/fcm subcollection for dual-path compatibility
-      try {
-        await _firestore
-            .collection('institutes')
-            .doc(instituteId)
-            .collection('settings')
-            .doc('fcm')
-            .set({
-          'fcmToken': token,
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-      } catch (_) {}
-      AppLogger.info('FCM token synchronized for institute');
+      synced = true;
     } catch (e) {
-      AppLogger.warning('Failed to synchronize FCM token', e);
+      if (!synced) {
+        AppLogger.warning('Failed to synchronize FCM token', e);
+      }
+    }
+
+    if (synced) {
+      AppLogger.info('FCM token synchronized for institute');
     }
   }
 
@@ -185,6 +217,10 @@ class FirebaseService {
     try {
       await _fcmTokenRefreshSubscription?.cancel();
       _fcmTokenRefreshSubscription = null;
+      await _foregroundMessageSubscription?.cancel();
+      _foregroundMessageSubscription = null;
+      await _messageOpenedSubscription?.cancel();
+      _messageOpenedSubscription = null;
     } catch (_) {}
     await _auth.signOut();
   }
@@ -195,8 +231,7 @@ class FirebaseService {
       final doc = await _firestore
           .collection('institutes')
           .doc(instituteId)
-          .get()
-          .timeout(const Duration(seconds: 12));
+          .get();
       return doc.data();
     } catch (e) {
       AppLogger.info('Notice getting institute profile: $e');
@@ -230,8 +265,7 @@ class FirebaseService {
       await _firestore
           .collection('institutes')
           .doc(instituteId)
-          .set(updates, SetOptions(merge: true))
-          .timeout(const Duration(seconds: 12));
+          .set(updates, SetOptions(merge: true));
     }
   }
 
@@ -266,8 +300,7 @@ class FirebaseService {
           .doc(instituteId)
           .collection('license')
           .doc('current')
-          .get()
-          .timeout(const Duration(seconds: 12));
+          .get();
       return doc.data();
     } catch (e) {
       AppLogger.info('Notice fetching license: $e');
@@ -487,8 +520,7 @@ class FirebaseService {
           .collection('institutes')
           .doc(instituteId)
           .collection('batches')
-          .get()
-          .timeout(const Duration(seconds: 12));
+          .get();
 
       if (snap.docs.isEmpty) return [];
 
@@ -545,8 +577,7 @@ class FirebaseService {
           .collection('institutes')
           .doc(instituteId)
           .collection('students')
-          .get()
-          .timeout(const Duration(seconds: 12));
+          .get();
 
       if (snap.docs.isEmpty) return [];
 
@@ -587,8 +618,7 @@ class FirebaseService {
           .doc(instituteId)
           .collection('homeworks')
           .orderBy('deadline', descending: true)
-          .get()
-          .timeout(const Duration(seconds: 12));
+          .get();
 
       if (snap.docs.isEmpty) return [];
 
@@ -644,8 +674,7 @@ class FirebaseService {
           .doc(instituteId)
           .collection('tests')
           .orderBy('date', descending: true)
-          .get()
-          .timeout(const Duration(seconds: 12));
+          .get();
 
       if (snap.docs.isEmpty) return [];
 
@@ -700,8 +729,7 @@ class FirebaseService {
           .collection('institutes')
           .doc(instituteId)
           .collection('notices')
-          .get()
-          .timeout(const Duration(seconds: 12));
+          .get();
 
       if (snap.docs.isEmpty) return [];
 
@@ -800,8 +828,7 @@ class FirebaseService {
           .collection('institutes')
           .doc(instituteId)
           .collection('feeStructures')
-          .get()
-          .timeout(const Duration(seconds: 12));
+          .get();
 
       if (snap.docs.isEmpty) return [];
 
@@ -832,8 +859,7 @@ class FirebaseService {
           .doc(instituteId)
           .collection('feePayments')
           .orderBy('paymentDate', descending: true)
-          .get()
-          .timeout(const Duration(seconds: 12));
+          .get();
 
       if (snap.docs.isEmpty) return [];
 
@@ -893,8 +919,7 @@ class FirebaseService {
           .doc(instituteId)
           .collection('attendanceRecords')
           .orderBy('date', descending: true)
-          .get()
-          .timeout(const Duration(seconds: 12));
+          .get();
 
       if (snap.docs.isEmpty) return [];
 
@@ -950,8 +975,7 @@ class FirebaseService {
           .doc(instituteId)
           .collection('holidays')
           .orderBy('date', descending: true)
-          .get()
-          .timeout(const Duration(seconds: 12));
+          .get();
 
       if (snap.docs.isEmpty) return [];
 

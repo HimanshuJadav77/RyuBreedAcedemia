@@ -10,19 +10,24 @@ import 'state/app_state.dart';
 import 'theme/app_theme.dart';
 import 'package:firebase_core/firebase_core.dart' show Firebase;
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'firebase_options.dart';
 import 'providers/app_state_provider.dart';
 import 'services/firebase_service.dart';
+import 'services/notification_service.dart';
 import 'screens/splash_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/portal_login_screen.dart';
 import 'screens/parent_student_portal.dart';
 import 'screens/email_verification_screen.dart';
 import 'core/subscription/subscription_service.dart';
+import 'core/config/app_config_provider.dart';
+import 'core/subscription/subscription_model.dart';
 import 'core/subscription/subscription_provider.dart';
 import 'app/navigation/app_shell.dart';
 import 'features/profile/presentation/profile_page.dart';
 import 'features/subscription/presentation/subscription_page.dart';
+import 'features/notifications/presentation/notifications_screen.dart';
 import 'database/sqlite_service.dart';
 import 'routes/app_routes.dart';
 import 'core/security/app_logger.dart';
@@ -31,31 +36,38 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SQLiteService.ensureFactoryInitialized();
 
-  // Automated database integrity check on startup (HI-DB-002, HI-FLUT-003)
-  try {
-    final isDbHealthy = await SQLiteService().checkIntegrity();
-    if (!isDbHealthy) {
-      AppLogger.error('ALERT: SQLite database integrity check failed on startup. Corruption detected.');
-    } else {
-      AppLogger.info('SQLite database integrity check passed on startup.');
-    }
-  } catch (e) {
-    AppLogger.error('SQLite integrity check notice on startup: $e');
-  }
+  // Load persisted theme before app starts
+  final appState = AppState();
+  await appState.loadTheme();
 
   try {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    if (!kIsWeb) {
+      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+    }
   } catch (e) {
     AppLogger.error('Firebase initialization error on startup: $e');
   }
 
-  // On native platforms (Android, iOS, Desktop), enable native offline persistence.
-  // On Web, SQLite WASM is our offline database; avoiding Firestore IndexedDB persistence
-  // prevents multi-tab lock freezes and hot-restart stalls.
+  // Run SQLite integrity check asynchronously after startup so first frame renders immediately.
+  unawaited(
+    SQLiteService().checkIntegrity().then((isDbHealthy) {
+      if (!isDbHealthy) {
+        AppLogger.error(
+          'ALERT: SQLite database integrity check failed on startup. Corruption detected.',
+        );
+      }
+    }).catchError((Object e) {
+      AppLogger.error('SQLite integrity check notice on startup: $e');
+    }),
+  );
+
+  // SQLite is our sole offline database; disable Firestore's redundant disk cache
+  // so Firestore is only used for explicit cloud backup & restore operations.
   if (!kIsWeb && Firebase.apps.isNotEmpty) {
     try {
       FirebaseFirestore.instance.settings = const Settings(
-        persistenceEnabled: true,
+        persistenceEnabled: false,
       );
     } catch (e) {
       AppLogger.info('Firestore config notice: $e');
@@ -65,7 +77,14 @@ Future<void> main() async {
   // Global error handling
   _setupErrorHandling();
 
-  runApp(const ProviderScope(child: RyuBreedAcademiaApp()));
+  runApp(
+    ProviderScope(
+      overrides: [
+        appStateProvider.overrideWith((ref) => appState),
+      ],
+      child: const RyuBreedAcademiaApp(),
+    ),
+  );
 }
 
 void _setupErrorHandling() {
@@ -142,14 +161,16 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
   late final AppState appState;
   late final GoRouter _router;
 
-  bool _isInitializing = true;
+  bool _isInitializing = kIsWeb;
   final bool _showSplash = !kIsWeb;
   bool _splashDone = false;
+  late final Future<void> _sessionRestoreFuture;
 
   @override
   void initState() {
     super.initState();
     appState = ref.read(appStateProvider);
+    _sessionRestoreFuture = _restoreActiveSession();
 
     _router = GoRouter(
       refreshListenable: appState,
@@ -160,7 +181,9 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           path: AppRoutes.splash,
           builder: (context, state) => SplashScreen(
             state: appState,
-            onFinished: () {
+            onFinished: () async {
+              await _sessionRestoreFuture;
+              if (!mounted) return;
               _splashDone = true;
               _router.go(
                 appState.isLoggedIn ? AppRoutes.dashboard : AppRoutes.login,
@@ -235,6 +258,13 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           ),
         ),
         GoRoute(
+          path: AppRoutes.notifications,
+          pageBuilder: (context, state) => NoTransitionPage(
+            key: state.pageKey,
+            child: const NotificationsScreen(),
+          ),
+        ),
+        GoRoute(
           path: AppRoutes.reports,
           pageBuilder: (context, state) => NoTransitionPage(
             key: state.pageKey,
@@ -276,7 +306,7 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       appState.loadToolkitState();
-      _restoreActiveSession();
+      appState.loadTwoFactorEnabled();
     });
   }
 
@@ -291,34 +321,27 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           );
         }
         if (user != null) {
+          final current = FirebaseAuth.instance.currentUser;
+          if (current == null) {
+            appState.logout();
+            return;
+          }
+          user = current;
           String name =
               (user.displayName != null && user.displayName!.isNotEmpty)
               ? user.displayName!
               : (user.email?.split('@').first ?? 'RyuBreed Institute');
           String email = user.email ?? '';
 
-          try {
-            final profile = await FirebaseService.instance
-                .getInstituteProfile(user.uid)
-                .timeout(const Duration(seconds: 4));
-            if (profile != null) {
-              final cloudName = profile['name']?.toString().trim();
-              final cloudEmail = profile['email']?.toString().trim();
-              if (cloudName != null && cloudName.isNotEmpty) name = cloudName;
-              if (cloudEmail != null && cloudEmail.isNotEmpty) email = cloudEmail;
-            }
-          } catch (_) {}
-
           PlanTier userPlan = PlanTier.free;
           String? licenseKey;
           try {
             final sub = await SubscriptionService.instance
-                .fetchAndVerifyLicense(user.uid)
-                .timeout(const Duration(seconds: 4));
+                .loadCachedSubscription(user.uid);
             userPlan = sub.plan;
             licenseKey = sub.licenseKey;
           } catch (e) {
-            AppLogger.info('Startup subscription check notice: $e');
+            AppLogger.info('Startup cached subscription notice: $e');
           }
 
           appState.loginInstitute(
@@ -329,6 +352,39 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
             licenseKey: licenseKey,
           );
           ref.read(subscriptionProvider.notifier).refresh();
+          unawaited(FirebaseService.instance.initFcmToken(user.uid));
+          unawaited(
+            ref.read(appConfigProvider.notifier).refresh(
+                  instituteId: user.uid,
+                  forceRefresh: true,
+                ),
+          );
+
+          // If displayName was empty, enrich institute name asynchronously without blocking startup.
+          if (user.displayName == null || user.displayName!.trim().isEmpty) {
+            final uid = user.uid;
+            unawaited(
+              FirebaseService.instance.getInstituteProfile(uid).then((profile) {
+                if (!mounted || profile == null) return;
+                final cloudName = profile['name']?.toString().trim();
+                final cloudEmail = profile['email']?.toString().trim();
+                if ((cloudName != null && cloudName.isNotEmpty) ||
+                    (cloudEmail != null && cloudEmail.isNotEmpty)) {
+                  appState.loginInstitute(
+                    id: uid,
+                    name: (cloudName != null && cloudName.isNotEmpty)
+                        ? cloudName
+                        : name,
+                    email: (cloudEmail != null && cloudEmail.isNotEmpty)
+                        ? cloudEmail
+                        : email,
+                    plan: userPlan,
+                    licenseKey: licenseKey,
+                  );
+                }
+              }).catchError((_) {}),
+            );
+          }
         }
       }
     } catch (e) {
@@ -350,8 +406,8 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
     final location = state.uri.path;
 
     // 1. Mobile splash: show once, then never again.
-    if (!kIsWeb && !_splashDone && location != AppRoutes.splash) {
-      return AppRoutes.splash;
+    if (!kIsWeb && !_splashDone) {
+      return location == AppRoutes.splash ? null : AppRoutes.splash;
     }
 
     // 2. Portal session (Student/Parent) stays confined to Portal screen
@@ -370,7 +426,7 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
       return AppRoutes.login;
     }
 
-    // 3. User is logged in: Check email verification status and route transitions
+    // 4. User is logged in: Check email verification status and 2FA verification
     if (isLoggedIn) {
       User? user;
       try {
@@ -378,18 +434,36 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           user = FirebaseAuth.instance.currentUser;
         }
       } catch (_) {}
-      final isMockUser = appState.instituteId.startsWith('mock-');
-      final isVerified = user == null || user.emailVerified || isMockUser;
+      final hasFirebase = Firebase.apps.isNotEmpty;
+      final isMockUser = !kReleaseMode && appState.instituteId.startsWith('mock-');
+      final isVerified =
+          !hasFirebase || (user != null && user.emailVerified) || isMockUser;
 
-      // If verified and currently on verifyEmail, advance to dashboard
-      if (isVerified && location == AppRoutes.verifyEmail) {
+      // UNVERIFIED USER or 2FA NOT VERIFIED (when 2FA enabled): Strictly restrict to verifyEmail screen
+      if (!isVerified || (appState.twoFactorEnabled && !appState.isTwoFactorVerified)) {
+        if (location != AppRoutes.verifyEmail) {
+          return AppRoutes.verifyEmail;
+        }
+        return null;
+      }
+
+      // VERIFIED USER and 2FA VERIFIED: Advance away from verifyEmail, login, or splash to dashboard
+      if (location == AppRoutes.verifyEmail ||
+          location == AppRoutes.login ||
+          (location == AppRoutes.splash && (kIsWeb || _splashDone))) {
         return AppRoutes.dashboard;
       }
 
-      // User is logged in → redirect away from login or splash directly to dashboard.
-      if (location == AppRoutes.login ||
-          (location == AppRoutes.splash && (kIsWeb || _splashDone))) {
-        return AppRoutes.dashboard;
+      // Router-level screen entitlement guard for deep links
+      final screenKey = AppScreenKey.fromRoute(location);
+      if (screenKey != null &&
+          screenKey != AppScreenKey.dashboard &&
+          screenKey != AppScreenKey.settings) {
+        final sub = SubscriptionService.instance.current;
+        if (sub.instituteId == appState.instituteId &&
+            sub.screenAccess(screenKey) == AccessMode.locked) {
+          return AppRoutes.subscription;
+        }
       }
     }
 

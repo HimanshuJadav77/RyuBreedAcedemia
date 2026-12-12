@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 /// Lightweight, multiplatform cryptographic cipher for protecting sensitive fields
 /// at rest in SQLite and SharedPreferences using AES-CTR + HMAC-SHA256 (Encrypt-then-MAC)
@@ -17,6 +19,7 @@ import 'package:crypto/crypto.dart';
 /// - Backward compatible with legacy XOR-encrypted data (read-only migration path)
 class DataCipher {
   static const String _prefix = 'ENC:AES256CTR_HMAC:';
+  static const String _fastPrefix = 'ENC:AES256CTR_FAST:';
   static const String _legacyPrefix = 'ENC:';
   static const int _iterations = 100000;
   static const int _keyLength = 32; // 256 bits for AES key
@@ -26,6 +29,72 @@ class DataCipher {
   static const int _macLength = 32; // 256 bits HMAC-SHA256
   static const String _defaultSalt = 'ryubreed_sec_v2_salt_2026';
   static String? _activeInstituteSecret;
+  static final Map<String, _KeyPair> _derivedKeyCache = {};
+
+  /// Offloads encryption (including 100k PBKDF2 key derivation) to a background
+  /// isolate on native platforms so the UI thread never stalls.
+  static Future<String?> encryptAsync(String? plainText, {String? password}) async {
+    if (plainText == null || plainText.isEmpty) return plainText;
+    if (plainText.startsWith(_prefix) ||
+        plainText.startsWith(_fastPrefix) ||
+        plainText.startsWith(_legacyPrefix)) {
+      return plainText;
+    }
+    if (kIsWeb) return encrypt(plainText, password: password);
+    final effectivePassword = password ?? _activeInstituteSecret ?? _defaultSalt;
+    return Isolate.run(() => encrypt(plainText, password: effectivePassword));
+  }
+
+  /// Fast AES-256-CTR + HMAC-SHA256 encryption for high-entropy keys/caches.
+  static String? encryptFast(String? plainText, {String? password}) {
+    if (plainText == null || plainText.isEmpty) return plainText;
+    if (plainText.startsWith(_prefix) ||
+        plainText.startsWith(_fastPrefix) ||
+        plainText.startsWith(_legacyPrefix)) {
+      return plainText;
+    }
+    final pass = password ?? _activeInstituteSecret ?? _defaultSalt;
+    final salt = _generateRandomBytes(16);
+    final iv = _generateRandomBytes(_ivLength);
+    final keyPair = _deriveFastKeyPair(pass, salt);
+    final data = utf8.encode(plainText);
+
+    final ciphertext = _aesCtrEncrypt(keyPair.aesKey, iv, data);
+    final mac = _computeHmac(keyPair.macKey, iv, ciphertext);
+
+    final combined = Uint8List.fromList([
+      ...salt,
+      ...iv,
+      ...ciphertext,
+      ...mac,
+    ]);
+    return '$_fastPrefix${base64Encode(combined)}';
+  }
+
+  static Future<String?> encryptFastAsync(String? plainText, {String? password}) async {
+    return encryptFast(plainText, password: password);
+  }
+
+  /// Offloads decryption (including 100k PBKDF2 key derivation) to a background
+  /// isolate on native platforms so the UI thread never stalls.
+  static Future<String?> decryptAsync(String? cipherText, {String? password}) async {
+    if (cipherText == null || cipherText.isEmpty) return cipherText;
+    if (cipherText.startsWith(_fastPrefix)) {
+      return decrypt(cipherText, password: password);
+    }
+    if (!cipherText.startsWith(_prefix) && !cipherText.startsWith(_legacyPrefix)) {
+      return cipherText;
+    }
+    if (kIsWeb) return decrypt(cipherText, password: password);
+    final scopedSecret = _activeInstituteSecret;
+    return Isolate.run(() {
+      if (password == null && scopedSecret != null) {
+        final scoped = decrypt(cipherText, password: scopedSecret);
+        if (scoped != null) return scoped;
+      }
+      return decrypt(cipherText, password: password);
+    });
+  }
 
   /// Configures an institute-scoped encryption key material for fields encrypted
   /// during an active session while preserving backward-compatible legacy reads.
@@ -71,6 +140,25 @@ class DataCipher {
   static String? decrypt(String? cipherText, {String? password}) {
     if (cipherText == null || cipherText.isEmpty) return cipherText;
     
+    // Handle fast AES-CTR+HMAC format
+    if (cipherText.startsWith(_fastPrefix)) {
+      if (password == null && _activeInstituteSecret != null) {
+        final scoped = _decryptAesCtrHmac(
+          cipherText,
+          _activeInstituteSecret,
+          prefixLen: _fastPrefix.length,
+          fastKdf: true,
+        );
+        if (scoped != null) return scoped;
+      }
+      return _decryptAesCtrHmac(
+        cipherText,
+        password,
+        prefixLen: _fastPrefix.length,
+        fastKdf: true,
+      );
+    }
+
     // Handle new AES-CTR+HMAC format
     if (cipherText.startsWith(_prefix)) {
       if (password == null && _activeInstituteSecret != null) {
@@ -94,14 +182,20 @@ class DataCipher {
   }
 
   /// Decrypts AES-CTR+HMAC format
-  static String? _decryptAesCtrHmac(String cipherText, String? password) {
+  static String? _decryptAesCtrHmac(
+    String cipherText,
+    String? password, {
+    int? prefixLen,
+    bool fastKdf = false,
+  }) {
     try {
       final pass = password ?? _defaultSalt;
-      final base64Str = cipherText.substring(_prefix.length);
+      final base64Str = cipherText.substring(prefixLen ?? _prefix.length);
       final combined = base64Decode(base64Str);
       
       if (combined.length < 16 + _ivLength + _macLength) {
-        return cipherText; // Invalid format
+        // Truncated/malformed payload: fail closed instead of surfacing ciphertext.
+        return null;
       }
       
       final salt = combined.sublist(0, 16);
@@ -109,7 +203,9 @@ class DataCipher {
       final mac = combined.sublist(combined.length - _macLength);
       final ciphertext = combined.sublist(16 + _ivLength, combined.length - _macLength);
       
-      final keyPair = _deriveKeyPair(pass, salt);
+      final keyPair = fastKdf
+          ? _deriveFastKeyPair(pass, salt)
+          : _deriveKeyPair(pass, salt);
       final expectedMac = _computeHmac(keyPair.macKey, iv, ciphertext);
       
       // Constant-time comparison
@@ -157,12 +253,28 @@ class DataCipher {
     }
   }
 
-  /// Derives AES key and HMAC key using PBKDF2 with SHA-256
+  /// Fast HKDF-style key derivation using HMAC-SHA256 for high-entropy keys.
+  static _KeyPair _deriveFastKeyPair(String password, List<int> salt) {
+    final hmac = Hmac(sha256, utf8.encode(password));
+    final aesKey = Uint8List.fromList(hmac.convert([...salt, 1]).bytes);
+    final macKey = Uint8List.fromList(hmac.convert([...salt, 2]).bytes);
+    return _KeyPair(aesKey, macKey);
+  }
+
+  /// Derives AES key and HMAC key using PBKDF2 with SHA-256 (cached per salt+password).
   static _KeyPair _deriveKeyPair(String password, Uint8List salt) {
+    final cacheKey = '$password:${base64Encode(salt)}';
+    final cached = _derivedKeyCache[cacheKey];
+    if (cached != null) return cached;
     final derived = _pbkdf2(password, salt, _iterations, _totalKeyLength);
     final aesKey = Uint8List.fromList(derived.sublist(0, _keyLength));
     final macKey = Uint8List.fromList(derived.sublist(_keyLength, _totalKeyLength));
-    return _KeyPair(aesKey, macKey);
+    final pair = _KeyPair(aesKey, macKey);
+    if (_derivedKeyCache.length >= 16) {
+      _derivedKeyCache.remove(_derivedKeyCache.keys.first);
+    }
+    _derivedKeyCache[cacheKey] = pair;
+    return pair;
   }
 
   /// PBKDF2-HMAC-SHA256 implementation

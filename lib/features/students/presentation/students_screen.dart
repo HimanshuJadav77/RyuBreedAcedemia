@@ -425,12 +425,8 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                     subtitle: _selectedBatchFilter == 'Inactive'
                         ? 'There are no suspended or inactive students.'
                         : (students.isEmpty
-                              ? 'Enroll your first student into a classroom batch.'
+                              ? 'Enroll your first student into a classroom batch using + Add Student.'
                               : 'No student found matching "$query".'),
-                    actionLabel: students.isEmpty ? 'Enroll Student' : null,
-                    onAction: students.isEmpty
-                        ? () => StudentFormSheet.show(context)
-                        : null,
                   );
                 }
 

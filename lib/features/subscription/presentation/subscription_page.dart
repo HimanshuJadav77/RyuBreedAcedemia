@@ -1,3 +1,4 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -30,6 +31,8 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
   bool _isAnnual = true;
   bool _isPaymentLoading = false;
   bool _isTrialLoading = false;
+  bool _isRefreshing = false;
+  Future<void>? _inFlightRefresh;
   int? _sqliteBatches;
   int? _sqliteStudents;
 
@@ -50,15 +53,21 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
       },
       onPaymentVerifiedSuccess: (planTitle, paymentId, licenseKey) {
         if (!mounted) return;
+        final activeSub = ref.read(subscriptionProvider);
+        final validUntilStr = activeSub.validUntil != null
+            ? DateFormat('dd MMM yyyy').format(activeSub.validUntil!.toLocal())
+            : 'Active';
         AppDialogs.showSuccess(
           context,
-          '$planTitle is now active.\nLicense: $licenseKey\nPayment ID: $paymentId',
+          '$planTitle is now active.\nValid Until: $validUntilStr\nLicense: $licenseKey\nPayment ID: $paymentId',
           title: 'Subscription Activated',
         );
       },
     )..init();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Stale-while-revalidate: use cached state immediately, refresh in background
+      // without forcing a full reload on every navigation unless explicitly needed
       _refreshData(forceRefresh: false);
     });
   }
@@ -69,37 +78,112 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
     super.dispose();
   }
 
-  Future<void> _refreshData({bool forceRefresh = false}) async {
+  Future<void> _refreshData({
+    bool forceRefresh = false,
+    bool showNoPlanDialog = false,
+  }) async {
+    if (_inFlightRefresh != null) {
+      await _inFlightRefresh;
+      if (showNoPlanDialog && mounted) {
+        final sub = ref.read(subscriptionProvider);
+        if (!sub.isValid) {
+          await _showNoPlanDialogFor(sub);
+        }
+      }
+      return;
+    }
+
+    final completer = _runRefreshData(
+      forceRefresh: forceRefresh,
+      showNoPlanDialog: showNoPlanDialog,
+    );
+    _inFlightRefresh = completer;
+    try {
+      await completer;
+    } finally {
+      if (identical(_inFlightRefresh, completer)) {
+        _inFlightRefresh = null;
+      }
+    }
+  }
+
+  Future<void> _showNoPlanDialogFor(SubscriptionModel sub) async {
+    if (!mounted) return;
+    final reason = sub.statusReason;
+    final msg = sub.status == 'expired'
+        ? 'Subscription expired. Please subscribe or renew a plan.'
+        : (sub.status == 'revoked'
+              ? 'Subscription revoked${reason != null ? ': $reason' : ''}.'
+              : (sub.status == 'cancelled'
+                    ? 'Subscription cancelled${reason != null ? ': $reason' : ''}.'
+                    : 'No active subscription or trial plan.'));
+    await AppDialogs.showInfo(
+      context,
+      title: 'No Active Plan',
+      message: msg,
+      tone: AppDialogTone.warning,
+    );
+  }
+
+  Future<void> _runRefreshData({
+    required bool forceRefresh,
+    required bool showNoPlanDialog,
+  }) async {
     final state = ref.read(appStateProvider);
-    if (state.instituteId.isNotEmpty &&
-        !state.instituteId.startsWith('mock-')) {
-      try {
-        final sub = await SubscriptionService.instance.fetchAndVerifyLicense(
-          state.instituteId,
-          forceRefresh: forceRefresh,
-        );
-        state.setPlan(sub.plan);
-        if (sub.licenseKey != null && sub.licenseKey!.isNotEmpty) {
-          state.activateSmartLicense(sub.effectivePlanId, sub.licenseKey!);
-        }
-        ref.read(subscriptionProvider.notifier).refresh();
-        if (forceRefresh) {
-          ref.invalidate(subscriptionPlansProvider);
-          ref.invalidate(subscriptionHistoryProvider);
-        }
-      } catch (_) {}
+    final shouldFetchCloud =
+        state.instituteId.isNotEmpty &&
+        !state.instituteId.startsWith('mock-') &&
+        (Firebase.apps.isNotEmpty || showNoPlanDialog);
+    if (shouldFetchCloud && mounted) {
+      setState(() => _isRefreshing = true);
     }
     try {
-      final counts = await SQLiteService().getInstituteCounts(
-        instituteId: state.instituteId,
-      );
-      if (mounted) {
-        setState(() {
-          _sqliteBatches = counts.batches;
-          _sqliteStudents = counts.students;
-        });
+      if (shouldFetchCloud) {
+        try {
+          final sub = await SubscriptionService.instance.fetchAndVerifyLicense(
+            state.instituteId,
+            forceRefresh: forceRefresh,
+          );
+          state.setPlan(sub.isValid ? sub.plan : PlanTier.free);
+          if (sub.isValid &&
+              sub.licenseKey != null &&
+              sub.licenseKey!.isNotEmpty) {
+            state.activateSmartLicense(sub.effectivePlanId, sub.licenseKey!);
+          }
+          ref.read(subscriptionProvider.notifier).refresh();
+          if (forceRefresh) {
+            ref.invalidate(subscriptionPlansProvider);
+            ref.invalidate(subscriptionHistoryProvider);
+          }
+          if (showNoPlanDialog && mounted && !sub.isValid) {
+            await _showNoPlanDialogFor(sub);
+          }
+        } catch (e) {
+          if (showNoPlanDialog && mounted) {
+            await AppDialogs.showWarning(
+              context,
+              'Could not verify subscription from cloud records. Please check your internet connection.',
+              title: 'Verification Unavailable',
+            );
+          }
+        }
       }
-    } catch (_) {}
+      try {
+        final counts = await SQLiteService().getInstituteCounts(
+          instituteId: state.instituteId,
+        );
+        if (mounted) {
+          setState(() {
+            _sqliteBatches = counts.batches;
+            _sqliteStudents = counts.students;
+          });
+        }
+      } catch (_) {}
+    } finally {
+      if (mounted) {
+        setState(() => _isRefreshing = false);
+      }
+    }
   }
 
   String _formatDate(DateTime? dt) {
@@ -177,7 +261,8 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
     }
 
     final body = RefreshIndicator(
-      onRefresh: () => _refreshData(forceRefresh: true),
+      onRefresh: () =>
+          _refreshData(forceRefresh: true, showNoPlanDialog: true),
       color: AppColors.accent,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
@@ -245,14 +330,15 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
                   ),
-                  if (effectiveQuotas.dailyBackupRestoreLimit > 0) ...[
+                  if (sub.isDailyBackupUnlimited ||
+                      sub.effectiveDailyBackupLimit > 0) ...[
                     const SizedBox(height: 12),
                     _QuotaRow(
                       label: 'Daily Cloud Backup / Restore',
                       used: sub.dailyBackupOps.used,
-                      limit: sub.dailyBackupOps.limit > 0
-                          ? sub.dailyBackupOps.limit
-                          : effectiveQuotas.dailyBackupRestoreLimit,
+                      limit: sub.isDailyBackupUnlimited
+                          ? 999999
+                          : sub.effectiveDailyBackupLimit,
                       textPrimary: textPrimary,
                       textSecondary: textSecondary,
                     ),
@@ -297,6 +383,28 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
                   ),
+                  if (sub.statusReason != null) ...[
+                    const Divider(height: 18),
+                    _DetailRow(
+                      label: sub.isRevoked
+                          ? 'Revocation Reason'
+                          : 'Cancellation Reason',
+                      value: sub.statusReason!,
+                      textPrimary: textPrimary,
+                      textSecondary: textSecondary,
+                    ),
+                  ],
+                  if (sub.statusChangedAt != null) ...[
+                    const Divider(height: 18),
+                    _DetailRow(
+                      label: 'Status Updated',
+                      value: DateFormat('dd MMM yyyy, hh:mm a').format(
+                        sub.statusChangedAt!.toLocal(),
+                      ),
+                      textPrimary: textPrimary,
+                      textSecondary: textSecondary,
+                    ),
+                  ],
                   if (sub.activatedAt != null) ...[
                     const Divider(height: 18),
                     _DetailRow(
@@ -532,7 +640,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
             ),
             data: (items) {
               final pastItems = items
-                  .where((e) => e.isExpiredOrEnded || !hasActiveSub)
+                  .where((e) => e.isExpiredOrEnded)
                   .toList();
               if (pastItems.isEmpty) {
                 return _EmptyHistoryCard(
@@ -603,7 +711,27 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
-      appBar: AppBar(title: const Text('Subscription')),
+      appBar: AppBar(
+        title: const Text('Subscription'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh plans & status',
+            onPressed: _isRefreshing
+                ? null
+                : () => _refreshData(
+                      forceRefresh: true,
+                      showNoPlanDialog: true,
+                    ),
+            icon: _isRefreshing
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
       body: body,
     );
   }
@@ -624,6 +752,14 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
       statusText = 'Trial (${sub.daysRemaining}d left)';
     } else if (hasActiveSub) {
       statusText = 'Active';
+    } else if (sub.isSuspended) {
+      statusText = 'Suspended';
+    } else if (sub.isRevoked) {
+      statusText = 'Revoked';
+    } else if (sub.isCancelled) {
+      statusText = 'Cancelled';
+    } else if (sub.isPending) {
+      statusText = 'Pending';
     } else if (isExpired) {
       statusText = 'Expired';
     } else {
@@ -728,6 +864,20 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                       color: textPrimary,
                     ),
                   ),
+                  if (sub.statusReason != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Reason: ${sub.statusReason}',
+                      style: TextStyle(fontSize: 12, color: AppColors.error),
+                    ),
+                  ],
+                  if (sub.statusChangedAt != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      'Updated: ${DateFormat('dd MMM yyyy, hh:mm a').format(sub.statusChangedAt!.toLocal())}',
+                      style: TextStyle(fontSize: 11, color: textSecondary),
+                    ),
+                  ],
                 ],
               ),
             ),

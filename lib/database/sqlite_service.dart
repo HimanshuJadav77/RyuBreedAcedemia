@@ -12,6 +12,10 @@ class SQLiteService {
 
   Database? _database;
   String? activeInstituteId;
+  String? _openedForInstituteId;
+  Future<Database>? _openingFuture;
+  String? _openingForInstituteId;
+  bool _testingDatabaseInjected = false;
   static bool _factoryInitialized = false;
   final StreamController<String> _localDataChangedController =
       StreamController<String>.broadcast();
@@ -23,6 +27,16 @@ class SQLiteService {
   void _notifyLocalDataChanged(String source) {
     if (!_localDataChangedController.isClosed) {
       _localDataChangedController.add(source);
+    }
+  }
+
+  static final RegExp _safeSqlIdentifier = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
+
+  /// Rejects unsafe SQL identifiers (table/column names) that must be
+  /// interpolated into statements. All values are bound with `?` placeholders.
+  static void _requireSafeIdentifier(String identifier, String label) {
+    if (!_safeSqlIdentifier.hasMatch(identifier)) {
+      throw ArgumentError.value(identifier, label, 'Invalid SQL identifier');
     }
   }
 
@@ -38,14 +52,89 @@ class SQLiteService {
   }
 
   Future<Database> get database async {
-    if (_database != null) return _database!;
-    _database = await _initDatabase();
-    return _database!;
+    if (_testingDatabaseInjected && _database != null) {
+      return _database!;
+    }
+    while (true) {
+      if (_database != null && _openedForInstituteId == activeInstituteId) {
+        return _database!;
+      }
+      final pending = _openingFuture;
+      if (pending != null) {
+        if (_openingForInstituteId == activeInstituteId) {
+          return await pending;
+        }
+        // Wait for the previous institute's open to finish before switching files.
+        try {
+          await pending;
+        } catch (_) {}
+        continue;
+      }
+      _openingForInstituteId = activeInstituteId;
+      final future = _openForCurrentInstitute();
+      _openingFuture = future;
+      try {
+        return await future;
+      } finally {
+        if (identical(_openingFuture, future)) {
+          _openingFuture = null;
+          _openingForInstituteId = null;
+        }
+      }
+    }
+  }
+
+  Future<Database> _openForCurrentInstitute() async {
+    if (_database != null && _openedForInstituteId != activeInstituteId) {
+      await _database!.close();
+      _database = null;
+      _openedForInstituteId = null;
+    }
+    final targetInstId = activeInstituteId;
+    final db = await _initDatabase(instituteId: targetInstId);
+    _database = db;
+    _openedForInstituteId = targetInstId;
+    return db;
+  }
+
+  Future<void> closeDatabase() async {
+    _testingDatabaseInjected = false;
+    if (_openingFuture != null) {
+      try {
+        await _openingFuture;
+      } catch (_) {}
+    }
+    _openingForInstituteId = null;
+    if (_database != null) {
+      await _database!.close();
+      _database = null;
+      _openedForInstituteId = null;
+    }
+  }
+
+  Future<void> switchInstituteDatabase(String? instituteId) async {
+    final normalized = (instituteId != null && instituteId.trim().isNotEmpty)
+        ? instituteId.trim()
+        : null;
+    if (_testingDatabaseInjected && _database != null) {
+      activeInstituteId = normalized;
+      _openedForInstituteId = normalized;
+      return;
+    }
+    activeInstituteId = normalized;
+    if (normalized == null) {
+      await closeDatabase();
+      return;
+    }
+    // The lazy getter closes the previous institute's file and opens the new one.
+    await database;
   }
 
   @visibleForTesting
   void setDatabaseForTesting(Database? db) {
     _database = db;
+    _testingDatabaseInjected = db != null;
+    _openedForInstituteId = activeInstituteId;
   }
 
   @visibleForTesting
@@ -54,9 +143,9 @@ class SQLiteService {
     await _createIndexes(db);
   }
 
-  Future<Database> _initDatabase() async {
+  Future<Database> _initDatabase({String? instituteId}) async {
     ensureFactoryInitialized();
-    final path = await getPlatformDatabasePath();
+    final path = await getPlatformDatabasePath(instituteId: instituteId);
 
     return await openDatabase(
       path,
@@ -895,6 +984,7 @@ class SQLiteService {
   }
 
   Future<int> insert(String table, Map<String, dynamic> data) async {
+    _requireSafeIdentifier(table, 'table');
     final db = await database;
     var map = Map<String, dynamic>.from(data);
     if (syncableTables.contains(table)) {
@@ -934,6 +1024,8 @@ class SQLiteService {
   }
 
   Future<int> delete(String table, String idColumn, String idValue) async {
+    _requireSafeIdentifier(table, 'table');
+    _requireSafeIdentifier(idColumn, 'idColumn');
     final db = await database;
     final deleted = await db.delete(table, where: '$idColumn = ?', whereArgs: [idValue]);
     if (deleted > 0 && syncableTables.contains(table)) {
@@ -943,6 +1035,8 @@ class SQLiteService {
   }
 
   Future<int> update(String table, Map<String, dynamic> data, String idColumn, String idValue) async {
+    _requireSafeIdentifier(table, 'table');
+    _requireSafeIdentifier(idColumn, 'idColumn');
     final db = await database;
     var map = Map<String, dynamic>.from(data);
     if (syncableTables.contains(table)) {
@@ -958,11 +1052,14 @@ class SQLiteService {
   }
 
   Future<int> markAsSynced(String table, String idColumn, String idValue) async {
+    _requireSafeIdentifier(table, 'table');
+    _requireSafeIdentifier(idColumn, 'idColumn');
     final db = await database;
     return await db.update(table, {'syncStatus': 1}, where: '$idColumn = ?', whereArgs: [idValue]);
   }
 
   Future<List<Map<String, dynamic>>> getUnsyncedRecords(String table, {String? instituteId}) async {
+    _requireSafeIdentifier(table, 'table');
     final db = await database;
     final scopeId = (instituteId != null && instituteId.isNotEmpty) ? instituteId : activeInstituteId;
     if (syncableTables.contains(table) && scopeId != null && scopeId.isNotEmpty) {
@@ -981,6 +1078,7 @@ class SQLiteService {
     List<dynamic>? whereArgs,
     bool enforceTenantScope = true,
   }) async {
+    _requireSafeIdentifier(table, 'table');
     final db = await database;
     String? effectiveWhere = where;
     List<dynamic>? effectiveArgs = whereArgs;
@@ -1000,6 +1098,7 @@ class SQLiteService {
   final Map<String, Set<String>> _tableColumnsCache = {};
 
   Future<Set<String>> _getTableColumns(Database db, String table) async {
+    _requireSafeIdentifier(table, 'table');
     if (_tableColumnsCache.containsKey(table)) {
       return _tableColumnsCache[table]!;
     }
@@ -1015,6 +1114,8 @@ class SQLiteService {
   /// Otherwise, updates SQLite and sets syncStatus = 1 (already synced)
   /// preserving remote lastModified.
   Future<void> insertOrUpdateFromRemote(String table, Map<String, dynamic> remoteData, String idColumn) async {
+    _requireSafeIdentifier(table, 'table');
+    _requireSafeIdentifier(idColumn, 'idColumn');
     final db = await database;
     final idVal = remoteData[idColumn]?.toString();
     if (idVal == null) return;
@@ -1079,6 +1180,8 @@ class SQLiteService {
   /// Records a local deletion into DeletedRecords so it can be pushed as a tombstone to Firestore,
   /// and then removes the row from the local SQLite table.
   Future<int> recordLocalDeletion(String table, String idColumn, String idValue, String instituteId) async {
+    _requireSafeIdentifier(table, 'table');
+    _requireSafeIdentifier(idColumn, 'idColumn');
     final db = await database;
     final deleted = await db.transaction((txn) async {
       await txn.insert('DeletedRecords', {
@@ -1142,6 +1245,8 @@ class SQLiteService {
     String idValue, {
     String? instituteId,
   }) async {
+    _requireSafeIdentifier(table, 'table');
+    _requireSafeIdentifier(idColumn, 'idColumn');
     var scopeId = (instituteId != null && instituteId.isNotEmpty)
         ? instituteId
         : activeInstituteId;
@@ -1176,6 +1281,7 @@ class SQLiteService {
     final scopeId = (instituteId != null && instituteId.isNotEmpty) ? instituteId : activeInstituteId;
     int totalUnsynced = 0;
     for (final table in syncableTables) {
+      _requireSafeIdentifier(table, 'table');
       try {
         final result = (scopeId != null && scopeId.isNotEmpty)
             ? await db.rawQuery(

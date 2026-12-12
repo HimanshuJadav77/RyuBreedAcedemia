@@ -142,6 +142,14 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
     required String title,
     required VoidCallback onConfirm,
   }) async {
+    if (!SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.academics,
+      () {},
+    )) {
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -344,8 +352,6 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                 ? 'No assignments match "$_searchQuery"'
                 : 'Assignments shared with students will appear here.',
             icon: Icons.assignment_outlined,
-            actionLabel: 'Create Assignment',
-            onAction: () => HomeworkFormSheet.show(context),
           );
         }
 
@@ -511,8 +517,6 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                 ? 'No tests match "$_searchQuery"'
                 : 'Tests, exams, and grading records will appear here.',
             icon: Icons.quiz_outlined,
-            actionLabel: 'Schedule Test',
-            onAction: () => TestFormSheet.show(context),
           );
         }
 
@@ -697,8 +701,6 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                 ? 'No materials match "$_searchQuery"'
                 : 'Notes, chapter summaries, and references will appear here.',
             icon: Icons.menu_book_outlined,
-            actionLabel: 'Add Material',
-            onAction: () => StudyMaterialFormSheet.show(context),
           );
         }
 

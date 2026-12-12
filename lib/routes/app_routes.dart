@@ -18,6 +18,44 @@ class AppRoutes {
   static const String settings = '/settings';
   static const String profile = '/profile';
   static const String subscription = '/subscription';
+  static const String notifications = '/notifications';
+
+  static const Set<String> alwaysAccessibleRoutes = {
+    profile,
+    subscription,
+    splash,
+    login,
+    verifyEmail,
+    notifications,
+  };
+
+  static const Set<String> registeredRoutes = {
+    splash,
+    login,
+    portalLogin,
+    portal,
+    verifyEmail,
+    dashboard,
+    students,
+    batches,
+    attendance,
+    fees,
+    academics,
+    notices,
+    reports,
+    staff,
+    scheduling,
+    settings,
+    profile,
+    subscription,
+    notifications,
+  };
+
+  static bool isRegisteredRoute(String routePath) =>
+      registeredRoutes.contains(routePath.trim());
+
+  static bool isAlwaysAccessibleRoute(String routePath) =>
+      alwaysAccessibleRoutes.contains(routePath.trim());
 
   /// Maps a named route path to the corresponding [AppShell] navigation index.
   static int routeToIndex(String? route) {
@@ -43,6 +81,7 @@ class AppRoutes {
       case settings:
         return 10;
       case dashboard:
+      case notifications:
       default:
         return 0;
     }
@@ -72,6 +111,9 @@ class AppRoutes {
       case 10:
         return settings;
       case 0:
+        return dashboard;
+      case 11:
+        return notifications;
       default:
         return dashboard;
     }

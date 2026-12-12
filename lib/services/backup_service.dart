@@ -165,7 +165,30 @@ class BackupService {
     Map<String, dynamic> backupData, {
     required String instituteId,
     BackupRestoreMode mode = BackupRestoreMode.merge,
+    bool allowCrossInstitute = true,
   }) async {
+    final version = backupData['version'];
+    if (version != null && version != 1 && version != 2) {
+      return BackupImportResult(
+        success: false,
+        message: 'Unsupported backup schema version: $version.',
+      );
+    }
+
+    final backupInstId = (backupData['institute'] is Map)
+        ? backupData['institute']['id']?.toString().trim() ?? ''
+        : '';
+    if (!allowCrossInstitute &&
+        instituteId.isNotEmpty &&
+        backupInstId.isNotEmpty &&
+        backupInstId != instituteId) {
+      return BackupImportResult(
+        success: false,
+        message:
+            'Cross-institute restore blocked: backup belongs to "$backupInstId", current institute is "$instituteId".',
+      );
+    }
+
     final rawData = backupData['data'];
     if (rawData == null || rawData is! Map) {
       return const BackupImportResult(

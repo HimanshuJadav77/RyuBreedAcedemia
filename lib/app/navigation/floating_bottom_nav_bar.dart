@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../../theme/app_theme.dart';
 
@@ -118,129 +117,157 @@ class FloatingBottomNavBar extends StatelessWidget {
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(28),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: dockGradient,
-                  borderRadius: BorderRadius.circular(28),
-                  border: Border.all(color: dockBorder, width: 1.0),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final slotWidth =
-                          constraints.maxWidth / destinations.length;
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: dockGradient,
+                borderRadius: BorderRadius.circular(28),
+                border: Border.all(color: dockBorder, width: 1.0),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final slotWidth =
+                        constraints.maxWidth / destinations.length;
 
-                      final pillWidget = IgnorePointer(
-                        child: AnimatedOpacity(
-                          opacity: hasSelection ? 1.0 : 0.0,
-                          duration: const Duration(milliseconds: 180),
-                          child: DecoratedBox(
-                            decoration: AppTheme.subtleBlueSelectionDecoration(
-                              isDark,
-                              borderRadius: 21,
-                            ),
+                    final pillWidget = IgnorePointer(
+                      child: AnimatedOpacity(
+                        opacity: hasSelection ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        child: DecoratedBox(
+                          decoration: AppTheme.subtleBlueSelectionDecoration(
+                            isDark,
+                            borderRadius: 21,
                           ),
                         ),
-                      );
+                      ),
+                    );
 
-                      final Widget indicatorLayer = (hasSelection && pageController != null)
-                          ? Positioned.fill(
-                              child: AnimatedBuilder(
-                                animation: pageController!,
-                                builder: (context, child) {
-                                  final activePos =
-                                      _resolveLivePage() ??
-                                      clampedIndex.toDouble();
-                                  return Stack(
-                                    children: [
-                                      Positioned(
-                                        left: activePos * slotWidth,
-                                        top: 0,
-                                        bottom: 0,
-                                        width: slotWidth,
-                                        child: child!,
-                                      ),
-                                    ],
-                                  );
-                                },
-                                child: pillWidget,
-                              ),
-                            )
-                          : AnimatedPositioned(
-                              duration: const Duration(milliseconds: 260),
-                              curve: Curves.easeOutCubic,
-                              left: clampedIndex * slotWidth,
-                              top: 0,
-                              bottom: 0,
-                              width: slotWidth,
+                    final Widget indicatorLayer =
+                        (hasSelection && pageController != null)
+                        ? Positioned.fill(
+                            child: AnimatedBuilder(
+                              animation: pageController!,
+                              builder: (context, child) {
+                                final activePos =
+                                    _resolveLivePage() ??
+                                    clampedIndex.toDouble();
+                                return Stack(
+                                  children: [
+                                    Positioned(
+                                      left: activePos * slotWidth,
+                                      top: 0,
+                                      bottom: 0,
+                                      width: slotWidth,
+                                      child: child!,
+                                    ),
+                                  ],
+                                );
+                              },
                               child: pillWidget,
-                            );
+                            ),
+                          )
+                        : AnimatedPositioned(
+                            duration: const Duration(milliseconds: 320),
+                            curve: Curves.easeOutExpo,
+                            left: clampedIndex * slotWidth,
+                            top: 0,
+                            bottom: 0,
+                            width: slotWidth,
+                            child: pillWidget,
+                          );
 
-                      return Stack(
-                        alignment: Alignment.centerLeft,
-                        children: [
-                          indicatorLayer,
-                          Row(
-                            children: List.generate(destinations.length, (
-                              index,
-                            ) {
-                              final item = destinations[index];
-                              final isSelected =
-                                  hasSelection && index == clampedIndex;
-                              final fgColor = isSelected
-                                  ? selectedColor
-                                  : unselectedColor;
+                    return Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [
+                        indicatorLayer,
+                        Row(
+                          children: List.generate(destinations.length, (index) {
+                            final item = destinations[index];
+                            final isSelected =
+                                hasSelection && index == clampedIndex;
+                            final fgColor = isSelected
+                                ? selectedColor
+                                : unselectedColor;
 
-                              return Expanded(
-                                child: Semantics(
-                                  container: true,
-                                  button: true,
-                                  selected: isSelected,
-                                  child: MergeSemantics(
-                                    child: Material(
-                                      color: Colors.transparent,
-                                      child: InkWell(
-                                        borderRadius: BorderRadius.circular(21),
-                                        splashColor: AppColors.accent
-                                            .withValues(alpha: 0.12),
-                                        highlightColor: Colors.transparent,
-                                        onTap: () =>
-                                            onDestinationSelected(index),
-                                        child: ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                            minHeight: 56,
+                            return Expanded(
+                              child: Semantics(
+                                container: true,
+                                button: true,
+                                selected: isSelected,
+                                child: MergeSemantics(
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(21),
+                                      splashColor: AppColors.accent.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      highlightColor: Colors.transparent,
+                                      onTap: () => onDestinationSelected(index),
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          minHeight: 56,
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 7,
                                           ),
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 4,
-                                              vertical: 7,
-                                            ),
-                                            child: Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              children: [
-                                                AnimatedScale(
-                                                  scale: isSelected
-                                                      ? 1.06
-                                                      : 0.96,
-                                                  duration: const Duration(
-                                                    milliseconds: 200,
-                                                  ),
-                                                  curve: Curves.easeOutCubic,
-                                                  child: Icon(
-                                                    isSelected
-                                                        ? item.selectedIcon
-                                                        : item.icon,
-                                                    size: 21,
-                                                    color: fgColor,
-                                                  ),
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              AnimatedSwitcher(
+                                                duration: const Duration(
+                                                  milliseconds: 240,
                                                 ),
-                                                const SizedBox(height: 3),
-                                                SizedBox(
+                                                transitionBuilder:
+                                                    (child, animation) {
+                                                      return ScaleTransition(
+                                                        scale: CurvedAnimation(
+                                                          parent: animation,
+                                                          curve: Curves
+                                                              .easeOutCubic,
+                                                        ),
+                                                        child: FadeTransition(
+                                                          opacity: animation,
+                                                          child: child,
+                                                        ),
+                                                      );
+                                                    },
+                                                child: Icon(
+                                                  key: ValueKey(isSelected),
+                                                  isSelected
+                                                      ? item.selectedIcon
+                                                      : item.icon,
+                                                  size: 21,
+                                                  color: fgColor,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 3),
+                                              AnimatedSwitcher(
+                                                duration: const Duration(
+                                                  milliseconds: 240,
+                                                ),
+                                                transitionBuilder:
+                                                    (child, animation) {
+                                                      return FadeTransition(
+                                                        opacity: animation,
+                                                        child: ScaleTransition(
+                                                          scale: CurvedAnimation(
+                                                            parent: animation,
+                                                            curve: Curves
+                                                                .easeOutCubic,
+                                                          ),
+                                                          child: child,
+                                                        ),
+                                                      );
+                                                    },
+                                                child: SizedBox(
+                                                  key: ValueKey('$isSelected'),
                                                   width: double.infinity,
                                                   child: Center(
                                                     child: FittedBox(
@@ -267,21 +294,21 @@ class FloatingBottomNavBar extends StatelessWidget {
                                                     ),
                                                   ),
                                                 ),
-                                              ],
-                                            ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              );
-                            }),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
+                              ),
+                            );
+                          }),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),

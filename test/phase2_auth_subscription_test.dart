@@ -42,10 +42,10 @@ void main() {
       expect(sub.status, equals('unsubscribed'));
       expect(sub.isValid, isFalse);
       expect(sub.isTrial, isFalse);
-      // Offline local database access is preserved with free tier limits
-      expect(sub.maxStudents, equals(25));
-      expect(sub.maxBatches, equals(2));
-      expect(sub.maxStaff, equals(1));
+      // Offline local database access is restricted when unsubscribed (zero free quota)
+      expect(sub.maxStudents, equals(0));
+      expect(sub.maxBatches, equals(0));
+      expect(sub.maxStaff, equals(0));
     });
 
     test('Payment Verification: Response validator rejects empty or forged token parameters', () async {

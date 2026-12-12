@@ -5,7 +5,7 @@ import '../../../theme/app_theme.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
-import '../../../core/ui/swipe_conflict_blocker.dart';
+import '../../../core/scheduling/schedule_timing.dart';
 
 /// Clean Material 3 Dashboard Screen.
 /// Connects directly to verified Riverpod providers and SQLite state.
@@ -36,6 +36,7 @@ class DashboardScreen extends ConsumerWidget {
     final totalFeePaid = ref.watch(totalFeePaidProvider);
     final totalFeeDue = ref.watch(totalFeeDueProvider);
     final batchesAsync = ref.watch(batchesProvider);
+    final timetableAsync = ref.watch(timetableProvider);
 
     final attendancePct = totalStudents > 0
         ? ((presentStudents / totalStudents) * 100).toInt()
@@ -89,20 +90,6 @@ class DashboardScreen extends ConsumerWidget {
 
             const SizedBox(height: 24),
 
-            // Actions Section
-            Text(
-              'Actions',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: textPrimary,
-              ),
-            ),
-            const SizedBox(height: 12),
-            _buildQuickActionsRow(context, isDark, borderColor),
-
-            const SizedBox(height: 28),
-
             // Today's Batch Schedule Section Header
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -148,22 +135,15 @@ class DashboardScreen extends ConsumerWidget {
               ),
               data: (batches) {
                 if (batches.isEmpty) {
-                  return Card(
-                    color: surfaceColor,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(color: borderColor),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24),
-                      child: EmptyView(
-                        icon: Icons.calendar_today_outlined,
-                        title: 'No Batches Scheduled',
-                        subtitle:
-                            'Create classroom batches to track attendance & timings.',
-                        actionLabel: 'Create Batch',
-                        onAction: () => onNavigateTab?.call(2),
-                      ),
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: EmptyView(
+                      icon: Icons.calendar_today_outlined,
+                      title: 'No Batches Scheduled',
+                      subtitle:
+                          'Create classroom batches to track attendance & timings.',
+                      actionLabel: 'Create Batch',
+                      onAction: () => onNavigateTab?.call(2),
                     ),
                   );
                 }
@@ -241,64 +221,270 @@ class DashboardScreen extends ConsumerWidget {
 
             const SizedBox(height: 24),
 
-            // Pending Items Card
-            Card(
-              color: surfaceColor,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: borderColor),
+            // Today's Schedule (weekly timetable slots for today)
+            _buildTodaySchedule(
+              timetableAsync: timetableAsync,
+              isDark: isDark,
+              surfaceColor: surfaceColor,
+              borderColor: borderColor,
+              textPrimary: textPrimary,
+              textSecondary: textSecondary,
+              accentColor: accentColor,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static const List<String> _dayNames = [
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
+
+  static String _todayName() => _dayNames[DateTime.now().weekday - 1];
+
+  Widget _buildTodaySchedule({
+    required AsyncValue<List<TimetableSlotModel>> timetableAsync,
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color textPrimary,
+    required Color textSecondary,
+    required Color accentColor,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          "Today's Schedule",
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: textPrimary,
+          ),
+        ),
+        const SizedBox(height: 10),
+        timetableAsync.when(
+          loading: () => _buildScheduleNotice(
+            icon: Icons.schedule_outlined,
+            title: 'Loading schedule...',
+            surfaceColor: surfaceColor,
+            borderColor: borderColor,
+            textPrimary: textPrimary,
+            textSecondary: textSecondary,
+            accentColor: accentColor,
+          ),
+          error: (err, _) => _buildScheduleNotice(
+            icon: Icons.event_busy_outlined,
+            title: 'Unable to load today\'s schedule',
+            subtitle: 'Pull down to refresh and try again.',
+            surfaceColor: surfaceColor,
+            borderColor: borderColor,
+            textPrimary: textPrimary,
+            textSecondary: textSecondary,
+            accentColor: accentColor,
+          ),
+          data: (slots) {
+            final today = _todayName();
+            final todaySlots = slots
+                .where((s) => s.dayOfWeek.toLowerCase() == today.toLowerCase())
+                .toList()
+              ..sort((a, b) {
+                final aStart =
+                    ScheduleTiming.parseTimeToMinutes(a.startTime) ?? 24 * 60;
+                final bStart =
+                    ScheduleTiming.parseTimeToMinutes(b.startTime) ?? 24 * 60;
+                if (aStart != bStart) return aStart.compareTo(bStart);
+                final aEnd =
+                    ScheduleTiming.parseTimeToMinutes(a.endTime) ?? 24 * 60;
+                final bEnd =
+                    ScheduleTiming.parseTimeToMinutes(b.endTime) ?? 24 * 60;
+                return aEnd.compareTo(bEnd);
+              });
+
+            if (todaySlots.isEmpty) {
+              return _buildScheduleNotice(
+                icon: Icons.event_available_outlined,
+                title: 'No classes scheduled today',
+                subtitle: 'Your timetable is clear for $today.',
+                surfaceColor: surfaceColor,
+                borderColor: borderColor,
+                textPrimary: textPrimary,
+                textSecondary: textSecondary,
+                accentColor: accentColor,
+              );
+            }
+
+            return Column(
+              children: todaySlots
+                  .map(
+                    (slot) => _buildScheduleSlotCard(
+                      slot: slot,
+                      isDark: isDark,
+                      surfaceColor: surfaceColor,
+                      borderColor: borderColor,
+                      textPrimary: textPrimary,
+                      textSecondary: textSecondary,
+                      accentColor: accentColor,
+                    ),
+                  )
+                  .toList(),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildScheduleSlotCard({
+    required TimetableSlotModel slot,
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color textPrimary,
+    required Color textSecondary,
+    required Color accentColor,
+  }) {
+    final meta = [
+      if (slot.batchName.isNotEmpty) slot.batchName,
+      if (slot.teacherName.isNotEmpty) slot.teacherName,
+      if (slot.room.isNotEmpty) slot.room,
+    ].join(' • ');
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      elevation: 0,
+      color: surfaceColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: borderColor),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF1E2942)
+                    : const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(10),
               ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.pending_actions_rounded,
-                          size: 20,
-                          color: accentColor,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Action Items & Sync',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: textPrimary,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    slot.startTime.isNotEmpty ? slot.startTime : '--',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: accentColor,
                     ),
-                    const SizedBox(height: 12),
-                    _buildPendingItemRow(
-                      icon: Icons.payments_outlined,
-                      label: 'Pending Fee Dues',
-                      value: '₹${totalFeeDue.toInt()}',
-                      textPrimary: textPrimary,
-                      textSecondary: textSecondary,
-                      accentColor: accentColor,
-                      onTap: () => onNavigateTab?.call(4), // Fees
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    slot.endTime.isNotEmpty ? slot.endTime : '--',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: textSecondary,
                     ),
-                    const Divider(height: 16),
-                    _buildPendingItemRow(
-                      icon: Icons.how_to_reg_outlined,
-                      label: "Today's Attendance Status",
-                      value: presentStudents > 0
-                          ? '$presentStudents Marked'
-                          : 'Not marked yet',
-                      textPrimary: textPrimary,
-                      textSecondary: textSecondary,
-                      accentColor: accentColor,
-                      onTap: () => onNavigateTab?.call(3), // Attendance
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    slot.subject.isNotEmpty ? slot.subject : 'Class',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: textPrimary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (meta.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      meta,
+                      style: TextStyle(fontSize: 12, color: textSecondary),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
-                ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScheduleNotice({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color textPrimary,
+    required Color textSecondary,
+    required Color accentColor,
+  }) {
+    return Card(
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      color: surfaceColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: borderColor),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: accentColor.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, size: 20, color: accentColor),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: textPrimary,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(fontSize: 12, color: textSecondary),
+                    ),
+                  ],
+                ],
               ),
             ),
           ],
@@ -496,118 +682,6 @@ class DashboardScreen extends ConsumerWidget {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildQuickActionsRow(
-    BuildContext context,
-    bool isDark,
-    Color borderColor,
-  ) {
-    final accentColor = isDark ? const Color(0xFF93C5FD) : AppColors.accent;
-    return HorizontalScrollShield(
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        child: Row(
-          children: [
-            _buildActionChip(
-              label: 'Mark Attendance',
-              icon: Icons.checklist_rounded,
-              onTap: () => onNavigateTab?.call(3),
-              borderColor: borderColor,
-              accentColor: accentColor,
-            ),
-            const SizedBox(width: 8),
-            _buildActionChip(
-              label: 'Collect Fee',
-              icon: Icons.currency_rupee_rounded,
-              onTap: () => onNavigateTab?.call(4),
-              borderColor: borderColor,
-              accentColor: accentColor,
-            ),
-            const SizedBox(width: 8),
-            _buildActionChip(
-              label: 'Add Student',
-              icon: Icons.person_add_outlined,
-              onTap: () => onNavigateTab?.call(1),
-              borderColor: borderColor,
-              accentColor: accentColor,
-            ),
-            const SizedBox(width: 8),
-            _buildActionChip(
-              label: 'Add Batch',
-              icon: Icons.create_new_folder_outlined,
-              onTap: () => onNavigateTab?.call(2),
-              borderColor: borderColor,
-              accentColor: accentColor,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildActionChip({
-    required String label,
-    required IconData icon,
-    required VoidCallback onTap,
-    required Color borderColor,
-    required Color accentColor,
-  }) {
-    return ActionChip(
-      avatar: Icon(icon, size: 16, color: accentColor),
-      label: Text(label),
-      labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-      side: BorderSide(color: borderColor),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      onPressed: onTap,
-    );
-  }
-
-  Widget _buildPendingItemRow({
-    required IconData icon,
-    required String label,
-    required String value,
-    required Color textPrimary,
-    required Color textSecondary,
-    required Color accentColor,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: textSecondary),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(fontSize: 13, color: textPrimary),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                value,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: accentColor,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(Icons.chevron_right, size: 16, color: textSecondary),
-          ],
         ),
       ),
     );

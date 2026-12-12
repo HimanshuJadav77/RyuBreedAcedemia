@@ -2,6 +2,7 @@ import 'dart:convert';
 import '../database/sqlite_service.dart';
 import '../models/staff_model.dart';
 import '../core/security/app_logger.dart';
+import '../core/subscription/subscription_service.dart';
 
 /// Repository contract for managing institutional staff and faculty records.
 abstract class IStaffRepository {
@@ -135,6 +136,10 @@ class StaffRepository implements IStaffRepository {
   @override
   Future<void> addStaff(StaffModel staff) async {
     final current = await getAllStaff();
+    final sub = SubscriptionService.instance.current;
+    if (sub.instituteId.isNotEmpty) {
+      sub.assertCanAddStaff(current.length, addCount: 1);
+    }
     final updated = [...current, staff];
     await saveStaffList(updated);
   }

@@ -146,7 +146,7 @@ class SubscriptionGuardModal extends ConsumerWidget {
     final defaultMessage = sub.clockTampered
         ? 'Device clock rollback detected. Connect to the internet to re-verify your subscription.'
         : (isExpired
-            ? 'Your subscription or trial is not active. Subscribe or renew to use $subjectLabel.'
+            ? 'Subscription inactive. Subscribe to use $subjectLabel.'
             : '$subjectLabel is unlocked on $targetPlanLabel.');
 
     return Container(

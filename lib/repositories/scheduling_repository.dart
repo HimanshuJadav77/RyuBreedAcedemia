@@ -3,6 +3,7 @@ import '../database/sqlite_service.dart';
 import '../models/holiday_model.dart';
 import '../providers/scheduling_provider.dart' show TimetableSlotModel;
 import '../core/security/app_logger.dart';
+import '../core/scheduling/schedule_timing.dart';
 
 /// Repository contract for timetable slots and institute holidays.
 abstract class ISchedulingRepository {
@@ -108,6 +109,25 @@ class SchedulingRepository implements ISchedulingRepository {
     final current = await getTimetableSlots();
     final updated = [...current, slot];
     await saveTimetableSlots(updated);
+  }
+
+  Future<int> syncSlotsForBatchTimeChange({
+    required String batchId,
+    required String newBatchTime,
+    bool overwriteCustom = false,
+  }) async {
+    if (ScheduleTiming.parseBatchTimeRange(newBatchTime) == null) return 0;
+    final current = await getTimetableSlots();
+    final res = ScheduleTiming.synchronizeBatchSlots(
+      allSlots: current,
+      batchId: batchId,
+      newBatchTime: newBatchTime,
+      overwriteCustom: overwriteCustom,
+    );
+    if (res.updatedCount > 0) {
+      await saveTimetableSlots(res.slots);
+    }
+    return res.updatedCount;
   }
 
   @override

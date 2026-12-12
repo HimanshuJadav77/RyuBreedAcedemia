@@ -5,6 +5,8 @@ import 'package:ryubreedacedemia/state/app_state.dart';
 import 'package:ryubreedacedemia/providers/app_providers.dart';
 import 'package:ryubreedacedemia/providers/students_provider.dart';
 import 'package:ryubreedacedemia/providers/fee_structures_provider.dart';
+import 'package:ryubreedacedemia/core/subscription/subscription_model.dart';
+import 'package:ryubreedacedemia/core/subscription/subscription_provider.dart';
 import 'package:ryubreedacedemia/features/fees/presentation/fees_screen.dart';
 import 'package:ryubreedacedemia/features/fees/presentation/payment_collection_sheet.dart';
 import 'package:ryubreedacedemia/theme/app_theme.dart';
@@ -128,7 +130,7 @@ void main() {
     expect(find.text('Total Collected'), findsOneWidget);
     expect(find.text('Outstanding Dues'), findsWidgets);
     expect(find.text('Students Due'), findsOneWidget);
-    expect(find.text('Collect Fee Payment'), findsOneWidget);
+    expect(find.text('Collect Fee'), findsOneWidget);
 
     // Verify TabBar
     expect(find.text('Payment History'), findsOneWidget);
@@ -199,6 +201,7 @@ void main() {
         overrides: [
           studentsProvider.overrideWith(() => FakeStudentsNotifier([s1])),
           feePaymentsProvider.overrideWith(() => fakePayments),
+          screenEntitlementProvider(AppScreenKey.fees).overrideWithValue(AccessMode.full),
         ],
         child: MaterialApp(
           theme: AppTheme.lightTheme,

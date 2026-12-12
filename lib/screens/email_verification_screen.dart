@@ -5,12 +5,14 @@ import 'package:go_router/go_router.dart';
 import '../routes/app_routes.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
-import '../core/ui/app_dialogs.dart';
 import '../core/ui/gradient_button.dart';
 import '../core/security/app_logger.dart';
+import '../core/subscription/subscription_api_client.dart';
 
-/// Screen displayed when an authenticated user has not yet verified their email.
-/// Users are strictly prevented from accessing Home/Dashboard until verified.
+/// Minimal OTP-only email verification screen.
+/// Uses Cloudflare Worker OTP flow (sendEmailOtp / verifyEmailOtp) instead of Firebase email links.
+/// Shows "Two-Factor Verification" when user's email is already verified on Firebase,
+/// otherwise shows "Verify your email" for initial verification.
 class EmailVerificationScreen extends StatefulWidget {
   final AppState state;
   const EmailVerificationScreen({super.key, required this.state});
@@ -20,172 +22,143 @@ class EmailVerificationScreen extends StatefulWidget {
 }
 
 class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
-  Timer? _autoCheckTimer;
-  Timer? _cooldownTimer;
-  int _cooldownSeconds = 0;
-  bool _isChecking = false;
-  bool _isResending = false;
+  bool _isSendingOtp = false;
+  bool _isVerifyingOtp = false;
+  bool _otpSent = false;
   String? _statusMessage;
+  final TextEditingController _otpController = TextEditingController();
+  final SubscriptionApiClient _apiClient = SubscriptionApiClient();
 
   @override
   void initState() {
     super.initState();
-    _startAutoCheckTimer();
+    // Auto-send the first OTP once when entering the screen; subsequent resends are manual.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_otpSent) {
+        _sendOtpCode();
+      }
+    });
   }
 
   @override
   void dispose() {
-    _autoCheckTimer?.cancel();
-    _cooldownTimer?.cancel();
+    _otpController.dispose();
     super.dispose();
   }
 
-  void _startAutoCheckTimer() {
-    _autoCheckTimer?.cancel();
-    // Periodically poll every 4 seconds so when the user clicks the link in mail,
-    // they are automatically advanced to the dashboard without needing to tap anything.
-    _autoCheckTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null) return;
-      try {
-        await user.reload();
-        final refreshedUser = FirebaseAuth.instance.currentUser;
-        if (refreshedUser != null && refreshedUser.emailVerified && mounted) {
-          _autoCheckTimer?.cancel();
-          await AppDialogs.showSuccess(
-            context,
-            'Email verified successfully! Welcome to RyuBreed Academia.',
-            title: 'Email Verified',
-          );
-          if (mounted) context.go(AppRoutes.dashboard);
-        }
-      } catch (e) {
-        AppLogger.info('Auto check email verification notice: $e');
-      }
-    });
-  }
+  Future<void> _sendOtpCode() async {
+    final user = FirebaseAuth.instance.currentUser;
+    final email =
+        (user?.email ?? widget.state.instituteEmail).trim();
+    final isEmailVerified = user?.emailVerified ?? false;
+    final purpose = isEmailVerified ? 'login_verification' : 'email_verification';
 
-  Future<void> _checkVerificationStatus() async {
-    if (_isChecking) return;
+    if (email.isEmpty || _isSendingOtp) return;
+
     setState(() {
-      _isChecking = true;
+      _isSendingOtp = true;
       _statusMessage = null;
     });
 
     try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null) {
-        if (mounted) context.go(AppRoutes.login);
-        return;
-      }
-
-      await user.reload();
-      final refreshedUser = FirebaseAuth.instance.currentUser;
-
-      if (refreshedUser != null && refreshedUser.emailVerified) {
-        if (mounted) {
-          await AppDialogs.showSuccess(
-            context,
-            'Email verified successfully!',
-            title: 'Verified',
-          );
-          if (mounted) context.go(AppRoutes.dashboard);
-        }
+      final res = await _apiClient.sendEmailOtp(
+        email: email,
+        purpose: purpose,
+      );
+      if (!mounted) return;
+      if (res['success'] == true) {
+        setState(() {
+          _otpSent = true;
+          _statusMessage = 'A 6-digit code was sent to $email (valid for 5 minutes).';
+        });
       } else {
-        if (mounted) {
-          setState(() {
-            _statusMessage = 'Email not verified yet. Please click the verification link in your email and tap Check again.';
-          });
-          await AppDialogs.showWarning(
-            context,
-            'Email not verified yet. Please check your inbox or spam folder.',
-            title: 'Verification Pending',
-          );
-        }
+        final isRateLimited = res['rateLimited'] == true;
+        final retryAfter = res['retryAfter'];
+        final msg = isRateLimited
+            ? 'Too many OTP requests. Please wait ${retryAfter ?? 900}s (15-min limit).'
+            : (res['error']?['message']?.toString() ?? 'Could not send OTP.');
+        setState(() {
+          _statusMessage = msg;
+        });
       }
     } catch (e) {
+      AppLogger.warning('sendEmailOtp notice: $e');
       if (mounted) {
         setState(() {
-          _statusMessage = 'Error checking verification status: $e';
+          _statusMessage = 'Failed to send OTP: ${e.toString()}';
         });
       }
     } finally {
       if (mounted) {
         setState(() {
-          _isChecking = false;
+          _isSendingOtp = false;
         });
       }
     }
   }
 
-  Future<void> _resendVerificationEmail() async {
-    if (_isResending || _cooldownSeconds > 0) return;
+  Future<void> _verifyOtpCode() async {
+    final user = FirebaseAuth.instance.currentUser;
+    final email =
+        (user?.email ?? widget.state.instituteEmail).trim();
+    final otp = _otpController.text.trim();
+    final isEmailVerified = user?.emailVerified ?? false;
+    final purpose = isEmailVerified ? 'login_verification' : 'email_verification';
+
+    if (email.isEmpty || _isVerifyingOtp) return;
+    if (!RegExp(r'^\d{6}$').hasMatch(otp)) {
+      setState(() {
+        _statusMessage = 'Please enter the 6-digit OTP code.';
+      });
+      return;
+    }
+
     setState(() {
-      _isResending = true;
+      _isVerifyingOtp = true;
       _statusMessage = null;
     });
 
     try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null) {
-        if (mounted) context.go(AppRoutes.login);
-        return;
-      }
-
-      await user.sendEmailVerification();
-
-      if (mounted) {
+      final res = await _apiClient.verifyEmailOtp(
+        email: email,
+        otp: otp,
+        purpose: purpose,
+      );
+      if (!mounted) return;
+      if (res['success'] == true) {
+        try {
+          await FirebaseAuth.instance.currentUser?.getIdToken(true);
+          await FirebaseAuth.instance.currentUser?.reload();
+        } catch (_) {}
+        if (!mounted) return;
+        // Mark 2FA as verified and notify listeners
+        widget.state.markTwoFactorVerified();
+        if (mounted) {
+          context.go(AppRoutes.dashboard);
+        }
+      } else {
         setState(() {
-          _cooldownSeconds = 60;
-          _statusMessage = 'A new verification link has been sent to ${user.email}.';
+          _statusMessage =
+              res['error']?['message']?.toString() ?? 'OTP verification failed.';
         });
-
-        _cooldownTimer?.cancel();
-        _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-          if (!mounted) {
-            timer.cancel();
-            return;
-          }
-          if (_cooldownSeconds <= 1) {
-            timer.cancel();
-            setState(() {
-              _cooldownSeconds = 0;
-            });
-          } else {
-            setState(() {
-              _cooldownSeconds--;
-            });
-          }
-        });
-
-        await AppDialogs.showSuccess(
-          context,
-          'Verification email resent to ${user.email}.',
-          title: 'Email Sent',
-        );
       }
     } catch (e) {
+      AppLogger.warning('verifyEmailOtp notice: $e');
       if (mounted) {
         setState(() {
-          _statusMessage = 'Failed to resend email: $e';
+          _statusMessage = 'OTP verification error: ${e.toString()}';
         });
-        await AppDialogs.showError(
-          context,
-          'Failed to resend verification email: $e',
-        );
       }
     } finally {
       if (mounted) {
         setState(() {
-          _isResending = false;
+          _isVerifyingOtp = false;
         });
       }
     }
   }
 
   Future<void> _handleSignOut() async {
-    _autoCheckTimer?.cancel();
-    _cooldownTimer?.cancel();
     try {
       await FirebaseAuth.instance.signOut();
     } catch (_) {}
@@ -200,7 +173,6 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated;
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
     final user = FirebaseAuth.instance.currentUser;
@@ -233,9 +205,11 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                         color: AppColors.accent.withValues(alpha: 0.12),
                         shape: BoxShape.circle,
                       ),
-                      child: const Center(
+                      child: Center(
                         child: Icon(
-                          Icons.mark_email_unread_rounded,
+                          FirebaseAuth.instance.currentUser?.emailVerified == true
+                              ? Icons.lock_open_rounded
+                              : Icons.mark_email_unread_rounded,
                           size: 44,
                           color: AppColors.accent,
                         ),
@@ -245,7 +219,9 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
 
                     // Title
                     Text(
-                      'Verify Your Email Address',
+                      FirebaseAuth.instance.currentUser?.emailVerified == true
+                          ? 'Two-Factor Verification'
+                          : 'Verify your email',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 22,
@@ -256,40 +232,116 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                     ),
                     const SizedBox(height: 12),
 
-                    // Message
+                    // User's email
                     Text(
-                      'To protect your academic data and institute records, email verification is compulsory before accessing RyuBreed Academia.',
+                      email,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 14,
-                        color: textSecondary,
-                        height: 1.45,
+                        fontWeight: FontWeight.w700,
+                        color: textPrimary,
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 20),
 
-                    // Email pill badge
+                    // OTP Input Section
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: isDark ? AppColors.darkBg : AppColors.lightBg,
-                        borderRadius: BorderRadius.circular(12),
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.04)
+                            : Colors.black.withValues(alpha: 0.03),
+                        borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: borderColor),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Icon(Icons.email_outlined, size: 18, color: AppColors.accent),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              email.isNotEmpty ? email : 'your registered email',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: textPrimary,
+                          Text(
+                            'Enter the 6-digit OTP sent to your email (expires in 5 min)',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: textPrimary,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _otpController,
+                            keyboardType: TextInputType.number,
+                            maxLength: 6,
+                            autofillHints: const [AutofillHints.oneTimeCode],
+                            textAlign: TextAlign.center,
+                            decoration: InputDecoration(
+                              hintText: 'Enter 6-digit OTP',
+                              counterText: '',
+                              isDense: true,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
                               ),
-                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 48,
+                            child: AppGradientButton(
+                              expand: true,
+                              borderRadius: 14,
+                              onPressed: _isVerifyingOtp ? null : _verifyOtpCode,
+                              icon: _isVerifyingOtp
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(Icons.verified_rounded, size: 18),
+                              child: Text(
+                                _isVerifyingOtp ? 'Verifying...' : 'Verify & Continue',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 44,
+                            child: OutlinedButton.icon(
+                              onPressed: _isSendingOtp ? null : _sendOtpCode,
+                              icon: _isSendingOtp
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.send_rounded, size: 16),
+                              label: Text(
+                                _isSendingOtp
+                                    ? 'Sending...'
+                                    : (_otpSent ? 'Resend OTP' : 'Send OTP'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: textPrimary,
+                                side: BorderSide(color: borderColor),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -297,34 +349,8 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                     ),
                     const SizedBox(height: 20),
 
-                    // Instructions
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: AppColors.accent.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.info_outline_rounded, size: 20, color: AppColors.accent),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Please open your email inbox (and Spam/Junk folder), click the verification link, and return to this screen.',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: textPrimary,
-                                height: 1.4,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
+                    // Status message
                     if (_statusMessage != null) ...[
-                      const SizedBox(height: 16),
                       Text(
                         _statusMessage!,
                         textAlign: TextAlign.center,
@@ -336,94 +362,16 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                       ),
                     ],
 
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 24),
 
-                    // Action 1: Check Status
-                    SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: AppGradientButton(
-                        expand: true,
-                        borderRadius: 14,
-                        onPressed: _isChecking ? null : _checkVerificationStatus,
-                        icon: _isChecking
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.verified_rounded, size: 20),
-                        child: Text(
-                          _isChecking ? 'Checking Status...' : 'I Have Verified My Email',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Action 2: Resend Email
-                    SizedBox(
-                      width: double.infinity,
-                      height: 44,
-                      child: OutlinedButton.icon(
-                        onPressed: (_isResending || _cooldownSeconds > 0)
-                            ? null
-                            : _resendVerificationEmail,
-                        icon: _isResending
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.send_rounded, size: 18),
-                        label: Text(
-                          _cooldownSeconds > 0
-                              ? 'Resend Link in ${_cooldownSeconds}s'
-                              : 'Resend Verification Link',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: textPrimary,
-                          side: BorderSide(color: borderColor),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Action 3: Continue to Dashboard
-                    TextButton.icon(
-                      onPressed: () => context.go(AppRoutes.dashboard),
-                      icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-                      label: const Text(
-                        'Continue to Dashboard (verify later in Settings)',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-
-                    // Action 4: Sign Out
+                    // Sign in with another account
                     TextButton.icon(
                       onPressed: _handleSignOut,
                       icon: const Icon(Icons.logout_rounded, size: 16, color: AppColors.error),
                       label: const Text(
                         'Sign in with another account',
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 13.5,
                           fontWeight: FontWeight.w600,
                           color: AppColors.error,
                         ),

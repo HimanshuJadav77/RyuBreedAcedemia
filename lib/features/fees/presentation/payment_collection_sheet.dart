@@ -5,6 +5,8 @@ import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
+import '../../../core/subscription/subscription_feature_guard.dart';
+import '../../../core/subscription/subscription_model.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
 import '../../../services/pdf_service.dart';
@@ -68,6 +70,7 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
   }
 
   Future<void> _handleSave() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
 
     if (_selectedBatch == null || _selectedBatch!.trim().isEmpty) {
@@ -92,6 +95,23 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
         context,
         'Please enter a valid positive payment amount.',
       );
+      return;
+    }
+
+    if (_selectedStudent!.feeDue > 0 && amount > _selectedStudent!.feeDue + 0.001) {
+      await AppDialogs.showWarning(
+        context,
+        'Payment amount (₹${amount.toStringAsFixed(0)}) cannot exceed remaining due (₹${_selectedStudent!.feeDue.toStringAsFixed(0)}).',
+      );
+      return;
+    }
+
+    if (!SubscriptionFeatureGuard.protectScreen(
+      context,
+      ref,
+      AppScreenKey.fees,
+      () {},
+    )) {
       return;
     }
 

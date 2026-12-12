@@ -12,7 +12,6 @@ import 'package:ryubreedacedemia/core/subscription/subscription_service.dart';
 import 'package:ryubreedacedemia/core/ui/app_dialogs.dart';
 import 'package:ryubreedacedemia/core/ui/gradient_button.dart';
 import 'package:ryubreedacedemia/database/sqlite_service.dart';
-import 'package:ryubreedacedemia/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:ryubreedacedemia/features/profile/presentation/profile_page.dart';
 import 'package:ryubreedacedemia/features/settings/presentation/settings_screen.dart';
 import 'package:ryubreedacedemia/features/students/presentation/students_screen.dart';
@@ -501,7 +500,20 @@ void main() {
                   SubscriptionModel.localOnly('inst_sub_1'),
                 ),
               ),
-              subscriptionPlansProvider.overrideWith((ref) async => const []),
+              subscriptionPlansProvider.overrideWith(
+                (ref) async => [
+                  {
+                    'id': 'core99',
+                    'name': 'Core Plan',
+                    'price': 99,
+                    'annualPrice': 990,
+                    'durationDays': 30,
+                    'quotas': {'maxStudents': 150, 'maxBatches': 10, 'maxStaff': 5},
+                    'features': ['150 Students', '10 Batches'],
+                    'isActive': true,
+                  }
+                ],
+              ),
               subscriptionHistoryProvider.overrideWith((ref) async => const []),
               batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
               studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
@@ -517,24 +529,17 @@ void main() {
 
         expect(find.text('Available Quotas'), findsOneWidget);
         expect(find.text('Plan Details'), findsOneWidget);
-        await tester.scrollUntilVisible(
-          find.text('Available Plans'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
+
+        await tester.drag(find.byType(ListView), const Offset(0, -400));
+        await tester.pumpAndSettle();
+
         expect(find.text('Available Plans'), findsOneWidget);
-        await tester.scrollUntilVisible(
-          find.text('Subscribe'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
         expect(find.text('Subscribe'), findsOneWidget);
         expect(find.text('Start 7-Day Free Trial'), findsOneWidget);
-        await tester.scrollUntilVisible(
-          find.text('Previous & Expired Plans'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
+
+        await tester.drag(find.byType(ListView), const Offset(0, -400));
+        await tester.pumpAndSettle();
+
         expect(find.text('Previous & Expired Plans'), findsOneWidget);
       },
     );
@@ -563,7 +568,20 @@ void main() {
                   ),
                 ),
               ),
-              subscriptionPlansProvider.overrideWith((ref) async => const []),
+              subscriptionPlansProvider.overrideWith(
+                (ref) async => [
+                  {
+                    'id': 'core99',
+                    'name': 'Core Plan',
+                    'price': 99,
+                    'annualPrice': 990,
+                    'durationDays': 30,
+                    'quotas': {'maxStudents': 150, 'maxBatches': 10, 'maxStaff': 5},
+                    'features': ['150 Students', '10 Batches'],
+                    'isActive': true,
+                  }
+                ],
+              ),
               subscriptionHistoryProvider.overrideWith(
                 (ref) async => [
                   SubscriptionHistoryEntry(
@@ -589,17 +607,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.scrollUntilVisible(
-          find.text('Renew'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
+        await tester.drag(find.byType(ListView), const Offset(0, -400));
+        await tester.pumpAndSettle();
+
         expect(find.text('Renew'), findsOneWidget);
-        await tester.scrollUntilVisible(
-          find.text('₹99'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
         expect(find.text('₹99'), findsOneWidget);
       },
     );
@@ -675,6 +686,7 @@ void main() {
               presentStudentsCountProvider.overrideWith((ref) => 8),
               totalFeePaidProvider.overrideWith((ref) => 1000.0),
               totalFeeDueProvider.overrideWith((ref) => 500.0),
+              studentsProvider.overrideWith(() => _EmptyStudentsNotifier()),
               batchesProvider.overrideWith(() => _EmptyBatchesNotifier()),
             ],
             child: MaterialApp(
@@ -693,22 +705,23 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Drag & fast fling left on the horizontal Quick Actions chip strip ('Mark Attendance' / 'Collect Fee')
-        await tester.drag(find.text('Collect Fee'), const Offset(-200, 0));
-        await tester.pumpAndSettle();
-        await tester.fling(
-          find.text('Mark Attendance'),
-          const Offset(-220, 0),
-          1800,
+        // Switch to Students tab and drag horizontally on the filter chip strip
+        await tester.tap(
+          find.descendant(
+            of: find.byType(FloatingBottomNavBar),
+            matching: find.text('Students'),
+          ),
         );
         await tester.pumpAndSettle();
 
-        expect(find.byType(DashboardScreen), findsOneWidget);
+        await tester.drag(find.text('Inactive / Suspended'), const Offset(-200, 0));
+        await tester.pumpAndSettle();
+
         expect(
           tester
               .widget<FloatingBottomNavBar>(find.byType(FloatingBottomNavBar))
               .selectedIndex,
-          equals(0),
+          equals(1),
         );
         expect(tester.takeException(), isNull);
       },
