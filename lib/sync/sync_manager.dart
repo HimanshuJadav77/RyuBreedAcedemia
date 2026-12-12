@@ -1155,11 +1155,6 @@ class SyncManager {
     if (!currentSub.canAccess(FeatureKey.cloudSync)) {
       return null;
     }
-    if (currentSub.dailyBackupOps.limit != 0 &&
-        !currentSub.dailyBackupOps.canOperate) {
-      AppLogger.info('Automatic backup paused: daily backup/restore quota reached.');
-      return null;
-    }
 
     final unsyncedCount = await _dbService.getUnsyncedCountAllTables(
       allSyncableTables,

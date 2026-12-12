@@ -616,7 +616,7 @@ class SubscriptionService {
       return BackupAuthorizationResponse(
         authorized: true,
         summary: summary,
-        message: 'Authorized (${summary.remaining} remaining today)',
+        message: 'Authorized',
       );
     }
 

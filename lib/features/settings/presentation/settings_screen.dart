@@ -567,13 +567,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     final state = ref.watch(appStateProvider);
     final sub = ref.watch(subscriptionProvider);
-    final backupUnlimited = sub.isDailyBackupUnlimited;
-    final backupLimit = sub.effectiveDailyBackupLimit;
-    final backupQuotaReached =
-        sub.isValid &&
-        !backupUnlimited &&
-        backupLimit > 0 &&
-        sub.dailyBackupOps.remaining <= 0;
     final dynamicPlans =
         ref.watch(subscriptionPlansProvider).valueOrNull ??
         SubscriptionService.instance.cachedPlans;
@@ -950,53 +943,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           footer: Column(
             children: [
               Divider(height: 1, color: borderColor),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        'Daily Backup & Restore Limit',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: textSecondary,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      !sub.isValid
-                          ? 'Locked'
-                          : (backupUnlimited
-                                ? 'Unlimited'
-                                : '${sub.dailyBackupOps.dateKey.isEmpty && sub.dailyBackupOps.used == 0 ? backupLimit : sub.dailyBackupOps.remaining}/$backupLimit'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: backupQuotaReached
-                            ? AppColors.warning
-                            : accentFg,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (backupQuotaReached)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      sub.dailyBackupOps.resetAtDate != null
-                          ? 'Daily limit reached. Resets at ${DateFormat('MMM d, h:mm a').format(sub.dailyBackupOps.resetAtDate!.toLocal())}.'
-                          : 'Daily cloud backup/restore limit reached. Resets tomorrow.',
-                      style: const TextStyle(fontSize: 11.5, color: AppColors.warning),
-                    ),
-                  ),
-                ),
               SwitchListTile.adaptive(
                 dense: true,
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16),

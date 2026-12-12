@@ -330,19 +330,6 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
                   ),
-                  if (sub.isDailyBackupUnlimited ||
-                      sub.effectiveDailyBackupLimit > 0) ...[
-                    const SizedBox(height: 12),
-                    _QuotaRow(
-                      label: 'Daily Cloud Backup / Restore',
-                      used: sub.dailyBackupOps.used,
-                      limit: sub.isDailyBackupUnlimited
-                          ? 999999
-                          : sub.effectiveDailyBackupLimit,
-                      textPrimary: textPrimary,
-                      textSecondary: textSecondary,
-                    ),
-                  ],
                 ],
               ),
             ),
