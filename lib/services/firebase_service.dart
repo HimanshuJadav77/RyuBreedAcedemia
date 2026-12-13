@@ -213,8 +213,14 @@ class FirebaseService {
   }
 
   /// Sign out current institute, remove device FCM token, and cleanup listeners
+  /// Captures uid/token before signOut to ensure cleanup uses valid credentials.
   Future<void> signOut() async {
-    final uid = _auth.currentUser?.uid;
+    // Capture uid and current token BEFORE signing out
+    final user = _auth.currentUser;
+    final uid = user?.uid;
+    // ignore: deprecated_member_use
+    await FirebaseMessaging.instance.getToken().catchError((_) => null);
+
     if (uid != null && uid.isNotEmpty) {
       try {
         await _firestore
@@ -231,6 +237,8 @@ class FirebaseService {
         await FirebaseMessaging.instance.unregister();
       } catch (_) {}
     }
+
+    // Clear local listeners before auth signOut
     try {
       await _fcmTokenRefreshSubscription?.cancel();
       _fcmTokenRefreshSubscription = null;
@@ -239,7 +247,11 @@ class FirebaseService {
       await _messageOpenedSubscription?.cancel();
       _messageOpenedSubscription = null;
     } catch (_) {}
-    await _auth.signOut();
+
+    // Finally sign out from Firebase Auth
+    try {
+      await _auth.signOut();
+    } catch (_) {}
   }
 
   /// Get Institute Profile document

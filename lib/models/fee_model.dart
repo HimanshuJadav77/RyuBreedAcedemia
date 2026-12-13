@@ -1,5 +1,6 @@
 /// Fee payment status lifecycle states
-enum FeePaymentStatus { pending, success, failed }
+/// Aligned with SQLite CHECK constraint: pending, completed, success, failed, refunded
+enum FeePaymentStatus { pending, completed, success, failed, refunded }
 
 /// Canonical domain model representing a batch fee structure template.
 class FeeStructureModel {

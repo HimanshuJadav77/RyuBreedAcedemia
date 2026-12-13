@@ -123,10 +123,14 @@ class ChapterModel {
   final String subject;
   final String name;
   final String description;
-  final int order;
+  final int orderIndex; // Aligned with SQLite column 'orderIndex'
   final List<String> topics; // Topic names in this chapter
   final bool isCompleted;
   final DateTime? completedAt;
+
+  // Backward compatibility getter/setter for 'order'
+  int get order => orderIndex;
+  set order(int value) => throw UnsupportedError('Use orderIndex instead');
 
   ChapterModel({
     required this.id,
@@ -134,7 +138,7 @@ class ChapterModel {
     required this.subject,
     required this.name,
     required this.description,
-    required this.order,
+    required this.orderIndex,
     required this.topics,
     this.isCompleted = false,
     this.completedAt,
@@ -146,7 +150,7 @@ class ChapterModel {
     String? subject,
     String? name,
     String? description,
-    int? order,
+    int? orderIndex,
     List<String>? topics,
     bool? isCompleted,
     DateTime? completedAt,
@@ -157,7 +161,7 @@ class ChapterModel {
       subject: subject ?? this.subject,
       name: name ?? this.name,
       description: description ?? this.description,
-      order: order ?? this.order,
+      orderIndex: orderIndex ?? this.orderIndex,
       topics: topics ?? this.topics,
       isCompleted: isCompleted ?? this.isCompleted,
       completedAt: completedAt ?? this.completedAt,

@@ -90,8 +90,10 @@ class FeePaymentsNotifier extends AsyncNotifier<List<FeePaymentModel>> {
       notes: DataCipher.decrypt(e['notes'] as String?) ?? '',
       receiptUrl: e['receiptUrl'] ?? '',
       status: switch ((e['status'] as String? ?? 'pending').trim().toLowerCase()) {
-        'success' || 'completed' => FeePaymentStatus.success,
+        'success' => FeePaymentStatus.success,
+        'completed' => FeePaymentStatus.completed,
         'failed' => FeePaymentStatus.failed,
+        'refunded' => FeePaymentStatus.refunded,
         _ => FeePaymentStatus.pending,
       },
       gatewayTxnId: DataCipher.decrypt(e['gatewayTxnId'] as String?),

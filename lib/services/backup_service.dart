@@ -40,7 +40,8 @@ class BackupImportResult {
 
 /// Authoritative offline database backup and restore service for RyuBreed Academia.
 /// Supports full JSON serialization/deserialization across all 13 local SQLite tables
-/// and essential Settings keys (staff directory, timetable slots, holidays).
+/// and essential Settings keys (staff directory, timetable slots, holidays, app_theme, notification_preferences, sync_config, etc.).
+/// Records restore audit history without any quota enforcement.
 class BackupService {
   static final BackupService instance = BackupService._internal();
   factory BackupService() => instance;
@@ -64,11 +65,35 @@ class BackupService {
     'Notifications',
   ];
 
+  /// Expanded settings keys to preserve during backup/restore
+  /// Includes: staff directory, timetable, holidays, app theme, notification preferences, sync config, FCM, etc.
   static const List<String> settingsKeysToPreserve = [
+    // Legacy/v1 keys
     'staff_directory_v1',
     'timetable_slots_v1',
     'holidays_v1',
     'fcm',
+    // App settings
+    'app_theme',
+    'notification_preferences',
+    'sync_config',
+    'auto_backup_enabled',
+    'auto_backup_frequency',
+    'auto_backup_last_run',
+    'biometric_enabled',
+    'language_code',
+    'date_format',
+    'currency_symbol',
+    'invoice_template',
+    'fee_reminder_days',
+    'attendance_default_status',
+    'homework_reminder_enabled',
+    'test_reminder_enabled',
+    'notice_push_enabled',
+    'data_retention_days',
+    'offline_mode_enabled',
+    'analytics_opt_in',
+    'crash_reporting_opt_in',
   ];
 
   /// Canonical settings base keys used by StaffRepository and SchedulingRepository.
@@ -106,7 +131,7 @@ class BackupService {
       }
     }
 
-    // Export custom settings (Staff, Timetable, Holidays)
+    // Export custom settings (Staff, Timetable, Holidays, App Preferences, etc.)
     final exportedSettings = <String, dynamic>{};
     for (final key in settingsKeysToPreserve) {
       try {
@@ -161,6 +186,7 @@ class BackupService {
   /// Restores database state from a backup JSON map.
   /// Executes inside an atomic SQLite transaction to guarantee data integrity.
   /// Supports [BackupRestoreMode.merge] (upserting rows) and [BackupRestoreMode.replace] (wiping institute data first).
+  /// Records restore audit history in Settings without any quota enforcement.
   Future<BackupImportResult> importFullBackup(
     Map<String, dynamic> backupData, {
     required String instituteId,
@@ -279,7 +305,7 @@ class BackupService {
           totalImported += countForTable;
         }
 
-        // 2. Restore settings keys (Staff, Timetable, Holidays)
+        // 2. Restore settings keys (Staff, Timetable, Holidays, App Preferences, etc.)
         final rawSettings = backupData['settings'];
         if (rawSettings != null && rawSettings is Map) {
           final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -339,16 +365,65 @@ class BackupService {
             }
           }
         }
+
+        // 3. Record restore audit history (no quota enforcement)
+        final auditTimestamp = DateTime.now().millisecondsSinceEpoch;
+        final auditKey = 'backup_restore_audit_$auditTimestamp';
+        final auditData = {
+          'timestamp': DateTime.now().toIso8601String(),
+          'instituteId': instituteId,
+          'backupVersion': version ?? 0,
+          'backupInstituteId': backupInstId,
+          'mode': mode.name,
+          'totalRecordsImported': totalImported,
+          'tableCounts': tableCounts,
+          'success': true,
+        };
+        await txn.insert(
+          'Settings',
+          {
+            'key': auditKey,
+            'value': auditData.toString(),
+            'lastUpdated': auditTimestamp,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
       });
 
       return BackupImportResult(
         success: true,
-        message: 'Successfully imported $totalImported records across ${tableCounts.length} tables.',
+        message: 'Successfully imported $totalImported records across ${tableCounts.length} tables. Restore audit recorded.',
         totalRecordsImported: totalImported,
         tableCounts: tableCounts,
       );
     } catch (e) {
       AppLogger.error('Backup import transaction failed: $e');
+      // Record failed restore audit
+      try {
+        final db = await _dbService.database;
+        final auditKey = 'backup_restore_audit_${DateTime.now().millisecondsSinceEpoch}';
+        final auditData = {
+          'timestamp': DateTime.now().toIso8601String(),
+          'instituteId': instituteId,
+          'backupVersion': version ?? 0,
+          'backupInstituteId': backupInstId,
+          'mode': mode.name,
+          'totalRecordsImported': 0,
+          'tableCounts': <String, int>{},
+          'success': false,
+          'error': e.toString(),
+        };
+        await db.insert(
+          'Settings',
+          {
+            'key': auditKey,
+            'value': auditData.toString(),
+            'lastUpdated': DateTime.now().millisecondsSinceEpoch,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } catch (_) {}
+      
       return BackupImportResult(
         success: false,
         message: 'Database import failed: $e',

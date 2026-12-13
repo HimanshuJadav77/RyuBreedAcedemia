@@ -3,6 +3,7 @@ import '../database/sqlite_service.dart';
 import '../models/staff_model.dart';
 import '../core/security/app_logger.dart';
 import '../core/subscription/subscription_service.dart';
+import '../core/subscription/subscription_model.dart';
 
 /// Repository contract for managing institutional staff and faculty records.
 abstract class IStaffRepository {
@@ -17,6 +18,15 @@ abstract class IStaffRepository {
 /// Stores directory serialized in the `Settings` table (`key = 'staff_directory'`).
 class StaffRepository implements IStaffRepository {
   final SQLiteService _dbService;
+
+  // Optional injected subscription for testing; defaults to SubscriptionService.instance.current
+  SubscriptionModel? _injectedSubscription;
+  
+  void setInjectedSubscription(SubscriptionModel? sub) {
+    _injectedSubscription = sub;
+  }
+  
+  SubscriptionModel get _subscription => _injectedSubscription ?? SubscriptionService.instance.current;
 
   StaffRepository({SQLiteService? dbService})
     : _dbService = dbService ?? SQLiteService();
@@ -136,7 +146,7 @@ class StaffRepository implements IStaffRepository {
   @override
   Future<void> addStaff(StaffModel staff) async {
     final current = await getAllStaff();
-    final sub = SubscriptionService.instance.current;
+    final sub = _subscription;
     if (sub.instituteId.isNotEmpty) {
       sub.assertCanAddStaff(current.length, addCount: 1);
     }
@@ -149,6 +159,15 @@ class StaffRepository implements IStaffRepository {
     final current = await getAllStaff();
     final index = current.indexWhere((s) => s.id == staff.id);
     if (index != -1) {
+      final existing = current[index];
+      // Quota check on inactive -> active reactivation
+      if (!existing.isActive && staff.isActive) {
+        final sub = _subscription;
+        if (sub.instituteId.isNotEmpty) {
+          final activeCount = current.where((s) => s.isActive).length;
+          sub.assertCanAddStaff(activeCount, addCount: 1);
+        }
+      }
       final updated = List<StaffModel>.from(current);
       updated[index] = staff;
       await saveStaffList(updated);

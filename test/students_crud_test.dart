@@ -343,7 +343,7 @@ void main() {
       await tester.tap(find.text('Enroll Student'));
       await tester.pump();
 
-      expect(find.text('Please enter student name'), findsOneWidget);
+      expect(find.text('Student name is required'), findsOneWidget);
       expect(find.text('Roll number is required'), findsOneWidget);
       expect(find.text('No classroom batches found. Please create a batch before enrolling students.'), findsOneWidget);
     });
@@ -354,12 +354,24 @@ void main() {
       addTearDown(() => tester.view.resetPhysicalSize());
       final student = _makeSampleStudent(id: 's1', name: 'Aarav Patel', rollNo: '101');
       final fakeNotifier = FakeStudentsNotifier([student]);
+      // Provide the student's batch in the batches provider so batch validation passes
+      final batch = BatchModel(
+        id: 'b1',
+        name: student.batch,
+        subject: 'Test',
+        time: '10:00 AM',
+        room: 'Room 1',
+        capacity: 30,
+        enrolled: 10,
+        teacher: 'Teacher',
+        badgeColor: AppColors.accent,
+      );
 
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             studentsProvider.overrideWith(() => fakeNotifier),
-            batchesProvider.overrideWith(() => FakeBatchesNotifier([])),
+            batchesProvider.overrideWith(() => FakeBatchesNotifier([batch])),
             subscriptionProvider.overrideWith((_) => _ActiveTestSubscriptionNotifier()),
           ],
           child: MaterialApp(

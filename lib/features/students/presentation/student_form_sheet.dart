@@ -11,6 +11,7 @@ import 'multi_student_form_sheet.dart';
 import '../../../core/subscription/subscription_model.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
+import '../../../core/validation/validators.dart';
 
 /// Clean Material 3 Form Bottom Sheet for Adding and Editing Students.
 /// Strictly enforces batch selection via DropdownButtonFormField backed by real batches.
@@ -113,13 +114,41 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
       return;
     }
 
+    // Verify selected batch exists in database
+    final batchName = _selectedBatch!.trim();
+    final batches = ref.read(batchesProvider).value ?? [];
+    final matchingBatch = batches
+        .where((x) => x.name.toLowerCase() == batchName.toLowerCase())
+        .firstOrNull;
+    if (matchingBatch == null) {
+      await AppDialogs.showWarning(
+        context,
+        'Selected batch "$batchName" does not exist in the database. Please refresh or create the batch first.',
+      );
+      return;
+    }
+
+    // Enforce per-batch roll-number uniqueness
+    final rollNo = _rollController.text.trim();
+    final currentStudents = ref.read(studentsProvider).value ?? [];
+    final rollExistsInBatch = currentStudents.any((s) =>
+        s.batch.toLowerCase() == batchName.toLowerCase() &&
+        s.rollNo.toLowerCase() == rollNo.toLowerCase() &&
+        (!isEditing || s.id != widget.studentToEdit!.id));
+    if (rollExistsInBatch) {
+      await AppDialogs.showWarning(
+        context,
+        'Roll number "$rollNo" already exists in batch "$batchName". Please use a unique roll number.',
+      );
+      return;
+    }
+
     final appState = ref.read(appStateProvider);
 
     setState(() => _isSaving = true);
 
     try {
       final notifier = ref.read(studentsProvider.notifier);
-      final batchName = _selectedBatch!.trim();
 
       if (isEditing) {
         final existing = widget.studentToEdit!;
@@ -128,7 +157,7 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
 
         await notifier.updateStudent(existing.id, {
           'name': _nameController.text.trim(),
-          'rollNo': _rollController.text.trim(),
+          'rollNo': rollNo,
           'batch': batchName,
           'phone': _phoneController.text.trim(),
           'parentName': _parentNameController.text.trim(),
@@ -137,18 +166,14 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
         });
 
         // Sync batch enrollment counts when status or batch changes
-        final batches = ref.read(batchesProvider).value ?? [];
         if (wasActive && !nowActive) {
-          final b = batches.where((x) => x.name.toLowerCase() == existing.batch.toLowerCase()).firstOrNull;
-          if (b != null) await ref.read(batchesProvider.notifier).decrementEnrolled(b.id);
+          await ref.read(batchesProvider.notifier).decrementEnrolled(matchingBatch.id);
         } else if (!wasActive && nowActive) {
-          final b = batches.where((x) => x.name.toLowerCase() == batchName.toLowerCase()).firstOrNull;
-          if (b != null) await ref.read(batchesProvider.notifier).incrementEnrolled(b.id);
+          await ref.read(batchesProvider.notifier).incrementEnrolled(matchingBatch.id);
         } else if (wasActive && nowActive && existing.batch.toLowerCase() != batchName.toLowerCase()) {
           final oldB = batches.where((x) => x.name.toLowerCase() == existing.batch.toLowerCase()).firstOrNull;
-          final newB = batches.where((x) => x.name.toLowerCase() == batchName.toLowerCase()).firstOrNull;
           if (oldB != null) await ref.read(batchesProvider.notifier).decrementEnrolled(oldB.id);
-          if (newB != null) await ref.read(batchesProvider.notifier).incrementEnrolled(newB.id);
+          await ref.read(batchesProvider.notifier).incrementEnrolled(matchingBatch.id);
         }
 
         if (mounted) {
@@ -162,13 +187,20 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
           }
         }
       } else {
-        final currentStudents = ref.read(studentsProvider).value ?? appState.students;
-        final nextNum = currentStudents.length + 1;
+        int maxNum = currentStudents.length;
+        for (final s in currentStudents) {
+          final match = RegExp(r'^STD-(\d+)$', caseSensitive: false).firstMatch(s.studentId.trim());
+          if (match != null) {
+            final parsed = int.tryParse(match.group(1)!) ?? 0;
+            if (parsed > maxNum) maxNum = parsed;
+          }
+        }
+        final nextNum = maxNum + 1;
         final newStudent = StudentModel(
           id: 'STU-${DateTime.now().millisecondsSinceEpoch}',
           studentId: 'STD-${nextNum.toString().padLeft(3, '0')}',
           name: _nameController.text.trim(),
-          rollNo: _rollController.text.trim(),
+          rollNo: rollNo,
           batch: batchName,
           phone: _phoneController.text.trim(),
           parentName: _parentNameController.text.trim(),
@@ -187,13 +219,7 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
         appState.addStudentLocally(newStudent);
 
         if (newStudent.status.trim().toLowerCase() == 'active') {
-          final batches = ref.read(batchesProvider).value ?? [];
-          final matchingBatch = batches
-              .where((x) => x.name.toLowerCase() == batchName.toLowerCase())
-              .firstOrNull;
-          if (matchingBatch != null) {
-            await ref.read(batchesProvider.notifier).incrementEnrolled(matchingBatch.id);
-          }
+          await ref.read(batchesProvider.notifier).incrementEnrolled(matchingBatch.id);
         }
 
         if (mounted) {
@@ -338,11 +364,11 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),
                 textCapitalization: TextCapitalization.words,
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) return 'Please enter student name';
-                  if (val.trim().length < 2) return 'Name must be at least 2 characters';
-                  return null;
-                },
+                validator: (val) => Validators.personName(
+                  val,
+                  isRequired: true,
+                  fieldName: 'Student name',
+                ),
               ),
               const SizedBox(height: 14),
 
@@ -355,10 +381,7 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
                   prefixIcon: const Icon(Icons.tag_outlined, size: 20),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) return 'Roll number is required';
-                  return null;
-                },
+                validator: (val) => Validators.rollNumber(val, isRequired: true),
               ),
               const SizedBox(height: 14),
 
@@ -424,13 +447,11 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
                   prefixIcon: const Icon(Icons.phone_outlined, size: 20),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                validator: (val) {
-                  if (val != null && val.trim().isNotEmpty) {
-                    final digits = val.replaceAll(RegExp(r'\D'), '');
-                    if (digits.length < 10) return 'Enter a valid 10-digit phone number';
-                  }
-                  return null;
-                },
+                validator: (val) => Validators.phone(
+                  val,
+                  isRequired: false,
+                  fieldName: 'phone number',
+                ),
               ),
               const SizedBox(height: 14),
 
@@ -444,6 +465,11 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),
                 textCapitalization: TextCapitalization.words,
+                validator: (val) => Validators.personName(
+                  val,
+                  isRequired: false,
+                  fieldName: 'Parent name',
+                ),
               ),
               const SizedBox(height: 14),
 
@@ -457,13 +483,11 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
                   prefixIcon: const Icon(Icons.phone_android_outlined, size: 20),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                validator: (val) {
-                  if (val != null && val.trim().isNotEmpty) {
-                    final digits = val.replaceAll(RegExp(r'\D'), '');
-                    if (digits.length < 10) return 'Enter a valid 10-digit phone number';
-                  }
-                  return null;
-                },
+                validator: (val) => Validators.phone(
+                  val,
+                  isRequired: false,
+                  fieldName: 'parent phone number',
+                ),
               ),
               const SizedBox(height: 14),
 

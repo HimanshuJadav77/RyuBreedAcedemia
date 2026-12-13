@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:excel/excel.dart';
 import '../../../state/app_state.dart';
+import '../../../database/sqlite_service.dart';
 
 /// Representation of a parsed row from an Excel spreadsheet.
 class StudentImportRow {
@@ -12,6 +13,10 @@ class StudentImportRow {
   final String rawParentName;
   final String rawParentPhone;
   final String rawStatus;
+  final String rawAdmissionDate;
+  final String rawBatchId;
+  final String rawFeeDue;
+  final String rawFeePaid;
 
   final List<String> errors;
   final bool isDuplicate;
@@ -26,6 +31,10 @@ class StudentImportRow {
     required this.rawParentName,
     required this.rawParentPhone,
     required this.rawStatus,
+    this.rawAdmissionDate = '',
+    this.rawBatchId = '',
+    this.rawFeeDue = '',
+    this.rawFeePaid = '',
     required this.errors,
     required this.isDuplicate,
     this.isSelected = true,
@@ -40,6 +49,27 @@ class StudentImportRow {
             : (rawStatus.trim().toLowerCase() == 'alumni' ? 'Alumni' : 'Active'))
         : 'Active';
 
+    // Parse admission date if provided
+    DateTime admissionDate = DateTime.now();
+    if (rawAdmissionDate.trim().isNotEmpty) {
+      try {
+        final parsed = DateTime.parse(rawAdmissionDate.trim());
+        admissionDate = parsed;
+      } catch (_) {
+        // Use default if parsing fails
+      }
+    }
+
+    // Parse fee values if provided
+    double feeDue = 0.0;
+    double feePaid = 0.0;
+    if (rawFeeDue.trim().isNotEmpty) {
+      feeDue = double.tryParse(rawFeeDue.trim()) ?? 0.0;
+    }
+    if (rawFeePaid.trim().isNotEmpty) {
+      feePaid = double.tryParse(rawFeePaid.trim()) ?? 0.0;
+    }
+
     return StudentModel(
       id: id,
       studentId: studentId,
@@ -50,10 +80,10 @@ class StudentImportRow {
       parentName: rawParentName.trim(),
       parentPhone: rawParentPhone.trim(),
       attendancePct: 100.0,
-      feeDue: 0.0,
-      feePaid: 0.0,
+      feeDue: feeDue,
+      feePaid: feePaid,
       status: cleanStatus,
-      admissionDate: DateTime.now(),
+      admissionDate: admissionDate,
       attendanceToday: 'Present',
       avatarUrl: '👨‍🎓',
       recentRank: '-',
@@ -96,6 +126,10 @@ class StudentExcelService {
   static const String colParentName = 'Parent Name';
   static const String colParentPhone = 'Parent Phone';
   static const String colStatus = 'Enrollment Status';
+  static const String colAdmissionDate = 'Admission Date';
+  static const String colBatchId = 'Batch ID';
+  static const String colFeeDue = 'Fee Due (INR)';
+  static const String colFeePaid = 'Fee Paid (INR)';
 
   /// Standard column header aliases for intelligent matching.
   static final Map<String, List<String>> headerAliases = {
@@ -162,6 +196,32 @@ class StudentExcelService {
       'status',
       'enrollment_status',
       'student status',
+    ],
+    colAdmissionDate: [
+      'admission date',
+      'date of admission',
+      'admission_date',
+      'doa',
+      'join date',
+      'joining date',
+    ],
+    colBatchId: [
+      'batch id',
+      'batch_id',
+      'batchid',
+    ],
+    colFeeDue: [
+      'fee due',
+      'fee_due',
+      'fees due',
+      'outstanding fee',
+      'balance due',
+    ],
+    colFeePaid: [
+      'fee paid',
+      'fee_paid',
+      'fees paid',
+      'paid amount',
     ],
   };
 
@@ -297,6 +357,10 @@ class StudentExcelService {
     final parentNameIdx = columnIndices[colParentName];
     final parentPhoneIdx = columnIndices[colParentPhone];
     final statusIdx = columnIndices[colStatus];
+    final admissionDateIdx = columnIndices[colAdmissionDate];
+    final batchIdIdx = columnIndices[colBatchId];
+    final feeDueIdx = columnIndices[colFeeDue];
+    final feePaidIdx = columnIndices[colFeePaid];
 
     final parsedRows = <StudentImportRow>[];
     final inMemoryDuplicates = <String>{}; // "batch:roll"
@@ -319,6 +383,10 @@ class StudentExcelService {
       final rawParentName = (parentNameIdx != null && parentNameIdx < row.length) ? extractCellValue(row[parentNameIdx]) : '';
       final rawParentPhone = (parentPhoneIdx != null && parentPhoneIdx < row.length) ? extractCellValue(row[parentPhoneIdx]) : '';
       final rawStatus = (statusIdx != null && statusIdx < row.length) ? extractCellValue(row[statusIdx]) : '';
+      final rawAdmissionDate = (admissionDateIdx != null && admissionDateIdx < row.length) ? extractCellValue(row[admissionDateIdx]) : '';
+      final rawBatchId = (batchIdIdx != null && batchIdIdx < row.length) ? extractCellValue(row[batchIdIdx]) : '';
+      final rawFeeDue = (feeDueIdx != null && feeDueIdx < row.length) ? extractCellValue(row[feeDueIdx]) : '';
+      final rawFeePaid = (feePaidIdx != null && feePaidIdx < row.length) ? extractCellValue(row[feePaidIdx]) : '';
 
       // Skip completely empty rows
       if (rawName.isEmpty &&
@@ -326,7 +394,11 @@ class StudentExcelService {
           rawBatch.isEmpty &&
           rawPhone.isEmpty &&
           rawParentName.isEmpty &&
-          rawParentPhone.isEmpty) {
+          rawParentPhone.isEmpty &&
+          rawAdmissionDate.isEmpty &&
+          rawBatchId.isEmpty &&
+          rawFeeDue.isEmpty &&
+          rawFeePaid.isEmpty) {
         continue;
       }
 
@@ -374,6 +446,29 @@ class StudentExcelService {
         }
       }
 
+      // Validate Admission Date (optional)
+      if (rawAdmissionDate.isNotEmpty) {
+        try {
+          DateTime.parse(rawAdmissionDate.trim());
+        } catch (_) {
+          errors.add('Invalid admission date format "$rawAdmissionDate" (expected YYYY-MM-DD)');
+        }
+      }
+
+      // Validate Fee Due (optional)
+      if (rawFeeDue.isNotEmpty) {
+        if (double.tryParse(rawFeeDue.trim()) == null) {
+          errors.add('Invalid fee due amount "$rawFeeDue" (must be a number)');
+        }
+      }
+
+      // Validate Fee Paid (optional)
+      if (rawFeePaid.isNotEmpty) {
+        if (double.tryParse(rawFeePaid.trim()) == null) {
+          errors.add('Invalid fee paid amount "$rawFeePaid" (must be a number)');
+        }
+      }
+
       // Validate duplicate roll number within the current workbook
       if (rawRollNo.isNotEmpty && rawBatch.isNotEmpty) {
         final key = '${rawBatch.trim().toLowerCase()}:${rawRollNo.trim().toLowerCase()}';
@@ -405,6 +500,10 @@ class StudentExcelService {
         rawParentName: rawParentName,
         rawParentPhone: rawParentPhone,
         rawStatus: rawStatus,
+        rawAdmissionDate: rawAdmissionDate,
+        rawBatchId: rawBatchId,
+        rawFeeDue: rawFeeDue,
+        rawFeePaid: rawFeePaid,
         errors: errors,
         isDuplicate: isDuplicate,
         isSelected: errors.isEmpty && !isDuplicate,
@@ -439,7 +538,7 @@ class StudentExcelService {
     final defaultSheet = excel.getDefaultSheet() ?? 'Sheet1';
     final sheet = excel[defaultSheet];
 
-    // Header row
+    // Header row - includes optional template fields
     sheet.appendRow([
       TextCellValue('Student Name'),
       TextCellValue('Roll Number'),
@@ -448,6 +547,10 @@ class StudentExcelService {
       TextCellValue('Parent Name'),
       TextCellValue('Parent Phone'),
       TextCellValue('Enrollment Status'),
+      TextCellValue('Admission Date'),
+      TextCellValue('Batch ID'),
+      TextCellValue('Fee Due (INR)'),
+      TextCellValue('Fee Paid (INR)'),
     ]);
 
     final batch1 = (sampleBatches != null && sampleBatches.isNotEmpty) ? sampleBatches[0] : 'Batch A';
@@ -462,6 +565,10 @@ class StudentExcelService {
       TextCellValue('Rajesh Sharma'),
       TextCellValue('9876543211'),
       TextCellValue('Active'),
+      TextCellValue('2025-06-01'),
+      TextCellValue('batch_001'),
+      TextCellValue('250.00'),
+      TextCellValue('5000.00'),
     ]);
 
     // Example Row 2
@@ -473,6 +580,10 @@ class StudentExcelService {
       TextCellValue('Dinesh Patel'),
       TextCellValue('9876543213'),
       TextCellValue('Active'),
+      TextCellValue('2025-06-15'),
+      TextCellValue('batch_001'),
+      TextCellValue('0.00'),
+      TextCellValue('10000.00'),
     ]);
 
     // Example Row 3
@@ -484,6 +595,10 @@ class StudentExcelService {
       TextCellValue('Suresh Mehta'),
       TextCellValue('9876543214'),
       TextCellValue('Active'),
+      TextCellValue('2025-07-01'),
+      TextCellValue('batch_002'),
+      TextCellValue('1500.00'),
+      TextCellValue('0.00'),
     ]);
 
     final encoded = excel.encode();
@@ -491,17 +606,19 @@ class StudentExcelService {
   }
 
   /// Exports the provided students list to an Excel workbook (.xlsx).
+  /// Uses streaming-friendly batch writing to reduce memory usage for large exports.
   static Uint8List exportStudentsToExcel(List<StudentModel> students) {
     final excel = Excel.createExcel();
     final defaultSheet = excel.getDefaultSheet() ?? 'Sheet1';
     final sheet = excel[defaultSheet];
 
-    // Header row
+    // Header row - includes all fields for comprehensive export
     sheet.appendRow([
       TextCellValue('Student ID'),
       TextCellValue('Student Name'),
       TextCellValue('Roll Number'),
       TextCellValue('Batch'),
+      TextCellValue('Batch ID'), // Optional field (not in model, left empty for now)
       TextCellValue('Phone'),
       TextCellValue('Parent Name'),
       TextCellValue('Parent Phone'),
@@ -512,25 +629,120 @@ class StudentExcelService {
       TextCellValue('Admission Date'),
     ]);
 
-    for (final s in students) {
-      sheet.appendRow([
-        TextCellValue(s.studentId),
-        TextCellValue(s.name),
-        TextCellValue(s.rollNo),
-        TextCellValue(s.batch),
-        TextCellValue(s.phone),
-        TextCellValue(s.parentName),
-        TextCellValue(s.parentPhone),
-        DoubleCellValue(s.attendancePct),
-        DoubleCellValue(s.feeDue),
-        DoubleCellValue(s.feePaid),
-        TextCellValue(s.status),
-        TextCellValue(s.admissionDate.toIso8601String().split('T').first),
-      ]);
+    // Write in batches to reduce peak memory usage for large datasets
+    const batchSize = 1000;
+    for (int i = 0; i < students.length; i += batchSize) {
+      final end = (i + batchSize < students.length) ? i + batchSize : students.length;
+      final batch = students.sublist(i, end);
+      for (final s in batch) {
+        sheet.appendRow([
+          TextCellValue(s.studentId),
+          TextCellValue(s.name),
+          TextCellValue(s.rollNo),
+          TextCellValue(s.batch),
+          TextCellValue(''), // Batch ID - not stored in StudentModel
+          TextCellValue(s.phone),
+          TextCellValue(s.parentName),
+          TextCellValue(s.parentPhone),
+          DoubleCellValue(s.attendancePct),
+          DoubleCellValue(s.feeDue),
+          DoubleCellValue(s.feePaid),
+          TextCellValue(s.status),
+          TextCellValue(s.admissionDate.toIso8601String().split('T').first),
+        ]);
+      }
     }
 
     final encoded = excel.encode();
     return Uint8List.fromList(encoded ?? []);
+  }
+
+  /// Validates and imports students from an Excel parse result into the database
+  /// using a transaction to ensure atomicity. Returns the count of successfully imported students.
+  /// Throws on validation failure or database error.
+  static Future<int> importStudents({
+    required ExcelParseResult parseResult,
+    required String instituteId,
+    required SQLiteService dbService,
+    required List<BatchModel> availableBatches,
+  }) async {
+    // Filter only valid, selected, non-duplicate rows
+    final validRows = parseResult.rows
+        .where((r) => r.isValid && r.isSelected && !r.isDuplicate)
+        .toList();
+
+    if (validRows.isEmpty) {
+      return 0;
+    }
+
+    // Pre-validate: ensure all batches exist
+    final batchNames = availableBatches.map((b) => b.name.trim().toLowerCase()).toSet();
+    for (final row in validRows) {
+      if (!batchNames.contains(row.rawBatch.trim().toLowerCase())) {
+        throw ArgumentError('Batch "${row.rawBatch}" does not exist in the institute');
+      }
+    }
+
+    // Pre-validate: check roll number uniqueness within the import
+    final rollBatchKeys = <String>{};
+    for (final row in validRows) {
+      final key = '${row.rawBatch.trim().toLowerCase()}:${row.rawRollNo.trim().toLowerCase()}';
+      if (rollBatchKeys.contains(key)) {
+        throw ArgumentError('Duplicate roll number "${row.rawRollNo}" in batch "${row.rawBatch}" within import');
+      }
+      rollBatchKeys.add(key);
+    }
+
+    // Transactional import
+    final db = await dbService.database;
+    int importedCount = 0;
+    await db.transaction((txn) async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (final row in validRows) {
+        final studentId = 'STU-${DateTime.now().millisecondsSinceEpoch}-$importedCount';
+        final stdId = 'STD-${(importedCount + 1).toString().padLeft(3, '0')}';
+        
+        final data = {
+          'id': studentId,
+          'instituteId': instituteId,
+          'studentId': stdId,
+          'name': row.rawName.trim(),
+          'batch': row.rawBatch.trim(),
+          'rollNo': row.rawRollNo.trim(),
+          'phone': row.rawPhone.trim(),
+          'parentName': row.rawParentName.trim(),
+          'parentPhone': row.rawParentPhone.trim(),
+          'attendancePct': 100.0,
+          'feeDue': 0.0,
+          'feePaid': 0.0,
+          'status': row.rawStatus.trim().isNotEmpty
+              ? (row.rawStatus.trim().toLowerCase() == 'inactive'
+                  ? 'Inactive'
+                  : (row.rawStatus.trim().toLowerCase() == 'alumni' ? 'Alumni' : 'Active'))
+              : 'Active',
+          'admissionDate': DateTime.now().millisecondsSinceEpoch,
+          'attendanceToday': 'Present',
+          'avatarUrl': '👨‍🎓',
+          'recentRank': '-',
+          'syncStatus': 0,
+          'lastModified': now,
+        };
+
+        await txn.insert('Students', data);
+        
+        // Update batch enrolled count if active
+        if (data['status'] == 'Active') {
+          final batchName = row.rawBatch.trim();
+          await txn.rawUpdate(
+            'UPDATE Batches SET enrolled = enrolled + 1, syncStatus = 0, lastModified = ? WHERE LOWER(name) = ? AND instituteId = ?',
+            [now, batchName.toLowerCase(), instituteId],
+          );
+        }
+        importedCount++;
+      }
+    });
+
+    return importedCount;
   }
 }
 

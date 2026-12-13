@@ -9,6 +9,7 @@ import '../../../core/ui/gradient_button.dart';
 import '../../../core/subscription/subscription_model.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
+import '../../../core/validation/validators.dart';
 
 /// Internal data holder for each student entry in the multi-enrollment session.
 class _StudentEntry {
@@ -560,12 +561,11 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
                         prefixIcon: Icon(Icons.person_outline, size: 20),
                         isDense: true,
                       ),
-                      validator: (val) {
-                        if (val == null || val.trim().isEmpty) {
-                          return 'Full name is required';
-                        }
-                        return null;
-                      },
+                      validator: (val) => Validators.personName(
+                        val,
+                        isRequired: true,
+                        fieldName: 'Full name',
+                      ),
                       onChanged: (_) => setState(() {}),
                     ),
                     const SizedBox(height: 10),
@@ -584,12 +584,7 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
                               isDense: true,
                               errorText: entry.rollError,
                             ),
-                            validator: (val) {
-                              if (val == null || val.trim().isEmpty) {
-                                return 'Required';
-                              }
-                              return null;
-                            },
+                            validator: (val) => Validators.rollNumber(val, isRequired: true),
                             onChanged: (_) {
                               if (entry.rollError != null) {
                                 setState(() => entry.rollError = null);
@@ -638,13 +633,11 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
                         prefixIcon: Icon(Icons.phone_outlined, size: 20),
                         isDense: true,
                       ),
-                      validator: (val) {
-                        if (val != null && val.trim().isNotEmpty) {
-                          final digits = val.replaceAll(RegExp(r'\D'), '');
-                          if (digits.length < 10) return 'Enter a valid 10-digit phone';
-                        }
-                        return null;
-                      },
+                      validator: (val) => Validators.phone(
+                        val,
+                        isRequired: false,
+                        fieldName: 'phone number',
+                      ),
                     ),
                     const SizedBox(height: 10),
 
@@ -660,6 +653,11 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
                               prefixIcon: Icon(Icons.family_restroom_outlined, size: 20),
                               isDense: true,
                             ),
+                            validator: (val) => Validators.personName(
+                              val,
+                              isRequired: false,
+                              fieldName: 'Parent name',
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -672,13 +670,11 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
                               prefixIcon: Icon(Icons.chat_bubble_outline, size: 20),
                               isDense: true,
                             ),
-                            validator: (val) {
-                              if (val != null && val.trim().isNotEmpty) {
-                                final digits = val.replaceAll(RegExp(r'\D'), '');
-                                if (digits.length < 10) return 'Valid 10-digit required';
-                              }
-                              return null;
-                            },
+                            validator: (val) => Validators.phone(
+                              val,
+                              isRequired: false,
+                              fieldName: 'parent phone',
+                            ),
                           ),
                         ),
                       ],

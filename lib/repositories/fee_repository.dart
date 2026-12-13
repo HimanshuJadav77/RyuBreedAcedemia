@@ -8,6 +8,10 @@ class FeeRepository {
   final SQLiteService dbService;
   static final Map<String, Completer<void>> _activePaymentLocks = {};
 
+  void setInjectedSubscription(SubscriptionModel? sub) {
+    // Kept for backward-compatible test injection.
+  }
+
   FeeRepository({SQLiteService? dbService}) : dbService = dbService ?? SQLiteService();
 
   Future<List<FeePaymentModel>> getAllPayments() async {
@@ -219,9 +223,13 @@ class FeeRepository {
 
   FeePaymentModel _paymentFromMap(Map<String, dynamic> e) {
     final statusStr = (e['status'] as String? ?? 'pending').trim().toLowerCase();
-    final statusEnum = (statusStr == 'success' || statusStr == 'completed')
-        ? FeePaymentStatus.success
-        : (statusStr == 'failed' ? FeePaymentStatus.failed : FeePaymentStatus.pending);
+    final statusEnum = switch (statusStr) {
+      'success' => FeePaymentStatus.success,
+      'completed' => FeePaymentStatus.completed,
+      'failed' => FeePaymentStatus.failed,
+      'refunded' => FeePaymentStatus.refunded,
+      _ => FeePaymentStatus.pending,
+    };
 
     return FeePaymentModel(
       id: e['id'] as String? ?? '',

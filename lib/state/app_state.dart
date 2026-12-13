@@ -75,6 +75,17 @@ class AppState extends ChangeNotifier {
     _twoFactorVerified = true;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('two_factor_verified', true);
+    // Persist 2FA verified state to Firestore institutes/{id}
+    if (_instituteId.isNotEmpty) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('institutes')
+            .doc(_instituteId)
+            .set({'twoFactorVerified': true}, SetOptions(merge: true));
+      } catch (e) {
+        AppLogger.warning('Firestore 2FA verified sync notice: $e');
+      }
+    }
     notifyListeners();
   }
 
@@ -114,7 +125,7 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Best-effort: read institutes/{uid}.twoFactorEnabled from Firestore and update local state + SP
+  /// Best-effort: read institutes/{uid}.twoFactorEnabled and twoFactorVerified from Firestore and update local state + SP
   Future<void> syncTwoFactorFromCloud(String uid) async {
     try {
       final doc = await FirebaseFirestore.instance
@@ -122,22 +133,29 @@ class AppState extends ChangeNotifier {
           .doc(uid)
           .get();
       if (doc.exists) {
-        final val = doc['twoFactorEnabled'] as bool?;
-        _twoFactorEnabled = val ?? false;
+        final enabled = doc['twoFactorEnabled'] as bool?;
+        final verified = doc['twoFactorVerified'] as bool?;
+        _twoFactorEnabled = enabled ?? false;
+        _twoFactorVerified = verified ?? false;
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool('two_factor_enabled', val ?? false);
+        await prefs.setBool('two_factor_enabled', enabled ?? false);
+        await prefs.setBool('two_factor_verified', verified ?? false);
         notifyListeners();
       } else {
         _twoFactorEnabled = false;
+        _twoFactorVerified = false;
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('two_factor_enabled', false);
+        await prefs.setBool('two_factor_verified', false);
         notifyListeners();
       }
     } catch (e) {
       AppLogger.warning('Error syncing twoFactorFromCloud: $e');
       _twoFactorEnabled = false;
+      _twoFactorVerified = false;
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('two_factor_enabled', false);
+      await prefs.setBool('two_factor_verified', false);
       notifyListeners();
     }
   }
@@ -273,7 +291,13 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Delete student with password verification (Firebase re-auth)
+  // Rate limiting for deleteStudentWithPassword
+  int _deleteStudentFailedAttempts = 0;
+  DateTime? _deleteStudentLastAttempt;
+  static const int _maxDeleteAttempts = 5;
+  static const Duration _baseBackoff = Duration(seconds: 30);
+
+  /// Delete student with password verification (Firebase re-auth) with rate limiting
   Future<bool> deleteStudentWithPassword({
     required String studentId,
     required String password,
@@ -285,6 +309,25 @@ class AppState extends ChangeNotifier {
       }
       return false;
     }
+
+    // Check rate limiting
+    final now = DateTime.now();
+    if (_deleteStudentLastAttempt != null) {
+      final elapsed = now.difference(_deleteStudentLastAttempt!);
+      final backoff = _baseBackoff * (1 << _deleteStudentFailedAttempts.clamp(0, _maxDeleteAttempts));
+      if (elapsed < backoff) {
+        final remaining = backoff - elapsed;
+        if (context.mounted) {
+          await AppDialogs.showError(
+            context,
+            'Too many failed attempts. Please wait ${remaining.inMinutes + 1} minute(s) before trying again.',
+          );
+        }
+        return false;
+      }
+    }
+
+    _deleteStudentLastAttempt = now;
 
     try {
       // Re-authenticate with Firebase
@@ -302,6 +345,7 @@ class AppState extends ChangeNotifier {
         if (context.mounted) {
           await AppDialogs.showError(context, 'Student not found locally.');
         }
+        _deleteStudentFailedAttempts++;
         return false;
       }
       final studentBatch = _students[studentIndex].batch;
@@ -343,6 +387,9 @@ class AppState extends ChangeNotifier {
           })
           .catchError((_) => 0);
 
+      // Reset failed attempts on success
+      _deleteStudentFailedAttempts = 0;
+
       if (context.mounted) {
         await AppDialogs.showSuccess(
           context,
@@ -351,6 +398,7 @@ class AppState extends ChangeNotifier {
       }
       return true;
     } on FirebaseAuthException catch (e) {
+      _deleteStudentFailedAttempts++;
       if (context.mounted) {
         String msg = 'Authentication failed';
         if (e.code == 'wrong-password') {
@@ -364,6 +412,7 @@ class AppState extends ChangeNotifier {
       }
       return false;
     } catch (e) {
+      _deleteStudentFailedAttempts++;
       if (context.mounted) {
         await AppDialogs.showError(context, 'Error: ${e.toString()}');
       }

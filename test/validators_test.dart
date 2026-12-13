@@ -44,6 +44,7 @@ void main() {
       expect(Validators.email(null, isRequired: false), isNull);
       expect(Validators.email('', isRequired: false), isNull);
       expect(Validators.email('admin@ryubreed.edu'), isNull);
+      expect(Validators.email('teacher+1@ryubreed.academy'), isNull);
       expect(Validators.email('invalid-email'), contains('valid email'));
       expect(Validators.email('@nodomain.com'), contains('valid email'));
       expect(Validators.email(null, isRequired: true), contains('required'));
@@ -64,6 +65,23 @@ void main() {
       expect(Validators.rollNumber('101'), isNull);
       expect(Validators.rollNumber('A-2026-MCA-001'), isNull);
       expect(Validators.rollNumber('A' * 25), contains('too long'));
+    });
+
+    test('personName() validates alphabetic names and allows Unicode letters, numbers, spaces, dots, hyphens, apostrophes', () {
+      expect(Validators.personName(null, isRequired: true), contains('required'));
+      expect(Validators.personName('A', isRequired: true), contains('at least 2'));
+      // Numbers are now allowed in names (e.g., "John 2nd", "Henry VIII")
+      expect(Validators.personName('Rahul123', isRequired: true), isNull);
+      expect(Validators.personName('Dr. A. P. J. Abdul Kalam', isRequired: true), isNull);
+      expect(Validators.personName("O'Connor-Smith", isRequired: false), isNull);
+      expect(Validators.personName('', isRequired: false), isNull);
+      // Reject control characters
+      expect(Validators.personName('Test\x00Name', isRequired: true), contains('control characters'));
+    });
+
+    test('phone() rejects letters mixed with digits', () {
+      expect(Validators.phone('abc9876543210', isRequired: true), contains('numeric'));
+      expect(Validators.phone('9876543210123456', isRequired: true), contains('15 digits'));
     });
   });
 }

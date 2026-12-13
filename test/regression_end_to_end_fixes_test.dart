@@ -266,7 +266,7 @@ void main() {
       expect(tombstones.length, 1);
     });
 
-    test('FeeRepository & FeePaymentsNotifier map completed to success and encrypt updateFeePayment', () async {
+    test('FeeRepository & FeePaymentsNotifier map completed status and encrypt updateFeePayment', () async {
       await db.insert('FeePayments', {
         'id': 'pay_completed_1',
         'instituteId': 'inst_A',
@@ -284,12 +284,12 @@ void main() {
       });
 
       final repoPayments = await FeeRepository(dbService: dbService).getAllPayments();
-      expect(repoPayments.single.status, FeePaymentStatus.success);
+      expect(repoPayments.single.status, FeePaymentStatus.completed);
 
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final providerPayments = await container.read(feePaymentsProvider.future);
-      expect(providerPayments.single.status, FeePaymentStatus.success);
+      expect(providerPayments.single.status, FeePaymentStatus.completed);
 
       final updated = FeePaymentModel(
         id: 'pay_completed_1',

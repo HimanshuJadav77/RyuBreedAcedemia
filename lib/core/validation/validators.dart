@@ -18,6 +18,13 @@ class Validators {
     return val.replaceAll(RegExp(r'\D'), '');
   }
 
+  /// Normalizes optional phone: returns null if empty/whitespace, otherwise normalized digits.
+  static String? normalizeOptionalPhone(String? val) {
+    if (val == null || val.trim().isEmpty) return null;
+    final normalized = val.replaceAll(RegExp(r'\D'), '');
+    return normalized.isEmpty ? null : normalized;
+  }
+
   /// Checks if a phone number contains at least 10 valid digits.
   static bool isValidPhone(String? val) {
     if (val == null) return false;
@@ -25,11 +32,48 @@ class Validators {
     return digits.length >= 10 && digits.length <= 15;
   }
 
+  /// Form validator for person names (student, parent, staff).
+  /// Supports Unicode letters by allowing a broad range of characters.
+  /// Disallows control characters and symbols that are clearly invalid for names.
+  static String? personName(
+    String? val, {
+    bool isRequired = false,
+    String fieldName = 'Name',
+  }) {
+    if (val == null || val.trim().isEmpty) {
+      if (isRequired) return '$fieldName is required';
+      return null;
+    }
+    final trimmed = val.trim();
+    if (trimmed.length < 2) {
+      return '$fieldName must be at least 2 characters';
+    }
+    if (trimmed.length > 80) {
+      return '$fieldName must not exceed 80 characters';
+    }
+    // Reject control characters
+    if (RegExp(r'[\x00-\x1F\x7F]').hasMatch(trimmed)) {
+      return '$fieldName contains invalid control characters';
+    }
+    // Allow letters, numbers, spaces, dots, hyphens, apostrophes, and common Unicode punctuation
+    // This permissive pattern allows most international names
+    // Using a character class that includes apostrophe (escaped in regex)
+    final nameRegex = RegExp(r"^[\w\s.\-']+$", unicode: true);
+    if (!nameRegex.hasMatch(trimmed)) {
+      return '$fieldName should contain only letters, numbers, and spaces';
+    }
+    return null;
+  }
+
   /// Form validator for phone numbers.
+  /// Minimum 10 digits, maximum 15 digits.
   static String? phone(String? val, {bool isRequired = false, String fieldName = 'Phone number'}) {
     if (val == null || val.trim().isEmpty) {
       if (isRequired) return '$fieldName is required';
       return null;
+    }
+    if (RegExp(r'[a-zA-Z]').hasMatch(val)) {
+      return 'Enter a valid numeric $fieldName';
     }
     final digits = normalizePhone(val);
     if (digits.length < 10) {
@@ -48,7 +92,7 @@ class Validators {
       return null;
     }
     final trimmed = val.trim();
-    final emailRegex = RegExp(r'^[\w\.-]+@([\w-]+\.)+[\w-]{2,4}$');
+    final emailRegex = RegExp(r'^[\w.+%-]+@([\w-]+\.)+[a-zA-Z]{2,}$');
     if (!emailRegex.hasMatch(trimmed)) {
       return 'Enter a valid email address';
     }
@@ -56,12 +100,18 @@ class Validators {
   }
 
   /// Form validator for positive currency or fee amounts.
+  /// Rejects scientific notation (e.g., 1e3, 1E-5).
   static String? positiveAmount(String? val, {bool isRequired = true, String fieldName = 'Amount'}) {
     if (val == null || val.trim().isEmpty) {
       if (isRequired) return '$fieldName is required';
       return null;
     }
-    final parsed = double.tryParse(val.trim());
+    final trimmed = val.trim();
+    // Reject scientific notation
+    if (RegExp(r'[eE][+-]?\d').hasMatch(trimmed)) {
+      return 'Enter a valid numeric $fieldName (scientific notation not allowed)';
+    }
+    final parsed = double.tryParse(trimmed);
     if (parsed == null) {
       return 'Enter a valid numeric $fieldName';
     }

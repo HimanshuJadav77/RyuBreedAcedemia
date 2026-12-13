@@ -669,6 +669,25 @@ class _AppShellState extends ConsumerState<AppShell>
       _navigateToIndex(navIndex);
     }
 
+    // Determine which bottom-nav index (0-4) corresponds to the current drawer route
+    // Drawer indices 5-10 map to bottom-nav context: 5,6,7,8,9 -> no direct bottom nav, but we highlight related
+    int getParentBottomNavIndex(int drawerIndex) {
+      switch (drawerIndex) {
+        case 5: // Academics
+        case 6: // Notices
+        case 7: // Reports
+          return 0; // Home/Dashboard
+        case 8: // Staff
+          return 1; // Students
+        case 9: // Scheduling
+          return 3; // Attendance
+        case 10: // Settings
+          return 0; // Home/Dashboard
+        default:
+          return 0;
+      }
+    }
+
     return NavigationDrawer(
       backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
       surfaceTintColor: Colors.transparent,
@@ -785,6 +804,8 @@ class _AppShellState extends ConsumerState<AppShell>
           selectedIcon: Icons.school,
           isSelected: _selectedNavIndex == 5,
           isDark: isDark,
+          parentBottomNavIndex: getParentBottomNavIndex(5),
+          currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(5),
         ),
         _DrawerNavTile(
@@ -793,6 +814,8 @@ class _AppShellState extends ConsumerState<AppShell>
           selectedIcon: Icons.campaign,
           isSelected: _selectedNavIndex == 6,
           isDark: isDark,
+          parentBottomNavIndex: getParentBottomNavIndex(6),
+          currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(6),
         ),
         _DrawerNavTile(
@@ -801,6 +824,8 @@ class _AppShellState extends ConsumerState<AppShell>
           selectedIcon: Icons.bar_chart,
           isSelected: _selectedNavIndex == 7,
           isDark: isDark,
+          parentBottomNavIndex: getParentBottomNavIndex(7),
+          currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(7),
         ),
 
@@ -817,6 +842,8 @@ class _AppShellState extends ConsumerState<AppShell>
           selectedIcon: Icons.badge,
           isSelected: _selectedNavIndex == 8,
           isDark: isDark,
+          parentBottomNavIndex: getParentBottomNavIndex(8),
+          currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(8),
         ),
         _DrawerNavTile(
@@ -825,6 +852,8 @@ class _AppShellState extends ConsumerState<AppShell>
           selectedIcon: Icons.calendar_month,
           isSelected: _selectedNavIndex == 9,
           isDark: isDark,
+          parentBottomNavIndex: getParentBottomNavIndex(9),
+          currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(9),
         ),
 
@@ -841,6 +870,8 @@ class _AppShellState extends ConsumerState<AppShell>
           selectedIcon: Icons.settings,
           isSelected: _selectedNavIndex == 10,
           isDark: isDark,
+          parentBottomNavIndex: getParentBottomNavIndex(10),
+          currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(10),
         ),
         const SizedBox(height: 16),
@@ -927,6 +958,8 @@ class _DrawerNavTile extends StatelessWidget {
   final bool isSelected;
   final bool isDark;
   final VoidCallback onTap;
+  final int? parentBottomNavIndex; // Related bottom-nav index (0-4) for context highlighting
+  final int? currentBottomNavIndex; // Current bottom-nav index (0-4) if applicable
 
   const _DrawerNavTile({
     required this.label,
@@ -935,6 +968,8 @@ class _DrawerNavTile extends StatelessWidget {
     required this.isSelected,
     required this.isDark,
     required this.onTap,
+    this.parentBottomNavIndex,
+    this.currentBottomNavIndex,
   });
 
   @override
@@ -947,12 +982,29 @@ class _DrawerNavTile extends StatelessWidget {
         ? const Color(0xFFE2E8F0)
         : AppColors.lightTextSecondary;
 
+    // Highlight parent bottom-nav context when this drawer item is active
+    final bool isParentContextActive = isSelected &&
+        parentBottomNavIndex != null &&
+        currentBottomNavIndex != null &&
+        parentBottomNavIndex == currentBottomNavIndex;
+
     final Decoration decoration = isSelected
         ? AppTheme.subtleBlueSelectionDecoration(isDark, borderRadius: 14)
-        : BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.transparent, width: 1.0),
-          );
+        : (isParentContextActive
+            ? BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isDark ? AppColors.accent : AppColors.accent,
+                  width: 1.5,
+                ),
+                color: isDark
+                    ? AppColors.accent.withValues(alpha: 0.08)
+                    : AppColors.accent.withValues(alpha: 0.05),
+              )
+            : BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.transparent, width: 1.0),
+              ));
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
@@ -984,7 +1036,11 @@ class _DrawerNavTile extends StatelessWidget {
                         Icon(
                           isSelected ? selectedIcon : icon,
                           size: 22,
-                          color: isSelected ? selectedFg : unselectedIconColor,
+                          color: isSelected
+                              ? selectedFg
+                              : (isParentContextActive
+                                  ? selectedFg
+                                  : unselectedIconColor),
                         ),
                         const SizedBox(width: 14),
                         Expanded(
@@ -992,10 +1048,10 @@ class _DrawerNavTile extends StatelessWidget {
                             label,
                             style: TextStyle(
                               fontSize: 14,
-                              fontWeight: isSelected
+                              fontWeight: isSelected || isParentContextActive
                                   ? FontWeight.w700
                                   : FontWeight.w500,
-                              color: isSelected
+                              color: isSelected || isParentContextActive
                                   ? selectedFg
                                   : unselectedLabelColor,
                             ),
@@ -1003,6 +1059,15 @@ class _DrawerNavTile extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        if (isParentContextActive)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: selectedFg.withValues(alpha: 0.7),
+                            ),
+                          ),
                       ],
                     ),
                   ),

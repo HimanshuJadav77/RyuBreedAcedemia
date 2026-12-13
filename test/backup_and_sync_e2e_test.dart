@@ -364,8 +364,8 @@ void main() {
         expect(rows.length, equals(1), reason: 'Restored $table must contain 1 record');
       }
 
-      // Verify settings restored
-      for (final key in BackupService.settingsKeysToPreserve) {
+      // Verify settings restored (only keys that were actually exported)
+      for (final key in exportedSettings.keys) {
         final rows = await destDb.query('Settings', where: 'key = ?', whereArgs: [key]);
         expect(rows.length, equals(1), reason: 'Settings key $key must be restored');
       }

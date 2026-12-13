@@ -9,7 +9,7 @@ void main() {
       final encrypted = DataCipher.encrypt(plaintext);
 
       expect(encrypted, isNotNull);
-      expect(encrypted!.startsWith('ENC:AES256CTR_HMAC:'), isTrue);
+      expect(encrypted!.startsWith('ENC:v2:'), isTrue);
       expect(encrypted, isNot(equals(plaintext)));
 
       final decrypted = DataCipher.decrypt(encrypted);
@@ -34,7 +34,7 @@ void main() {
       final encrypted = DataCipher.encrypt(plaintext)!;
 
       // Extract raw base64 and flip one byte in the middle of ciphertext
-      final prefix = 'ENC:AES256CTR_HMAC:';
+      final prefix = 'ENC:v2:';
       final b64 = encrypted.substring(prefix.length);
       final bytes = base64Decode(b64);
 
@@ -50,7 +50,7 @@ void main() {
       const plaintext = 'Sensitive Staff Salary Information';
       final encrypted = DataCipher.encrypt(plaintext)!;
 
-      final prefix = 'ENC:AES256CTR_HMAC:';
+      final prefix = 'ENC:v2:';
       final b64 = encrypted.substring(prefix.length);
       final bytes = base64Decode(b64);
 

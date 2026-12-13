@@ -703,7 +703,8 @@ class SQLiteService {
       // Currency Precision & Safe Historical Data Migration:
       // 1. Historical currency unit established: Indian Rupees (INR), where 1 INR = 100 paise.
       // 2. Add integer sub-unit columns to prevent IEEE 754 floating-point drift.
-      // 3. Backfill without blind multiplication: compute integer paise via CAST(ROUND(val * 100) AS INTEGER).
+      // 3. Backfill without blind multiplication: compute integer paise via CAST(ROUND(val * 100 + 1e-9) AS INTEGER).
+      //    The +1e-9 epsilon corrects for floating-point representation errors (e.g., 29.9999999 * 100 = 2999.99999 -> 3000).
       // 4. Sanitize existing REAL values with ROUND(val, 2) to eliminate accumulated float precision errors.
       try {
         await db.execute('ALTER TABLE Students ADD COLUMN feeDuePaise INTEGER DEFAULT 0;');
@@ -718,23 +719,23 @@ class SQLiteService {
         await db.execute('ALTER TABLE FeePayments ADD COLUMN amountPaise INTEGER DEFAULT 0;');
       } catch (_) {}
 
-      // Backfill and sanitize floating-point values
+      // Backfill and sanitize floating-point values with +1e-9 epsilon for precision
       await db.execute('''
         UPDATE Students 
         SET feeDue = ROUND(feeDue, 2),
             feePaid = ROUND(feePaid, 2),
-            feeDuePaise = CAST(ROUND(feeDue * 100) AS INTEGER),
-            feePaidPaise = CAST(ROUND(feePaid * 100) AS INTEGER);
+            feeDuePaise = CAST(ROUND(feeDue * 100.0 + 1e-9) AS INTEGER),
+            feePaidPaise = CAST(ROUND(feePaid * 100.0 + 1e-9) AS INTEGER);
       ''');
       await db.execute('''
         UPDATE FeeStructures 
         SET amount = ROUND(amount, 2),
-            amountPaise = CAST(ROUND(amount * 100) AS INTEGER);
+            amountPaise = CAST(ROUND(amount * 100.0 + 1e-9) AS INTEGER);
       ''');
       await db.execute('''
         UPDATE FeePayments 
         SET amount = ROUND(amount, 2),
-            amountPaise = CAST(ROUND(amount * 100) AS INTEGER);
+            amountPaise = CAST(ROUND(amount * 100.0 + 1e-9) AS INTEGER);
       ''');
     }
   }
@@ -983,7 +984,9 @@ class SQLiteService {
     return map;
   }
 
-  Future<int> insert(String table, Map<String, dynamic> data) async {
+  /// Strict insert that never overwrites existing rows (throws on PK conflict).
+  /// Use for normal local creates where the ID is newly generated.
+  Future<int> insertStrict(String table, Map<String, dynamic> data) async {
     _requireSafeIdentifier(table, 'table');
     final db = await database;
     var map = Map<String, dynamic>.from(data);
@@ -1007,7 +1010,40 @@ class SQLiteService {
         await ensureInstituteExists(instId);
       }
       map['lastModified'] = DateTime.now().millisecondsSinceEpoch;
-      map['syncStatus'] = 0; // 0 = unsynced, 1 = synced
+      map['syncStatus'] = 0;
+    } else if (table == 'Settings') {
+      map.putIfAbsent('lastUpdated', () => DateTime.now().millisecondsSinceEpoch);
+    }
+    map = normalizeRowForTable(table, map);
+    final result = await db.insert(
+      table,
+      map,
+      conflictAlgorithm: ConflictAlgorithm.abort,
+    );
+    if (syncableTables.contains(table)) {
+      _notifyLocalDataChanged(table);
+    }
+    return result;
+  }
+
+  /// Explicit upsert that replaces on PK conflict. Use ONLY for remote pulls or deliberate overwrites.
+  /// Set [notify] to false for remote cloud pulls to prevent sync loops.
+  Future<int> upsert(String table, Map<String, dynamic> data, {bool notify = true}) async {
+    _requireSafeIdentifier(table, 'table');
+    final db = await database;
+    var map = Map<String, dynamic>.from(data);
+    if (syncableTables.contains(table)) {
+      if (!map.containsKey('instituteId') || map['instituteId'] == null) {
+        if (activeInstituteId != null && activeInstituteId!.isNotEmpty) {
+          map['instituteId'] = activeInstituteId;
+        }
+      }
+      final instId = map['instituteId']?.toString();
+      if (instId != null && instId.isNotEmpty) {
+        await ensureInstituteExists(instId);
+      }
+      map['lastModified'] = DateTime.now().millisecondsSinceEpoch;
+      map['syncStatus'] = 1;
     } else if (table == 'Settings') {
       map.putIfAbsent('lastUpdated', () => DateTime.now().millisecondsSinceEpoch);
     }
@@ -1017,10 +1053,15 @@ class SQLiteService {
       map,
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
-    if (syncableTables.contains(table)) {
+    if (notify && syncableTables.contains(table)) {
       _notifyLocalDataChanged(table);
     }
     return result;
+  }
+
+  /// Legacy insert method - delegates to insertStrict for backward compatibility.
+  Future<int> insert(String table, Map<String, dynamic> data) async {
+    return insertStrict(table, data);
   }
 
   Future<int> delete(String table, String idColumn, String idValue) async {
@@ -1034,7 +1075,7 @@ class SQLiteService {
     return deleted;
   }
 
-  Future<int> update(String table, Map<String, dynamic> data, String idColumn, String idValue) async {
+  Future<int> update(String table, Map<String, dynamic> data, String idColumn, String idValue, {bool notify = true}) async {
     _requireSafeIdentifier(table, 'table');
     _requireSafeIdentifier(idColumn, 'idColumn');
     final db = await database;
@@ -1045,7 +1086,7 @@ class SQLiteService {
     }
     map = normalizeRowForTable(table, map);
     final updated = await db.update(table, map, where: '$idColumn = ?', whereArgs: [idValue]);
-    if (updated > 0 && syncableTables.contains(table)) {
+    if (notify && updated > 0 && syncableTables.contains(table)) {
       _notifyLocalDataChanged(table);
     }
     return updated;
@@ -1108,6 +1149,64 @@ class SQLiteService {
     return cols;
   }
 
+  /// JSON fields that need encoding/decoding between Dart objects and SQLite TEXT storage.
+  static const Map<String, List<String>> _jsonFieldsByTable = {
+    'Homework': ['attachments'],
+    'Notices': ['attachments', 'readBy'],
+    'HomeworkSubmissions': ['attachmentPaths'],
+    'StudyMaterials': ['attachmentPaths'],
+    'Chapters': ['topics'],
+    'Notifications': ['readBy'],
+  };
+
+  /// Encodes JSON array/map fields to TEXT for SQLite storage.
+  static Map<String, dynamic> _encodeJsonFields(String table, Map<String, dynamic> data) {
+    final jsonFields = _jsonFieldsByTable[table];
+    if (jsonFields == null) return data;
+    final result = Map<String, dynamic>.from(data);
+    for (final field in jsonFields) {
+      if (result[field] != null) {
+        if (result[field] is List || result[field] is Map) {
+          result[field] = jsonEncode(result[field]);
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Decodes TEXT JSON fields back to Dart List/Map objects.
+  static Map<String, dynamic> _decodeJsonFields(String table, Map<String, dynamic> data) {
+    final jsonFields = _jsonFieldsByTable[table];
+    if (jsonFields == null) return data;
+    final result = Map<String, dynamic>.from(data);
+    for (final field in jsonFields) {
+      if (result[field] is String) {
+        final str = result[field] as String;
+        if (str.trim().isNotEmpty) {
+          try {
+            result[field] = jsonDecode(str);
+          } catch (_) {
+            // Leave as string if not valid JSON
+          }
+        } else {
+          // Empty string -> empty list/map based on field name
+          result[field] = field.contains('readBy') ? <String, dynamic>{} : <String>[];
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Testing-only access to JSON encoding.
+  @visibleForTesting
+  static Map<String, dynamic> encodeJsonFieldsForTesting(String table, Map<String, dynamic> data) =>
+      _encodeJsonFields(table, data);
+
+  /// Testing-only access to JSON decoding.
+  @visibleForTesting
+  static Map<String, dynamic> decodeJsonFieldsForTesting(String table, Map<String, dynamic> data) =>
+      _decodeJsonFields(table, data);
+
   /// Inserts or updates a record received from remote Firestore sync.
   /// Resolves conflicts: if the local record has unsynced changes (syncStatus = 0)
   /// and local lastModified > remote lastModified, the local change wins.
@@ -1142,10 +1241,12 @@ class SQLiteService {
         sanitizedData[entry.key] = entry.value;
       }
     }
-    sanitizedData['syncStatus'] = 1;
-    sanitizedData['lastModified'] = remoteModified > 0 ? remoteModified : DateTime.now().millisecondsSinceEpoch;
+    // Encode JSON array/map fields from Firestore into TEXT for SQLite storage
+    final encodedData = _encodeJsonFields(table, sanitizedData);
+    encodedData['syncStatus'] = 1;
+    encodedData['lastModified'] = remoteModified > 0 ? remoteModified : DateTime.now().millisecondsSinceEpoch;
 
-    final normalized = normalizeRowForTable(table, sanitizedData);
+    final normalized = normalizeRowForTable(table, encodedData);
 
     final instId = normalized['instituteId']?.toString();
     if (instId != null && instId.isNotEmpty) {
@@ -1170,6 +1271,7 @@ class SQLiteService {
       }
     }
 
+    // Write remote data directly so syncStatus=1 and remote lastModified are preserved
     if (existing.isNotEmpty) {
       await db.update(table, normalized, where: '$idColumn = ?', whereArgs: [idVal]);
     } else {

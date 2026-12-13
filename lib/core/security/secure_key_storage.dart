@@ -14,6 +14,9 @@ import 'data_cipher.dart';
 /// - Android: backed by AndroidKeyStore hardware/OS keystore via MethodChannel.
 /// - Desktop (Windows/Linux/macOS): encrypted private keystore file in Application Support dir.
 /// - Web: encrypted vault stored via SharedPreferences (`window.localStorage`) using DataCipher.
+/// 
+/// Key derivation is now stable and app-scoped (not hostname-dependent). Migration for
+/// existing keys is preserved by trying the legacy hostname-derived key first.
 class SecureKeyStorage {
   SecureKeyStorage._internal();
   static final SecureKeyStorage instance = SecureKeyStorage._internal();
@@ -31,6 +34,22 @@ class SecureKeyStorage {
   void enableTestingMode([bool enabled = true]) {
     _useMemoryOnlyForTesting = enabled;
     if (!enabled) _memoryStore.clear();
+  }
+
+  /// Derives a stable app-scoped key (not hostname-dependent).
+  /// Format: `<platform>:ryubreed_app_vault_v2:<fixed_salt>`
+  String _deriveStableAppKey() {
+    final platform = kIsWeb ? 'web' : Platform.operatingSystem;
+    final material = '$platform:ryubreed_app_vault_v2:ryubreed_fixed_salt_2026';
+    return sha256.convert(utf8.encode(material)).toString();
+  }
+
+  /// Derives the legacy hostname-dependent key for migration purposes.
+  String _deriveLegacyHostKey() {
+    final hostMaterial = kIsWeb
+        ? 'web:ryubreed_browser_vault:ryubreed_ks_v1'
+        : '${Platform.operatingSystem}:${Platform.localHostname}:ryubreed_ks_v1';
+    return sha256.convert(utf8.encode(hostMaterial)).toString();
   }
 
   Future<String> getOrCreateVaultMasterKey() async {
@@ -64,10 +83,25 @@ class SecureKeyStorage {
         final file = await _resolveDesktopKeyFile();
         if (file != null && await file.exists()) {
           final encrypted = await file.readAsString();
-          final decrypted = DataCipher.decrypt(
+          
+          // Try stable app-scoped key first (new format)
+          var decrypted = DataCipher.decrypt(
             encrypted,
-            password: _deriveHostKey(),
+            password: _deriveStableAppKey(),
           );
+          
+          // Fallback to legacy hostname-derived key for migration
+          if (decrypted == null) {
+            decrypted = DataCipher.decrypt(
+              encrypted,
+              password: _deriveLegacyHostKey(),
+            );
+            // If legacy key worked, re-encrypt with stable key for future reads
+            if (decrypted != null) {
+              await _reEncryptDesktopStoreWithStableKey(decrypted);
+            }
+          }
+          
           if (decrypted != null) {
             final map = jsonDecode(decrypted) as Map<String, dynamic>;
             return map[key] as String?;
@@ -83,7 +117,18 @@ class SecureKeyStorage {
         final prefs = await SharedPreferences.getInstance();
         final enc = prefs.getString('$_webPrefix$key');
         if (enc != null && enc.isNotEmpty) {
-          final dec = DataCipher.decrypt(enc, password: _deriveHostKey());
+          // Try stable app-scoped key first
+          var dec = DataCipher.decrypt(enc, password: _deriveStableAppKey());
+          
+          // Fallback to legacy key for migration
+          if (dec == null) {
+            dec = DataCipher.decrypt(enc, password: _deriveLegacyHostKey());
+            if (dec != null) {
+              // Re-encrypt with stable key
+              await _reEncryptWebKeyWithStableKey(key, dec);
+            }
+          }
+          
           if (dec != null) {
             _memoryStore[key] = dec;
             return dec;
@@ -115,9 +160,15 @@ class SecureKeyStorage {
           Map<String, dynamic> map = {};
           if (await file.exists()) {
             final existing = await file.readAsString();
-            final dec = DataCipher.decrypt(
+            // Try stable key first
+            var dec = DataCipher.decrypt(
               existing,
-              password: _deriveHostKey(),
+              password: _deriveStableAppKey(),
+            );
+            // Fallback to legacy key
+            dec ??= DataCipher.decrypt(
+              existing,
+              password: _deriveLegacyHostKey(),
             );
             if (dec != null) {
               map = Map<String, dynamic>.from(jsonDecode(dec) as Map);
@@ -126,7 +177,7 @@ class SecureKeyStorage {
           map[key] = value;
           final enc = DataCipher.encrypt(
             jsonEncode(map),
-            password: _deriveHostKey(),
+            password: _deriveStableAppKey(),
           );
           if (enc != null) {
             await file.parent.create(recursive: true);
@@ -140,7 +191,7 @@ class SecureKeyStorage {
 
     if (kIsWeb) {
       try {
-        final enc = DataCipher.encrypt(value, password: _deriveHostKey());
+        final enc = DataCipher.encrypt(value, password: _deriveStableAppKey());
         if (enc != null) {
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString('$_webPrefix$key', enc);
@@ -172,10 +223,32 @@ class SecureKeyStorage {
     return File(p.join(dir.path, '.ryubreed_keystore.dat'));
   }
 
-  String _deriveHostKey() {
-    final hostMaterial = kIsWeb
-        ? 'web:ryubreed_browser_vault:ryubreed_ks_v1'
-        : '${Platform.operatingSystem}:${Platform.localHostname}:ryubreed_ks_v1';
-    return sha256.convert(utf8.encode(hostMaterial)).toString();
+  /// Re-encrypts the entire desktop keystore with the stable app-scoped key
+  /// after successfully reading with the legacy hostname key.
+  Future<void> _reEncryptDesktopStoreWithStableKey(String decryptedJson) async {
+    try {
+      final file = await _resolveDesktopKeyFile();
+      if (file != null) {
+        final enc = DataCipher.encrypt(
+          decryptedJson,
+          password: _deriveStableAppKey(),
+        );
+        if (enc != null) {
+          await file.parent.create(recursive: true);
+          await file.writeAsString(enc, flush: true);
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Re-encrypts a single web key with the stable app-scoped key.
+  Future<void> _reEncryptWebKeyWithStableKey(String key, String value) async {
+    try {
+      final enc = DataCipher.encrypt(value, password: _deriveStableAppKey());
+      if (enc != null) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('$_webPrefix$key', enc);
+      }
+    } catch (_) {}
   }
 }

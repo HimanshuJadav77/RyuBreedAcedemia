@@ -213,7 +213,7 @@ void main() {
       final encrypted = DataCipher.encrypt(confidentialNote);
 
       expect(encrypted, isNotNull);
-      expect(encrypted!.startsWith('ENC:AES256CTR_HMAC:'), isTrue);
+      expect(encrypted!.startsWith('ENC:v2:'), isTrue);
 
       await db.insert('FeePayments', {
         'id': 'PAY_NOTE_TEST',
@@ -235,7 +235,7 @@ void main() {
       final rows = await db.query('FeePayments', where: 'id = ?', whereArgs: ['PAY_NOTE_TEST']);
       expect(rows.length, equals(1));
       final rawNotes = rows.first['notes'] as String;
-      expect(rawNotes.startsWith('ENC:AES256CTR_HMAC:'), isTrue, reason: 'Stored notes must be encrypted in SQLite');
+      expect(rawNotes.startsWith('ENC:v2:'), isTrue, reason: 'Stored notes must be encrypted in SQLite');
 
       final decrypted = DataCipher.decrypt(rawNotes);
       expect(decrypted, equals(confidentialNote), reason: 'Decryption must restore exact note');

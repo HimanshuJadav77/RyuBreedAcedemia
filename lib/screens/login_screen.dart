@@ -127,12 +127,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
       String planTierStr = '';
       User? authUser;
 
-      if (!kReleaseMode && email == 'free@ryubreed.com') {
+      if (kDebugMode && email == 'free@ryubreed.com') {
         uid = 'mock-free-id';
         instituteName = 'Mock Free Institute';
         planTierStr = 'free';
         await Future.delayed(const Duration(milliseconds: 500));
-      } else if (!kReleaseMode && email == 'pro@ryubreed.com') {
+      } else if (kDebugMode && email == 'pro@ryubreed.com') {
         uid = 'mock-pro-id';
         instituteName = 'Mock Pro Institute';
         planTierStr = 'smart199';
@@ -672,22 +672,31 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
 
           if (_errorMessage != null) ...[
             const SizedBox(height: 12),
+            // WCAG-compliant error banner using errorContainer/onErrorContainer
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: Colors.red.shade50,
+                color: Theme.of(context).colorScheme.errorContainer,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.red.shade200),
+                border: Border.all(color: Theme.of(context).colorScheme.error.withValues(alpha: 0.3)),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.error_outline_rounded, color: Colors.red, size: 16),
+                  Icon(
+                    Icons.error_outline_rounded,
+                    color: Theme.of(context).colorScheme.onErrorContainer,
+                    size: 18,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       _errorMessage!,
-                      style: TextStyle(color: Colors.red.shade900, fontSize: 12),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onErrorContainer,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ],
@@ -729,6 +738,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
           TextField(
             controller: _signInEmailController,
             keyboardType: TextInputType.emailAddress,
+            autofillHints: const [AutofillHints.email, AutofillHints.username],
             decoration: _inputDecoration('Enter registered institute email', Icons.email_outlined, isDark),
           ),
 
@@ -739,6 +749,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
           TextField(
             controller: _signInPasswordController,
             obscureText: _obscureSignInPassword,
+            autofillHints: const [AutofillHints.password],
             decoration: _inputDecoration(
               'Enter your password',
               Icons.lock_outline_rounded,
@@ -766,14 +777,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: Checkbox(
-                      value: _rememberMe,
-                      activeColor: AppColors.accent,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                      onChanged: (val) => setState(() => _rememberMe = val ?? true),
+                  Semantics(
+                    checked: _rememberMe,
+                    label: 'Remember Me',
+                    onTap: () => setState(() => _rememberMe = !_rememberMe),
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: Checkbox(
+                        value: _rememberMe,
+                        activeColor: AppColors.accent,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                        onChanged: (val) => setState(() => _rememberMe = val ?? true),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -786,8 +802,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
                   ),
                 ],
               ),
-              GestureDetector(
-                onTap: () {
+              TextButton(
+                onPressed: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => ForgotPasswordScreen(isDark: isDark)),
                   );
@@ -809,14 +825,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
           // Fetch / Restore initial cloud data option
           Row(
             children: [
-              SizedBox(
-                width: 22,
-                height: 22,
-                child: Checkbox(
-                  value: _restoreCloudDataOnLogin,
-                  activeColor: AppColors.accent,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                  onChanged: (val) => setState(() => _restoreCloudDataOnLogin = val ?? true),
+              Semantics(
+                checked: _restoreCloudDataOnLogin,
+                label: 'Restore existing institute data from cloud',
+                onTap: () => setState(() => _restoreCloudDataOnLogin = !_restoreCloudDataOnLogin),
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: Checkbox(
+                    value: _restoreCloudDataOnLogin,
+                    activeColor: AppColors.accent,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                    onChanged: (val) => setState(() => _restoreCloudDataOnLogin = val ?? true),
+                  ),
                 ),
               ),
               const SizedBox(width: 6),
@@ -897,6 +918,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
           const SizedBox(height: 6),
           TextField(
             controller: _regNameController,
+            autofillHints: const [AutofillHints.organizationName],
             decoration: _inputDecoration('e.g. Apex Science Institute', Icons.account_balance_rounded, isDark),
           ),
 
@@ -907,6 +929,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
           TextField(
             controller: _regEmailController,
             keyboardType: TextInputType.emailAddress,
+            autofillHints: const [AutofillHints.email, AutofillHints.username],
             decoration: _inputDecoration('e.g. admin@apexinstitute.com', Icons.email_outlined, isDark),
           ),
 
@@ -917,6 +940,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
           TextField(
             controller: _regPhoneController,
             keyboardType: TextInputType.phone,
+            autofillHints: const [AutofillHints.telephoneNumber],
             decoration: _inputDecoration('+91 98765 43210', Icons.phone_outlined, isDark),
           ),
 
@@ -927,6 +951,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
           TextField(
             controller: _regPasswordController,
             obscureText: _obscureRegPassword,
+            autofillHints: const [AutofillHints.newPassword],
             decoration: _inputDecoration(
               'Create a secure password',
               Icons.lock_outline_rounded,
@@ -949,6 +974,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
           TextField(
             controller: _regConfirmPasswordController,
             obscureText: true,
+            autofillHints: const [AutofillHints.newPassword],
             decoration: _inputDecoration('Re-enter password', Icons.lock_clock_outlined, isDark),
           ),
 

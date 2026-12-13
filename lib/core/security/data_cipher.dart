@@ -3,7 +3,7 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb, kReleaseMode;
 
 /// Lightweight, multiplatform cryptographic cipher for protecting sensitive fields
 /// at rest in SQLite and SharedPreferences using AES-CTR + HMAC-SHA256 (Encrypt-then-MAC)
@@ -17,7 +17,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 /// - Salt stored with ciphertext for key derivation
 /// - Constant-time comparison for MAC verification
 /// - Backward compatible with legacy XOR-encrypted data (read-only migration path)
+/// - Key versioning support: ENC:v2: for new format, ENC: for legacy migration
 class DataCipher {
+  static const String _prefixV2 = 'ENC:v2:';
   static const String _prefix = 'ENC:AES256CTR_HMAC:';
   static const String _fastPrefix = 'ENC:AES256CTR_FAST:';
   static const String _legacyPrefix = 'ENC:';
@@ -35,7 +37,8 @@ class DataCipher {
   /// isolate on native platforms so the UI thread never stalls.
   static Future<String?> encryptAsync(String? plainText, {String? password}) async {
     if (plainText == null || plainText.isEmpty) return plainText;
-    if (plainText.startsWith(_prefix) ||
+    if (plainText.startsWith(_prefixV2) ||
+        plainText.startsWith(_prefix) ||
         plainText.startsWith(_fastPrefix) ||
         plainText.startsWith(_legacyPrefix)) {
       return plainText;
@@ -46,9 +49,11 @@ class DataCipher {
   }
 
   /// Fast AES-256-CTR + HMAC-SHA256 encryption for high-entropy keys/caches.
+  /// Uses HKDF-style fast KDF suitable for high-entropy passwords only.
   static String? encryptFast(String? plainText, {String? password}) {
     if (plainText == null || plainText.isEmpty) return plainText;
-    if (plainText.startsWith(_prefix) ||
+    if (plainText.startsWith(_prefixV2) ||
+        plainText.startsWith(_prefix) ||
         plainText.startsWith(_fastPrefix) ||
         plainText.startsWith(_legacyPrefix)) {
       return plainText;
@@ -82,7 +87,9 @@ class DataCipher {
     if (cipherText.startsWith(_fastPrefix)) {
       return decrypt(cipherText, password: password);
     }
-    if (!cipherText.startsWith(_prefix) && !cipherText.startsWith(_legacyPrefix)) {
+    if (!cipherText.startsWith(_prefixV2) &&
+        !cipherText.startsWith(_prefix) &&
+        !cipherText.startsWith(_legacyPrefix)) {
       return cipherText;
     }
     if (kIsWeb) return decrypt(cipherText, password: password);
@@ -108,9 +115,10 @@ class DataCipher {
 
   /// Encrypts a sensitive string field at rest using AES-256-CTR + HMAC-SHA256.
   /// Returns null for null/empty input. Returns input as-is if already encrypted.
-  /// Format: ENC:AES256CTR_HMAC:\u003cbase64(salt:iv:ciphertext:mac)\u003e
+  /// Format: `ENC:v2:<base64(salt:iv:ciphertext:mac)>`
   static String? encrypt(String? plainText, {String? password}) {
     if (plainText == null || plainText.isEmpty) return plainText;
+    if (plainText.startsWith(_prefixV2)) return plainText;
     if (plainText.startsWith(_prefix)) return plainText;
     // Legacy format - don't re-encrypt, return as-is for migration
     if (plainText.startsWith(_legacyPrefix)) return plainText;
@@ -132,11 +140,12 @@ class DataCipher {
       ...mac,
     ]);
     
-    return '$_prefix${base64Encode(combined)}';
+    return '$_prefixV2${base64Encode(combined)}';
   }
 
-  /// Decrypts an AES-CTR + HMAC encrypted field.
+  /// Decrypts an AES-CTR+HMAC encrypted field.
   /// Returns input as-is if not encrypted with our format (backward compatibility).
+  /// Supports ENC:v2: (current), ENC:AES256CTR_HMAC: (v1), ENC:AES256CTR_FAST: (fast), ENC: (legacy XOR)
   static String? decrypt(String? cipherText, {String? password}) {
     if (cipherText == null || cipherText.isEmpty) return cipherText;
     
@@ -159,7 +168,16 @@ class DataCipher {
       );
     }
 
-    // Handle new AES-CTR+HMAC format
+    // Handle current ENC:v2: format
+    if (cipherText.startsWith(_prefixV2)) {
+      if (password == null && _activeInstituteSecret != null) {
+        final scoped = _decryptAesCtrHmac(cipherText, _activeInstituteSecret, prefixLen: _prefixV2.length);
+        if (scoped != null) return scoped;
+      }
+      return _decryptAesCtrHmac(cipherText, password, prefixLen: _prefixV2.length);
+    }
+
+    // Handle v1 AES-CTR+HMAC format
     if (cipherText.startsWith(_prefix)) {
       if (password == null && _activeInstituteSecret != null) {
         final scoped = _decryptAesCtrHmac(cipherText, _activeInstituteSecret);
@@ -210,8 +228,14 @@ class DataCipher {
       
       // Constant-time comparison
       if (!_constantTimeEquals(mac, expectedMac)) {
+        // MAC mismatch - log warning for security monitoring
+        _logMacMismatchWarning(cipherText, pass);
         // Tampered ciphertext or invalid key - strictly fail closed by returning null
         return null;
+      }
+      
+      if (!kReleaseMode) {
+        debugPrint('DataCipher: Successfully decrypted ciphertext (MAC verified)');
       }
       
       final plaintext = _aesCtrDecrypt(keyPair.aesKey, iv, ciphertext);
@@ -222,10 +246,20 @@ class DataCipher {
     }
   }
 
-  /// Migrates a legacy XOR-encrypted field to the secure AES-CTR+HMAC format.
+  /// Logs a MAC mismatch warning for security monitoring without leaking sensitive data.
+  static void _logMacMismatchWarning(String cipherText, String password) {
+    // Log only metadata - never the actual ciphertext or key material
+    final prefix = cipherText.length > 10 ? cipherText.substring(0, 10) : cipherText;
+    // ignore: avoid_print
+    print('DataCipher: MAC verification failed for ciphertext starting with "$prefix..." '
+        '(possible tampering or key mismatch). Decryption failed closed.');
+  }
+
+  /// Migrates a legacy XOR-encrypted field to the secure AES-CTR+HMAC format (ENC:v2:).
   /// If the string is already AES-CTR+HMAC encrypted, returns it unchanged.
   static String? migrateLegacyField(String? cipherText, {String? password}) {
     if (cipherText == null || cipherText.isEmpty) return cipherText;
+    if (cipherText.startsWith(_prefixV2)) return cipherText;
     if (cipherText.startsWith(_prefix)) return cipherText;
     if (cipherText.startsWith(_legacyPrefix)) {
       final decrypted = _decryptLegacy(cipherText, password);

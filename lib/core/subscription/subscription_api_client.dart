@@ -8,13 +8,15 @@ import '../security/app_logger.dart';
 
 class SubscriptionApiClient {
   SubscriptionApiClient({String? baseUrl, http.Client? client})
-      : _baseUrl = (baseUrl ??
-                const String.fromEnvironment(
-                  'SUBSCRIPTION_API_URL',
-                  defaultValue: 'https://ryubreed-cloudflare-worker.bigbhai1wr.workers.dev',
-                ))
-            .replaceAll(RegExp(r'/+$'), ''),
-        _client = client ?? http.Client();
+    : _baseUrl =
+          (baseUrl ??
+                  const String.fromEnvironment(
+                    'SUBSCRIPTION_API_URL',
+                    defaultValue:
+                        'https://ryubreed-cloudflare-worker.bigbhai1wr.workers.dev',
+                  ))
+              .replaceAll(RegExp(r'/+$'), ''),
+      _client = client ?? http.Client();
 
   final String _baseUrl;
   final http.Client _client;
@@ -32,12 +34,15 @@ class SubscriptionApiClient {
     }
   }
 
-  Future<Map<String, String>> _getAuthHeaders({bool forceRefresh = false}) async {
+  Future<Map<String, String>> _getAuthHeaders({
+    bool forceRefresh = false,
+  }) async {
     final token = await _getIdToken(forceRefresh: forceRefresh);
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
       'Cache-Control': 'no-cache',
+      'X-App-Version': '1.0.0', //Get from package_info_plus
     };
     if (token != null && token.isNotEmpty) {
       headers['Authorization'] = 'Bearer $token';
@@ -64,7 +69,8 @@ class SubscriptionApiClient {
 
   Map<String, dynamic> _formatError(dynamic e) {
     final errStr = e.toString();
-    final isNetworkOrDns = errStr.contains('SocketException') ||
+    final isNetworkOrDns =
+        errStr.contains('SocketException') ||
         errStr.contains('Failed host lookup') ||
         errStr.contains('Connection refused') ||
         errStr.contains('Network is unreachable') ||
@@ -84,14 +90,19 @@ class SubscriptionApiClient {
   }
 
   Future<SubscriptionModel?> fetchStatus(String instituteId) async {
-    if (_baseUrl.isEmpty || (_baseUrl.contains('workers.dev') && !kReleaseMode && false)) {
+    if (_baseUrl.isEmpty ||
+        (_baseUrl.contains('workers.dev') && !kReleaseMode && false)) {
       return null;
     }
 
     try {
-      final uri = Uri.parse('$_baseUrl/subscription/status?instituteId=${Uri.encodeComponent(instituteId)}');
+      final uri = Uri.parse(
+        '$_baseUrl/subscription/status?instituteId=${Uri.encodeComponent(instituteId)}',
+      );
       final res = await _sendAuthenticated(
-        (headers) => _client.get(uri, headers: headers).timeout(const Duration(seconds: 15)),
+        (headers) => _client
+            .get(uri, headers: headers)
+            .timeout(const Duration(seconds: 15)),
       );
 
       if (res.statusCode == 200) {
@@ -103,7 +114,9 @@ class SubscriptionApiClient {
           );
         }
       } else {
-        AppLogger.warning('SubscriptionApiClient.fetchStatus HTTP ${res.statusCode}: ${res.body}');
+        AppLogger.warning(
+          'SubscriptionApiClient.fetchStatus HTTP ${res.statusCode}: ${res.body}',
+        );
       }
     } catch (e) {
       AppLogger.info('SubscriptionApiClient.fetchStatus notice: $e');
@@ -133,7 +146,10 @@ class SubscriptionApiClient {
           return {
             'success': false,
             'configured': false,
-            'error': {'message': 'Subscription server returned error status (${res.statusCode})'},
+            'error': {
+              'message':
+                  'Subscription server returned error status (${res.statusCode})',
+            },
           };
         }
       }
@@ -170,7 +186,9 @@ class SubscriptionApiClient {
 
     // 2. Direct Firestore fallback (handles local dev, offline mode, or worker domain DNS propagation)
     try {
-      final snapshot = await FirebaseFirestore.instance.doc('system_config/plans').get();
+      final snapshot = await FirebaseFirestore.instance
+          .doc('system_config/plans')
+          .get();
       if (snapshot.exists) {
         final data = snapshot.data();
         if (data != null && data['plans'] is List) {
@@ -183,7 +201,9 @@ class SubscriptionApiClient {
         }
       }
     } catch (e) {
-      AppLogger.warning('SubscriptionApiClient.fetchPlans Firestore fallback notice: $e');
+      AppLogger.warning(
+        'SubscriptionApiClient.fetchPlans Firestore fallback notice: $e',
+      );
     }
 
     return [];
@@ -191,7 +211,9 @@ class SubscriptionApiClient {
 
   /// Fetches validated public application configuration & active in-app announcements.
   /// Returns null when offline so cached signed-license validation remains uninterrupted.
-  Future<Map<String, dynamic>?> fetchPublicAppConfig({String? instituteId}) async {
+  Future<Map<String, dynamic>?> fetchPublicAppConfig({
+    String? instituteId,
+  }) async {
     if (_baseUrl.isEmpty) return null;
     try {
       final query = (instituteId != null && instituteId.isNotEmpty)
@@ -210,7 +232,11 @@ class SubscriptionApiClient {
     return null;
   }
 
-  Future<Map<String, dynamic>> createOrder(String instituteId, String planId, {bool isAnnual = false}) async {
+  Future<Map<String, dynamic>> createOrder(
+    String instituteId,
+    String planId, {
+    bool isAnnual = false,
+  }) async {
     try {
       final uri = Uri.parse('$_baseUrl/subscription/create-order');
       final res = await _sendAuthenticated(
@@ -236,7 +262,10 @@ class SubscriptionApiClient {
           return {
             'success': false,
             'configured': false,
-            'error': {'message': 'Subscription server returned error status (${res.statusCode})'},
+            'error': {
+              'message':
+                  'Subscription server returned error status (${res.statusCode})',
+            },
           };
         }
       }
@@ -253,7 +282,9 @@ class SubscriptionApiClient {
         '$_baseUrl/backup/quota?instituteId=${Uri.encodeComponent(instituteId)}',
       );
       final res = await _sendAuthenticated(
-        (headers) => _client.get(uri, headers: headers).timeout(const Duration(seconds: 15)),
+        (headers) => _client
+            .get(uri, headers: headers)
+            .timeout(const Duration(seconds: 15)),
       );
       if (res.statusCode == 200) {
         return jsonDecode(res.body) as Map<String, dynamic>;
@@ -288,7 +319,9 @@ class SubscriptionApiClient {
       body['httpStatus'] = res.statusCode;
       return body;
     } catch (e) {
-      AppLogger.warning('SubscriptionApiClient.authorizeBackupOperation failed: $e');
+      AppLogger.warning(
+        'SubscriptionApiClient.authorizeBackupOperation failed: $e',
+      );
       return _formatError(e);
     }
   }
@@ -330,7 +363,10 @@ class SubscriptionApiClient {
           return {
             'success': false,
             'configured': false,
-            'error': {'message': 'Payment verification failed with status code ${res.statusCode}'},
+            'error': {
+              'message':
+                  'Payment verification failed with status code ${res.statusCode}',
+            },
           };
         }
       }
@@ -353,18 +389,18 @@ class SubscriptionApiClient {
             .post(
               uri,
               headers: headers,
-              body: jsonEncode({
-                'email': email.trim(),
-                'purpose': purpose,
-              }),
+              body: jsonEncode({'email': email.trim(), 'purpose': purpose}),
             )
             .timeout(const Duration(seconds: 15)),
       );
 
       final decoded = jsonDecode(res.body) as Map<String, dynamic>;
       if (res.statusCode == 429) {
-        final retryAfter = int.tryParse(res.headers['retry-after'] ?? '') ??
-            (decoded['error'] is Map ? (decoded['error']['retryAfter'] as int?) : null);
+        final retryAfter =
+            int.tryParse(res.headers['retry-after'] ?? '') ??
+            (decoded['error'] is Map
+                ? (decoded['error']['retryAfter'] as int?)
+                : null);
         return {
           ...decoded,
           'success': false,

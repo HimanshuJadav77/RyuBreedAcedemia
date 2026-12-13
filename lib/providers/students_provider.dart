@@ -4,6 +4,10 @@ import '../repositories/student_repository.dart';
 import '../state/app_state.dart';
 
 class StudentsNotifier extends AsyncNotifier<List<StudentModel>> {
+  void setInjectedSubscription(SubscriptionModel? sub) {
+    // Kept for backward-compatible test injection; StudentRepository enforces quota.
+  }
+
   @override
   Future<List<StudentModel>> build() async {
     final dbService = SQLiteService();
@@ -36,35 +40,19 @@ class StudentsNotifier extends AsyncNotifier<List<StudentModel>> {
   }
 
   Future<void> addStudent(StudentModel student) async {
+    // Persist to SQLite FIRST, then update Riverpod state
+    final repo = StudentRepository();
+    await repo.insert(student);
     final current = state.valueOrNull ?? [];
     state = AsyncValue.data([student, ...current]);
-    await SQLiteService().insert('Students', {
-      'id': student.id,
-      'studentId': student.studentId,
-      'name': student.name,
-      'batch': student.batch,
-      'rollNo': student.rollNo,
-      'phone': student.phone,
-      'parentName': student.parentName,
-      'parentPhone': student.parentPhone,
-      'attendancePct': student.attendancePct,
-      'feeDue': student.feeDue,
-      'feePaid': student.feePaid,
-      'status': student.status,
-      'admissionDate': student.admissionDate.millisecondsSinceEpoch,
-      'attendanceToday': student.attendanceToday,
-      'avatarUrl': student.avatarUrl,
-      'recentRank': student.recentRank,
-      'syncStatus': 0,
-      'lastModified': DateTime.now().millisecondsSinceEpoch,
-    });
   }
 
   Future<void> addStudents(List<StudentModel> newStudents) async {
     if (newStudents.isEmpty) return;
+    // Persist to SQLite FIRST via repository (handles quota + transaction)
+    await StudentRepository().admitMultipleStudents(newStudents);
     final current = state.valueOrNull ?? [];
     state = AsyncValue.data([...newStudents, ...current]);
-    await StudentRepository().admitMultipleStudents(newStudents);
   }
 
   Future<void> updateStudent(String studentId, Map<String, dynamic> updates) async {

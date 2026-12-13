@@ -8,6 +8,15 @@ class StudentRepository implements BaseRepository<StudentModel> {
   @override
   final SQLiteService dbService = SQLiteService();
 
+  // Optional injected subscription for testing; defaults to SubscriptionService.instance.current
+  SubscriptionModel? _injectedSubscription;
+  
+  void setInjectedSubscription(SubscriptionModel? sub) {
+    _injectedSubscription = sub;
+  }
+  
+  SubscriptionModel get _subscription => _injectedSubscription ?? SubscriptionService.instance.current;
+
   @override
   String get tableName => 'Students';
 
@@ -28,7 +37,7 @@ class StudentRepository implements BaseRepository<StudentModel> {
   }
 
   Future<void> _enforceStudentQuota({int addCount = 1}) async {
-    final sub = SubscriptionService.instance.current;
+    final sub = _subscription;
     if (sub.instituteId.isEmpty) return;
     final existing = await dbService.queryAll(tableName);
     sub.assertCanAddStudents(existing.length, addCount: addCount);

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:responsive_framework/responsive_framework.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:ryubreedacedemia/app/navigation/app_shell.dart';
 import 'package:ryubreedacedemia/app/navigation/floating_bottom_nav_bar.dart';
@@ -69,6 +70,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfiNoIsolate;
+  SharedPreferences.setMockInitialValues({});
 
   group('SQLite Direct Counts & Auto Background Sync Signals', () {
     late Database db;

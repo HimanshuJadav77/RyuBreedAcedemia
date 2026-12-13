@@ -50,8 +50,12 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
     final user = FirebaseAuth.instance.currentUser;
     final email =
         (user?.email ?? widget.state.instituteEmail).trim();
-    final isEmailVerified = user?.emailVerified ?? false;
-    final purpose = isEmailVerified ? 'login_verification' : 'email_verification';
+    
+    // Separate Firebase email verification from login re-verification/2FA
+    // Only use 'email_verification' purpose for initial email verification
+    // For login re-verification, we verify Firebase emailVerified first
+    final isFirebaseEmailVerified = user?.emailVerified ?? false;
+    final purpose = isFirebaseEmailVerified ? 'login_verification' : 'email_verification';
 
     if (email.isEmpty || _isSendingOtp) return;
 
@@ -102,8 +106,8 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
     final email =
         (user?.email ?? widget.state.instituteEmail).trim();
     final otp = _otpController.text.trim();
-    final isEmailVerified = user?.emailVerified ?? false;
-    final purpose = isEmailVerified ? 'login_verification' : 'email_verification';
+    final isFirebaseEmailVerified = user?.emailVerified ?? false;
+    final purpose = isFirebaseEmailVerified ? 'login_verification' : 'email_verification';
 
     if (email.isEmpty || _isVerifyingOtp) return;
     if (!RegExp(r'^\d{6}$').hasMatch(otp)) {
@@ -126,10 +130,23 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
       );
       if (!mounted) return;
       if (res['success'] == true) {
-        try {
-          await FirebaseAuth.instance.currentUser?.getIdToken(true);
-          await FirebaseAuth.instance.currentUser?.reload();
-        } catch (_) {}
+        // Verify Firebase emailVerified reload before continuing verified-email flow
+        if (isFirebaseEmailVerified) {
+          try {
+            await FirebaseAuth.instance.currentUser?.getIdToken(true);
+            await FirebaseAuth.instance.currentUser?.reload();
+            // Re-check emailVerified after reload
+            final reloadedUser = FirebaseAuth.instance.currentUser;
+            if (reloadedUser != null && !reloadedUser.emailVerified) {
+              if (mounted) {
+                setState(() {
+                  _statusMessage = 'Email not verified. Please verify your email first.';
+                });
+              }
+              return;
+            }
+          } catch (_) {}
+        }
         if (!mounted) return;
         // Mark 2FA as verified and notify listeners
         widget.state.markTwoFactorVerified();

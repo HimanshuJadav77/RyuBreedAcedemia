@@ -7,6 +7,7 @@ import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
+import '../../../core/validation/validators.dart';
 
 /// Clean Material 3 Modal Bottom Sheet for Adding and Editing Staff Members.
 /// Google Classroom simplicity: Clear inputs, role dropdown, batch chips, plan limit checks.
@@ -209,15 +210,11 @@ class _StaffFormSheetState extends ConsumerState<StaffFormSheet> {
                   hintText: 'e.g., Dr. Rajesh Sharma',
                   prefixIcon: Icon(Icons.person_outline, size: 20),
                 ),
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) {
-                    return 'Staff name is required';
-                  }
-                  if (val.trim().length < 2) {
-                    return 'Must be at least 2 characters';
-                  }
-                  return null;
-                },
+                validator: (val) => Validators.personName(
+                  val,
+                  isRequired: true,
+                  fieldName: 'Staff name',
+                ),
               ),
               const SizedBox(height: 14),
 
@@ -249,15 +246,11 @@ class _StaffFormSheetState extends ConsumerState<StaffFormSheet> {
                   hintText: 'e.g., 9876543210',
                   prefixIcon: Icon(Icons.phone_outlined, size: 20),
                 ),
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) {
-                    return 'Phone number is required';
-                  }
-                  if (val.trim().length < 10) {
-                    return 'Enter a valid 10-digit number';
-                  }
-                  return null;
-                },
+                validator: (val) => Validators.phone(
+                  val,
+                  isRequired: true,
+                  fieldName: 'phone number',
+                ),
               ),
               const SizedBox(height: 14),
 
@@ -270,15 +263,7 @@ class _StaffFormSheetState extends ConsumerState<StaffFormSheet> {
                   hintText: 'e.g., rajesh@academia.com',
                   prefixIcon: Icon(Icons.email_outlined, size: 20),
                 ),
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) {
-                    return 'Email is required';
-                  }
-                  if (!val.contains('@') || !val.contains('.')) {
-                    return 'Enter a valid email address';
-                  }
-                  return null;
-                },
+                validator: (val) => Validators.email(val, isRequired: true),
               ),
               const SizedBox(height: 16),
 

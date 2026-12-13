@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart' show Firebase;
 import 'package:flutter/material.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
+import '../../../core/validation/validators.dart';
 import '../../../services/firebase_service.dart';
 import '../../../state/app_state.dart';
 
@@ -50,9 +51,10 @@ Future<void> showEditInstituteProfileDialog(
                     labelText: 'Institute Name *',
                     prefixIcon: Icon(Icons.school_outlined),
                   ),
-                  validator: (val) => val == null || val.trim().isEmpty
-                      ? 'Please enter institute name'
-                      : null,
+                  validator: (val) => Validators.required(
+                    val,
+                    fieldName: 'Institute name',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
@@ -61,9 +63,7 @@ Future<void> showEditInstituteProfileDialog(
                     labelText: 'Institute Email *',
                     prefixIcon: Icon(Icons.email_outlined),
                   ),
-                  validator: (val) => val == null || val.trim().isEmpty
-                      ? 'Please enter email'
-                      : null,
+                  validator: (val) => Validators.email(val, isRequired: true),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
@@ -72,6 +72,11 @@ Future<void> showEditInstituteProfileDialog(
                   decoration: const InputDecoration(
                     labelText: 'Contact Phone (Optional)',
                     prefixIcon: Icon(Icons.phone_outlined),
+                  ),
+                  validator: (val) => Validators.phone(
+                    val,
+                    isRequired: false,
+                    fieldName: 'contact phone',
                   ),
                 ),
               ],

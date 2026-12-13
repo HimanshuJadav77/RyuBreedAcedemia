@@ -39,7 +39,7 @@ class HomeworksNotifier extends AsyncNotifier<List<HomeworkModel>> {
       'submitted': hw.submitted,
       'total': hw.total,
       'isCompleted': hw.isCompleted ? 1 : 0,
-      'attachments': hw.attachments.join(','),
+      'attachments': jsonEncode(hw.attachments),
       'syncStatus': 0,
       'lastModified': DateTime.now().millisecondsSinceEpoch,
     });
@@ -60,7 +60,7 @@ class HomeworksNotifier extends AsyncNotifier<List<HomeworkModel>> {
       'submitted': hw.submitted,
       'total': hw.total,
       'isCompleted': hw.isCompleted ? 1 : 0,
-      'attachments': hw.attachments.join(','),
+      'attachments': jsonEncode(hw.attachments),
       'syncStatus': 0,
       'lastModified': DateTime.now().millisecondsSinceEpoch,
     }, 'id', hw.id);
@@ -416,7 +416,7 @@ class ChaptersNotifier extends AsyncNotifier<List<ChapterModel>> {
       subject: e['subject'] ?? '',
       name: e['name'] ?? '',
       description: e['description'] ?? '',
-      order: e['orderIndex'] ?? 0,
+      orderIndex: e['orderIndex'] ?? 0,
       topics: (e['topics'] != null && (e['topics'] as String).isNotEmpty)
           ? List<String>.from(jsonDecode(e['topics'] as String))
           : [],
@@ -439,7 +439,7 @@ class ChaptersNotifier extends AsyncNotifier<List<ChapterModel>> {
       'subject': chapter.subject,
       'name': chapter.name,
       'description': chapter.description,
-      'orderIndex': chapter.order,
+      'orderIndex': chapter.orderIndex,
       'topics': jsonEncode(chapter.topics),
       'isCompleted': chapter.isCompleted ? 1 : 0,
       'completedAt': chapter.completedAt?.millisecondsSinceEpoch,
@@ -460,7 +460,7 @@ class ChaptersNotifier extends AsyncNotifier<List<ChapterModel>> {
       'subject': chapter.subject,
       'name': chapter.name,
       'description': chapter.description,
-      'orderIndex': chapter.order,
+      'orderIndex': chapter.orderIndex,
       'topics': jsonEncode(chapter.topics),
       'isCompleted': chapter.isCompleted ? 1 : 0,
       'completedAt': chapter.completedAt?.millisecondsSinceEpoch,

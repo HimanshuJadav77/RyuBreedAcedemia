@@ -9,6 +9,7 @@ import '../../../core/subscription/subscription_feature_guard.dart';
 import '../../../core/subscription/subscription_model.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
+import '../../../core/validation/validators.dart';
 import '../../../services/pdf_service.dart';
 
 /// Clean Material 3 Modal Bottom Sheet for Collecting Student Fee Payments.
@@ -483,12 +484,11 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
                   prefixIcon: const Icon(Icons.currency_rupee, size: 20),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) return 'Enter amount paid';
-                  final num = double.tryParse(val.trim());
-                  if (num == null || num <= 0) return 'Enter a valid positive amount';
-                  return null;
-                },
+                validator: (val) => Validators.positiveAmount(
+                  val,
+                  isRequired: true,
+                  fieldName: 'Amount paid',
+                ),
               ),
               const SizedBox(height: 14),
 

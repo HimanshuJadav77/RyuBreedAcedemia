@@ -126,55 +126,125 @@ class SubscriptionFeatureGuard extends ConsumerWidget {
             ? 'Your subscription or trial has ended. Renew your plan to continue using $targetLabel.'
             : '$targetLabel is not enabled on your current plan. Upgrade or subscribe to unlock access.');
 
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: (sub.isExpired || isClockWarning ? AppColors.error : AppColors.accent)
-                    .withValues(alpha: 0.12),
-                shape: BoxShape.circle,
+    // Wrap in SingleChildScrollView for accessibility and small screens
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: (sub.isExpired || isClockWarning ? AppColors.error : AppColors.accent)
+                      .withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  sub.isExpired || isClockWarning ? Icons.lock_clock_outlined : Icons.lock_outline,
+                  size: 32,
+                  color: sub.isExpired || isClockWarning ? AppColors.error : AppColors.accent,
+                ),
               ),
-              child: Icon(
-                sub.isExpired || isClockWarning ? Icons.lock_clock_outlined : Icons.lock_outline,
-                size: 32,
-                color: sub.isExpired || isClockWarning ? AppColors.error : AppColors.accent,
+              const SizedBox(height: 16),
+              Text(
+                '$targetLabel Locked',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              '$targetLabel Locked',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
+              const SizedBox(height: 8),
+              Text(
+                subtitle,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: textSecondary,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                color: textSecondary,
+              const SizedBox(height: 16),
+              _UpgradeButton(
+                isExpired: sub.isExpired,
+                onPressed: () {
+                  if (screen != null) {
+                    SubscriptionGuardModal.showForScreen(context, screen!);
+                  } else if (feature != null) {
+                    SubscriptionGuardModal.show(context, feature!);
+                  }
+                },
               ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton.tonal(
-              onPressed: () {
-                if (screen != null) {
-                  SubscriptionGuardModal.showForScreen(context, screen!);
-                } else if (feature != null) {
-                  SubscriptionGuardModal.show(context, feature!);
-                }
-              },
-              child: Text(sub.isExpired ? 'Renew Plan' : 'View Subscription Plans'),
-            ),
-          ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Upgrade button with loading state, tooltip, and semantics label
+class _UpgradeButton extends ConsumerStatefulWidget {
+  final bool isExpired;
+  final VoidCallback onPressed;
+
+  const _UpgradeButton({
+    required this.isExpired,
+    required this.onPressed,
+  });
+
+  @override
+  ConsumerState<_UpgradeButton> createState() => _UpgradeButtonState();
+}
+
+class _UpgradeButtonState extends ConsumerState<_UpgradeButton> {
+  bool _isLoading = false;
+
+  Future<void> _handlePress() async {
+    setState(() => _isLoading = true);
+    try {
+      widget.onPressed();
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final buttonText = widget.isExpired ? 'Renew Plan' : 'View Subscription Plans';
+    final semanticsLabel = widget.isExpired
+        ? 'Renew your subscription plan to unlock all features'
+        : 'View available subscription plans to upgrade';
+
+    return Tooltip(
+      message: semanticsLabel,
+      child: Semantics(
+        button: true,
+        label: semanticsLabel,
+        child: FilledButton.tonal(
+          onPressed: _isLoading ? null : _handlePress,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(double.infinity, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          ),
+          child: _isLoading
+              ? SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                  ),
+                )
+              : Text(
+                  buttonText,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                ),
         ),
       ),
     );
@@ -227,16 +297,25 @@ class _ReadOnlyEntitlementBanner extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            TextButton(
-              onPressed: onUpgrade,
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                foregroundColor: fgColor,
-              ),
-              child: Text(
-                isExpired ? 'Renew' : 'Upgrade',
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+            Tooltip(
+              message: isExpired ? 'Renew subscription' : 'Upgrade to unlock editing',
+              child: Semantics(
+                button: true,
+                label: isExpired
+                    ? 'Renew your subscription to unlock all features'
+                    : 'Upgrade to unlock editing access',
+                child: TextButton(
+                  onPressed: onUpgrade,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                    foregroundColor: fgColor,
+                  ),
+                  child: Text(
+                    isExpired ? 'Renew' : 'Upgrade',
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
               ),
             ),
           ],

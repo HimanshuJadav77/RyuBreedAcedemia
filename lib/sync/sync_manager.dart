@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -78,7 +79,6 @@ class SyncManager {
   SQLiteService? _customDb;
   FirebaseFirestore? _customFirestore;
   bool _bypassAuthForTesting = false;
-  bool _enforceQuotaInTesting = false;
 
   SQLiteService get _dbService => _customDb ?? SQLiteService();
   FirebaseFirestore get _firestore =>
@@ -94,7 +94,6 @@ class SyncManager {
     _customFirestore = firestore;
     _customDb = dbService;
     _bypassAuthForTesting = bypassAuthForTesting;
-    _enforceQuotaInTesting = enforceQuotaInTesting;
   }
 
   static const List<String> _syncedSettingsKeys = [
@@ -102,6 +101,54 @@ class SyncManager {
     'institute_timetable',
     'institute_holidays',
   ];
+
+  /// JSON fields that need encoding/decoding between Dart objects and SQLite TEXT storage.
+  static const Map<String, List<String>> _jsonFieldsByTable = {
+    'Homework': ['attachments'],
+    'Notices': ['attachments', 'readBy'],
+    'HomeworkSubmissions': ['attachmentPaths'],
+    'StudyMaterials': ['attachmentPaths'],
+    'Chapters': ['topics'],
+    'Notifications': ['readBy'],
+  };
+
+  /// Encodes JSON array/map fields to TEXT for SQLite storage when pushing to Firestore.
+  Map<String, dynamic> _encodeJsonFieldsForRemote(String table, Map<String, dynamic> data) {
+    final jsonFields = _jsonFieldsByTable[table];
+    if (jsonFields == null) return data;
+    final result = Map<String, dynamic>.from(data);
+    for (final field in jsonFields) {
+      if (result[field] != null) {
+        if (result[field] is List || result[field] is Map) {
+          result[field] = jsonEncode(result[field]);
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Decodes TEXT JSON fields from SQLite to Dart List/Map when pulling from Firestore.
+  Map<String, dynamic> _decodeJsonFieldsFromRemote(String table, Map<String, dynamic> data) {
+    final jsonFields = _jsonFieldsByTable[table];
+    if (jsonFields == null) return data;
+    final result = Map<String, dynamic>.from(data);
+    for (final field in jsonFields) {
+      if (result[field] is String) {
+        final str = result[field] as String;
+        if (str.trim().isNotEmpty) {
+          try {
+            result[field] = jsonDecode(str);
+          } catch (_) {
+            // Leave as string if not valid JSON
+          }
+        } else {
+          // Empty string -> empty list/map based on field name
+          result[field] = field.contains('readBy') ? <String, dynamic>{} : <String>[];
+        }
+      }
+    }
+    return result;
+  }
 
   Future<bool> _hasDirtySettings(String instituteId) async {
     for (final baseKey in _syncedSettingsKeys) {
@@ -147,6 +194,11 @@ class SyncManager {
         );
       }
     }
+
+    // Also push Timetable and Holidays as subcollections (timetables/{id}, holidays/{id})
+    // for new installations while keeping Settings for backward compatibility.
+    await _pushTimetableSubcollection(instituteId);
+    await _pushHolidaysSubcollection(instituteId);
   }
 
   Future<void> _pullSyncedSettings(String instituteId) async {
@@ -186,6 +238,244 @@ class SyncManager {
           'Notice pulling setting $baseKey for $instituteId: $e',
         );
       }
+    }
+
+    // Also pull Timetable and Holidays from subcollections (timetables/{id}, holidays/{id})
+    // with fallback to Settings for backward compatibility.
+    await _pullTimetableSubcollection(instituteId);
+    await _pullHolidaysSubcollection(instituteId);
+  }
+
+  /// Pushes local Timetable to Firestore subcollection timetables/{id}
+  Future<void> _pushTimetableSubcollection(String instituteId) async {
+    try {
+      final dirty = await _dbService.getSetting('institute_timetable_dirty_$instituteId');
+      if (dirty != '1') return;
+      
+      final scopedKey = 'institute_timetable_$instituteId';
+      final val = await _dbService.getSetting(scopedKey) ?? await _dbService.getSetting('institute_timetable');
+      if (val == null) return;
+      
+      final tsStr = await _dbService.getSetting('institute_timetable_${instituteId}_lastModified');
+      final localTs = int.tryParse(tsStr ?? '') ?? DateTime.now().millisecondsSinceEpoch;
+      
+      // Parse the timetable JSON to push individual entries
+      Map<String, dynamic> timetableData;
+      try {
+        timetableData = jsonDecode(val) as Map<String, dynamic>;
+      } catch (_) {
+        return;
+      }
+      
+      // Push each timetable entry as a document in timetables subcollection
+      final batch = _firestore.batch();
+      for (final entry in timetableData.entries) {
+        final docRef = _firestore
+            .collection('institutes')
+            .doc(instituteId)
+            .collection('timetables')
+            .doc(entry.key);
+        batch.set(docRef, {
+          'id': entry.key,
+          'data': entry.value,
+          'lastModified': localTs,
+          'instituteId': instituteId,
+        }, SetOptions(merge: true));
+      }
+      await batch.commit();
+      
+      // Also keep Settings for backward compatibility
+      await _firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('settings')
+          .doc('institute_timetable')
+          .set({
+            'value': val,
+            'lastModified': localTs,
+            'instituteId': instituteId,
+          }, SetOptions(merge: true));
+      
+      await _dbService.setSetting('institute_timetable_dirty_$instituteId', '0');
+    } catch (e) {
+      AppLogger.warning('Notice pushing timetable subcollection for $instituteId: $e');
+    }
+  }
+
+  /// Pulls Timetable from Firestore subcollection timetables/{id} with fallback to Settings
+  Future<void> _pullTimetableSubcollection(String instituteId) async {
+    try {
+      // Try subcollection first (new format)
+      final querySnapshot = await _firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('timetables')
+          .get();
+      
+      Map<String, dynamic> mergedTimetable = {};
+      int latestTs = 0;
+      
+      if (querySnapshot.docs.isNotEmpty) {
+        for (final doc in querySnapshot.docs) {
+          final data = doc.data();
+          if (data['data'] != null) {
+            mergedTimetable[doc.id] = data['data'];
+          }
+          final ts = (data['lastModified'] as num?)?.toInt() ?? 0;
+          if (ts > latestTs) latestTs = ts;
+        }
+      } else {
+        // Fallback to Settings (legacy format)
+        final doc = await _firestore
+            .collection('institutes')
+            .doc(instituteId)
+            .collection('settings')
+            .doc('institute_timetable')
+            .get();
+        if (doc.exists && doc.data()?['value'] != null) {
+          final remoteVal = doc.data()!['value'].toString();
+          try {
+            mergedTimetable = jsonDecode(remoteVal) as Map<String, dynamic>;
+          } catch (_) {}
+          final rawTs = doc.data()!['lastModified'] ?? doc.data()!['lastUpdated'];
+          latestTs = rawTs is Timestamp
+              ? rawTs.millisecondsSinceEpoch
+              : (rawTs is num ? rawTs.toInt() : 0);
+        }
+      }
+      
+      if (mergedTimetable.isNotEmpty) {
+        final isDirty = (await _dbService.getSetting('institute_timetable_dirty_$instituteId')) == '1';
+        final localTsStr = await _dbService.getSetting('institute_timetable_${instituteId}_lastModified');
+        final localTs = int.tryParse(localTsStr ?? '0') ?? 0;
+        
+        if (!isDirty || latestTs > localTs) {
+          await _dbService.setSetting('institute_timetable_$instituteId', jsonEncode(mergedTimetable));
+          await _dbService.setSetting('institute_timetable_${instituteId}_lastModified', latestTs.toString());
+          await _dbService.setSetting('institute_timetable_dirty_$instituteId', '0');
+        }
+      }
+    } catch (e) {
+      AppLogger.warning('Notice pulling timetable subcollection for $instituteId: $e');
+    }
+  }
+
+  /// Pushes local Holidays to Firestore subcollection holidays/{id}
+  Future<void> _pushHolidaysSubcollection(String instituteId) async {
+    try {
+      final dirty = await _dbService.getSetting('institute_holidays_dirty_$instituteId');
+      if (dirty != '1') return;
+      
+      final scopedKey = 'institute_holidays_$instituteId';
+      final val = await _dbService.getSetting(scopedKey) ?? await _dbService.getSetting('institute_holidays');
+      if (val == null) return;
+      
+      final tsStr = await _dbService.getSetting('institute_holidays_${instituteId}_lastModified');
+      final localTs = int.tryParse(tsStr ?? '') ?? DateTime.now().millisecondsSinceEpoch;
+      
+      // Parse the holidays JSON to push individual entries
+      List<dynamic> holidaysList;
+      try {
+        holidaysList = jsonDecode(val) as List<dynamic>;
+      } catch (_) {
+        return;
+      }
+      
+      // Push each holiday as a document in holidays subcollection
+      final batch = _firestore.batch();
+      for (final holiday in holidaysList) {
+        if (holiday is Map) {
+          final holidayMap = Map<String, dynamic>.from(holiday);
+          final holidayId = holidayMap['id']?.toString() ?? 'holiday_${DateTime.now().millisecondsSinceEpoch}';
+          final docRef = _firestore
+              .collection('institutes')
+              .doc(instituteId)
+              .collection('holidays')
+              .doc(holidayId);
+          batch.set(docRef, {
+            ...holidayMap,
+            'id': holidayId,
+            'lastModified': localTs,
+            'instituteId': instituteId,
+          }, SetOptions(merge: true));
+        }
+      }
+      await batch.commit();
+      
+      // Also keep Settings for backward compatibility
+      await _firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('settings')
+          .doc('institute_holidays')
+          .set({
+            'value': val,
+            'lastModified': localTs,
+            'instituteId': instituteId,
+          }, SetOptions(merge: true));
+      
+      await _dbService.setSetting('institute_holidays_dirty_$instituteId', '0');
+    } catch (e) {
+      AppLogger.warning('Notice pushing holidays subcollection for $instituteId: $e');
+    }
+  }
+
+  /// Pulls Holidays from Firestore subcollection holidays/{id} with fallback to Settings
+  Future<void> _pullHolidaysSubcollection(String instituteId) async {
+    try {
+      // Try subcollection first (new format)
+      final querySnapshot = await _firestore
+          .collection('institutes')
+          .doc(instituteId)
+          .collection('holidays')
+          .get();
+      
+      List<dynamic> mergedHolidays = [];
+      int latestTs = 0;
+      
+      if (querySnapshot.docs.isNotEmpty) {
+        for (final doc in querySnapshot.docs) {
+          final data = doc.data();
+          final holidayData = Map<String, dynamic>.from(data);
+          holidayData.remove('lastModified');
+          holidayData.remove('instituteId');
+          mergedHolidays.add(holidayData);
+          final ts = (data['lastModified'] as num?)?.toInt() ?? 0;
+          if (ts > latestTs) latestTs = ts;
+        }
+      } else {
+        // Fallback to Settings (legacy format)
+        final doc = await _firestore
+            .collection('institutes')
+            .doc(instituteId)
+            .collection('settings')
+            .doc('institute_holidays')
+            .get();
+        if (doc.exists && doc.data()?['value'] != null) {
+          final remoteVal = doc.data()!['value'].toString();
+          try {
+            mergedHolidays = jsonDecode(remoteVal) as List<dynamic>;
+          } catch (_) {}
+          final rawTs = doc.data()!['lastModified'] ?? doc.data()!['lastUpdated'];
+          latestTs = rawTs is Timestamp
+              ? rawTs.millisecondsSinceEpoch
+              : (rawTs is num ? rawTs.toInt() : 0);
+        }
+      }
+      
+      if (mergedHolidays.isNotEmpty) {
+        final isDirty = (await _dbService.getSetting('institute_holidays_dirty_$instituteId')) == '1';
+        final localTsStr = await _dbService.getSetting('institute_holidays_${instituteId}_lastModified');
+        final localTs = int.tryParse(localTsStr ?? '0') ?? 0;
+        
+        if (!isDirty || latestTs > localTs) {
+          await _dbService.setSetting('institute_holidays_$instituteId', jsonEncode(mergedHolidays));
+          await _dbService.setSetting('institute_holidays_${instituteId}_lastModified', latestTs.toString());
+          await _dbService.setSetting('institute_holidays_dirty_$instituteId', '0');
+        }
+      }
+    } catch (e) {
+      AppLogger.warning('Notice pulling holidays subcollection for $instituteId: $e');
     }
   }
 
@@ -331,23 +621,6 @@ class SyncManager {
       );
     }
 
-    // Authoritative plan-based daily backup/restore limit enforcement
-    if (!_bypassAuthForTesting || _enforceQuotaInTesting) {
-      final opId = 'backup_${instituteId}_${DateTime.now().toUtc().millisecondsSinceEpoch}';
-      final authRes = await SubscriptionService.instance.authorizeBackupOrRestore(
-        instituteId: instituteId,
-        operation: 'backup',
-        requestId: opId,
-      );
-      if (!authRes.authorized) {
-        return SyncResult(
-          status: authRes.isNetworkError ? SyncStatus.offline : SyncStatus.error,
-          message: authRes.message,
-          isQuotaExceeded: authRes.isLimitReached,
-        );
-      }
-    }
-
     _isSyncing = true;
     AppLogger.info('Starting bidirectional sync for institute: $instituteId');
     await _dbService.ensureInstituteExists(instituteId);
@@ -359,7 +632,6 @@ class SyncManager {
     bool tombstonesSuccess = true;
     String? tombstoneError;
     final tableOutcomes = <String, TableSyncOutcome>{};
-    final syncStartTimeMs = DateTime.now().millisecondsSinceEpoch;
 
     try {
       // Pre-flight check to verify Firestore connectivity before attempting batch writes
@@ -425,7 +697,10 @@ class SyncManager {
                     row['lastModified'] ??
                     DateTime.now().millisecondsSinceEpoch;
 
-                batch.set(docRef, dataToPush, SetOptions(merge: true));
+                // Encode JSON array/map fields for Firestore (which stores arrays/maps natively)
+                final encodedData = _encodeJsonFieldsForRemote(table, dataToPush);
+
+                batch.set(docRef, encodedData, SetOptions(merge: true));
               }
 
               await batch.commit();
@@ -640,8 +915,11 @@ class SyncManager {
               data[pk] = doc.id;
               data['instituteId'] = instituteId;
 
+              // Decode JSON array/map fields from Firestore (native arrays/maps) for SQLite TEXT storage
+              final decodedData = _decodeJsonFieldsFromRemote(table, data);
+
               // Insert or update safely with timestamp conflict resolution
-              await _dbService.insertOrUpdateFromRemote(table, data, pk);
+              await _dbService.insertOrUpdateFromRemote(table, decodedData, pk);
               pulledCount++;
               tablePulled++;
             } catch (docErr) {
@@ -685,13 +963,14 @@ class SyncManager {
         // Advance checkpoint ONLY when all operations have completed successfully
         final now = DateTime.now();
         final today = DateFormat('yyyy-MM-dd').format(now);
+        final syncEndTimeMs = now.millisecondsSinceEpoch;
         await _dbService.setSetting(
           'last_successful_sync_date_$instituteId',
           today,
         );
         await _dbService.setSetting(
           'last_sync_timestamp_$instituteId',
-          syncStartTimeMs.toString(),
+          syncEndTimeMs.toString(),
         );
         await _logSync(
           true,
@@ -829,23 +1108,6 @@ class SyncManager {
       }
     }
 
-    // Authoritative plan-based daily backup/restore limit enforcement
-    if (!_bypassAuthForTesting || _enforceQuotaInTesting) {
-      final opId = 'restore_${instituteId}_${DateTime.now().toUtc().millisecondsSinceEpoch}';
-      final authRes = await SubscriptionService.instance.authorizeBackupOrRestore(
-        instituteId: instituteId,
-        operation: 'restore',
-        requestId: opId,
-      );
-      if (!authRes.authorized) {
-        return SyncResult(
-          status: authRes.isNetworkError ? SyncStatus.offline : SyncStatus.error,
-          message: authRes.message,
-          isQuotaExceeded: authRes.isLimitReached,
-        );
-      }
-    }
-
     _isSyncing = true;
     AppLogger.info(
       'Fetching all existing data from cloud for institute: $instituteId',
@@ -856,7 +1118,6 @@ class SyncManager {
     final collectionOutcomes = <String, TableSyncOutcome>{};
     final failedCollections = <String>[];
     final remoteDeletedKeys = <String>{};
-    final restoreStartTimeMs = DateTime.now().millisecondsSinceEpoch;
 
     try {
       // Pre-flight check to verify Firestore connectivity
@@ -924,7 +1185,11 @@ class SyncManager {
 
               data[pk] = doc.id;
               data['instituteId'] = instituteId;
-              await _dbService.insertOrUpdateFromRemote(table, data, pk);
+
+              // Decode JSON array/map fields from Firestore (native arrays/maps) for SQLite TEXT storage
+              final decodedData = _decodeJsonFieldsFromRemote(table, data);
+
+              await _dbService.insertOrUpdateFromRemote(table, decodedData, pk);
               pulledCount++;
               colPulled++;
             } catch (docErr) {
@@ -1016,13 +1281,14 @@ class SyncManager {
       // ONLY advance checkpoints when ALL 13 collections succeeded
       final now = DateTime.now();
       final today = DateFormat('yyyy-MM-dd').format(now);
+      final restoreEndTimeMs = now.millisecondsSinceEpoch;
       await _dbService.setSetting(
         'last_successful_sync_date_$instituteId',
         today,
       );
       await _dbService.setSetting(
         'last_sync_timestamp_$instituteId',
-        restoreStartTimeMs.toString(),
+        restoreEndTimeMs.toString(),
       );
       await _logSync(
         true,

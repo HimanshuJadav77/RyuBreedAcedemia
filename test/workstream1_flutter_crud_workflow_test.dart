@@ -482,7 +482,7 @@ void main() {
         subject: 'Physics',
         name: 'Kinematics and Motion',
         description: 'Study of objects in motion',
-        order: 1,
+        orderIndex: 1,
         topics: ['Velocity', 'Acceleration', 'Free Fall'],
         isCompleted: false,
       );
