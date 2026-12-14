@@ -12,7 +12,8 @@ import '../core/subscription/subscription_service.dart';
 import '../core/ui/app_dialogs.dart';
 import '../sync/sync_manager.dart';
 // Modular Domain Models & Subscription Exports
-export '../core/subscription/subscription_model.dart' show PlanTier, PlanTierConfig, FeatureKey, SubscriptionModel;
+export '../core/subscription/subscription_model.dart'
+    show PlanTier, PlanTierConfig, FeatureKey, SubscriptionModel;
 export '../models/portal_user_model.dart';
 export '../models/student_model.dart';
 export '../models/batch_model.dart';
@@ -58,7 +59,10 @@ class AppState extends ChangeNotifier {
     _themeMode = _themeMode == ThemeMode.dark
         ? ThemeMode.light
         : ThemeMode.dark;
-    SQLiteService().setSetting(_themeKey, _themeMode == ThemeMode.dark ? 'dark' : 'light');
+    SQLiteService().setSetting(
+      _themeKey,
+      _themeMode == ThemeMode.dark ? 'dark' : 'light',
+    );
     notifyListeners();
   }
 
@@ -67,6 +71,7 @@ class AppState extends ChangeNotifier {
   UserRole get currentRole => _currentRole;
   bool _isLoggedIn = false;
   bool get isLoggedIn => _isLoggedIn;
+  StreamSubscription<Set<String>>? _remoteDataSub;
 
   // Two-Factor Verification State
   bool _twoFactorVerified = false;
@@ -231,11 +236,18 @@ class AppState extends ChangeNotifier {
     // Best-effort 2FA sync from cloud on login/reinstall (non-blocking)
     unawaited(syncTwoFactorFromCloud(id));
     unawaited(
-      db.switchInstituteDatabase(id).then((_) async {
-        await db.ensureInstituteExists(id, name: _instituteName, email: _instituteEmail);
-      }).catchError((Object e) {
-        AppLogger.error('Institute DB initialization error for $id: $e');
-      }),
+      db
+          .switchInstituteDatabase(id)
+          .then((_) async {
+            await db.ensureInstituteExists(
+              id,
+              name: _instituteName,
+              email: _instituteEmail,
+            );
+          })
+          .catchError((Object e) {
+            AppLogger.error('Institute DB initialization error for $id: $e');
+          }),
     );
     SyncManager().startAutoSyncListener(
       id,
@@ -246,6 +258,10 @@ class AppState extends ChangeNotifier {
         }
       },
     );
+    _remoteDataSub?.cancel();
+    _remoteDataSub = SyncManager().onRemoteDataChanged.listen((_) {
+      unawaited(loadDataFromLocalSQLite());
+    });
     loadDataFromLocalSQLite();
   }
 
@@ -264,7 +280,9 @@ class AppState extends ChangeNotifier {
 
   void logout() {
     _twoFactorVerified = false;
-    SharedPreferences.getInstance().then((p) => p.remove('two_factor_verified')).catchError((_) => false);
+    SharedPreferences.getInstance()
+        .then((p) => p.remove('two_factor_verified'))
+        .catchError((_) => false);
     _isLoggedIn = false;
     _instituteId = '';
     _instituteName = 'RyuBreed Institute';
@@ -285,6 +303,8 @@ class AppState extends ChangeNotifier {
     _pickedStudent = 'Tap to Pick!';
     _generatedGroups.clear();
     DataCipher.configureInstituteKey(null);
+    _remoteDataSub?.cancel();
+    _remoteDataSub = null;
     SyncManager().stopAutoSyncListener();
     unawaited(SQLiteService().closeDatabase());
     SQLiteService().activeInstituteId = null;
@@ -314,7 +334,9 @@ class AppState extends ChangeNotifier {
     final now = DateTime.now();
     if (_deleteStudentLastAttempt != null) {
       final elapsed = now.difference(_deleteStudentLastAttempt!);
-      final backoff = _baseBackoff * (1 << _deleteStudentFailedAttempts.clamp(0, _maxDeleteAttempts));
+      final backoff =
+          _baseBackoff *
+          (1 << _deleteStudentFailedAttempts.clamp(0, _maxDeleteAttempts));
       if (elapsed < backoff) {
         final remaining = backoff - elapsed;
         if (context.mounted) {
@@ -426,8 +448,8 @@ class AppState extends ChangeNotifier {
 
   PlanTier get activePlan =>
       _currentSub.instituteId.isNotEmpty && _currentSub.isValid
-          ? _currentSub.plan
-          : _activePlan;
+      ? _currentSub.plan
+      : _activePlan;
 
   int get maxStudents => _currentSub.instituteId.isNotEmpty
       ? _currentSub.maxStudents
@@ -438,16 +460,23 @@ class AppState extends ChangeNotifier {
   int get maxStaff => _currentSub.instituteId.isNotEmpty
       ? _currentSub.maxStaff
       : _activePlan.maxStaff;
-  bool get hasMultiDeviceAccess => _currentSub.canAccess(FeatureKey.multiDevice);
-  bool get hasAdvancedReports => _currentSub.canAccess(FeatureKey.advancedPdfReports);
+  bool get hasMultiDeviceAccess =>
+      _currentSub.canAccess(FeatureKey.multiDevice);
+  bool get hasAdvancedReports =>
+      _currentSub.canAccess(FeatureKey.advancedPdfReports);
   bool get hasParentPortal => _currentSub.isValid;
-  bool get hasScheduling => _currentSub.screenAccess(AppScreenKey.scheduling).canView;
+  bool get hasScheduling =>
+      _currentSub.screenAccess(AppScreenKey.scheduling).canView;
   bool get hasPayments => _currentSub.screenAccess(AppScreenKey.fees).isFull;
-  bool get hasNotifications => _currentSub.screenAccess(AppScreenKey.notices).canView;
+  bool get hasNotifications =>
+      _currentSub.screenAccess(AppScreenKey.notices).canView;
 
-  bool get isFreeTier => _currentSub.instituteId.isNotEmpty ? !_currentSub.isValid : _activePlan == PlanTier.free;
+  bool get isFreeTier => _currentSub.instituteId.isNotEmpty
+      ? !_currentSub.isValid
+      : _activePlan == PlanTier.free;
   bool get isCoreTier => activePlan == PlanTier.core99;
-  bool get isSmartTier => activePlan == PlanTier.smart199 || activePlan == PlanTier.smart299;
+  bool get isSmartTier =>
+      activePlan == PlanTier.smart199 || activePlan == PlanTier.smart299;
 
   bool get canAddStudent => _currentSub.instituteId.isNotEmpty
       ? _currentSub.canAddStudent(_students.length)
@@ -460,12 +489,16 @@ class AppState extends ChangeNotifier {
       : false;
 
   String get tierLimitMessage {
-    if (_currentSub.isValid && canAddStudent && canAddBatch && canAddStaff) return '';
+    if (_currentSub.isValid && canAddStudent && canAddBatch && canAddStaff) {
+      return '';
+    }
     if (!_currentSub.isValid) {
       return 'An active subscription or trial is required to create or modify records.';
     }
     final messages = <String>[];
-    if (!canAddStudent) messages.add('Students: ${_students.length}/$maxStudents');
+    if (!canAddStudent) {
+      messages.add('Students: ${_students.length}/$maxStudents');
+    }
     if (!canAddBatch) messages.add('Batches: ${_batches.length}/$maxBatches');
     if (!canAddStaff) messages.add('Staff: ${_staff.length}/$maxStaff');
     if (messages.isEmpty) return '';
@@ -535,7 +568,8 @@ class AppState extends ChangeNotifier {
     if (!hasMultiDeviceAccess) return true; // Free tier allows single device
     final deviceId = _getCurrentDeviceId();
     if (deviceId == null) return false;
-    return activeDevices.contains(deviceId) || activeDevices.length < 5; // Max 5 concurrent devices
+    return activeDevices.contains(deviceId) ||
+        activeDevices.length < 5; // Max 5 concurrent devices
   }
 
   String? _getCurrentDeviceId() {
@@ -552,7 +586,8 @@ class AppState extends ChangeNotifier {
 
   // Backward compatibility aliases
   bool get hasCoreLicense => _currentSub.isValid;
-  bool get hasSmartLicense => _currentSub.canAccess(FeatureKey.advancedPdfReports);
+  bool get hasSmartLicense =>
+      _currentSub.canAccess(FeatureKey.advancedPdfReports);
   String get freeTierLimitMessage => tierLimitMessage;
   static const int freeMaxStudents = 0;
   static const int freeMaxBatches = 0;
@@ -631,110 +666,124 @@ class AppState extends ChangeNotifier {
       final studentRows = await db.queryAll('Students');
       _students.clear();
       for (final e in studentRows) {
-        _students.add(StudentModel(
-          id: e['id'] as String? ?? '',
-          studentId: e['studentId'] as String? ?? '',
-          name: e['name'] as String? ?? '',
-          batch: e['batch'] as String? ?? '',
-          rollNo: e['rollNo'] as String? ?? '',
-          phone: e['phone'] as String? ?? '',
-          parentName: e['parentName'] as String? ?? '',
-          parentPhone: e['parentPhone'] as String? ?? '',
-          attendancePct: (e['attendancePct'] as num? ?? 0).toDouble(),
-          feeDue: (e['feeDue'] as num? ?? 0).toDouble(),
-          feePaid: (e['feePaid'] as num? ?? 0).toDouble(),
-          status: e['status'] as String? ?? 'Active',
-          admissionDate: e['admissionDate'] != null
-              ? DateTime.fromMillisecondsSinceEpoch(e['admissionDate'] as int)
-              : DateTime.now(),
-          attendanceToday: e['attendanceToday'] as String? ?? 'Present',
-          avatarUrl: e['avatarUrl'] as String? ?? '👨‍🎓',
-          recentRank: e['recentRank'] as String? ?? '#-',
-        ));
+        _students.add(
+          StudentModel(
+            id: e['id'] as String? ?? '',
+            studentId: e['studentId'] as String? ?? '',
+            name: e['name'] as String? ?? '',
+            batch: e['batch'] as String? ?? '',
+            rollNo: e['rollNo'] as String? ?? '',
+            phone: e['phone'] as String? ?? '',
+            parentName: e['parentName'] as String? ?? '',
+            parentPhone: e['parentPhone'] as String? ?? '',
+            attendancePct: (e['attendancePct'] as num? ?? 0).toDouble(),
+            feeDue: (e['feeDue'] as num? ?? 0).toDouble(),
+            feePaid: (e['feePaid'] as num? ?? 0).toDouble(),
+            status: e['status'] as String? ?? 'Active',
+            admissionDate: e['admissionDate'] != null
+                ? DateTime.fromMillisecondsSinceEpoch(e['admissionDate'] as int)
+                : DateTime.now(),
+            attendanceToday: e['attendanceToday'] as String? ?? 'Present',
+            avatarUrl: e['avatarUrl'] as String? ?? '👨‍🎓',
+            recentRank: e['recentRank'] as String? ?? '#-',
+          ),
+        );
       }
 
       // 2. Batches
       final batchRows = await db.queryAll('Batches');
       _batches.clear();
       for (final e in batchRows) {
-        _batches.add(BatchModel(
-          id: e['id'] as String? ?? '',
-          name: e['name'] as String? ?? '',
-          subject: e['subject'] as String? ?? '',
-          time: e['time'] as String? ?? '',
-          room: e['room'] as String? ?? '',
-          capacity: e['capacity'] as int? ?? 30,
-          enrolled: e['enrolled'] as int? ?? 0,
-          teacher: e['teacher'] as String? ?? '',
-          badgeColor: e['badgeColor'] != null ? Color(e['badgeColor'] as int) : const Color(0xFF2563EB),
-        ));
+        _batches.add(
+          BatchModel(
+            id: e['id'] as String? ?? '',
+            name: e['name'] as String? ?? '',
+            subject: e['subject'] as String? ?? '',
+            time: e['time'] as String? ?? '',
+            room: e['room'] as String? ?? '',
+            capacity: e['capacity'] as int? ?? 30,
+            enrolled: e['enrolled'] as int? ?? 0,
+            teacher: e['teacher'] as String? ?? '',
+            badgeColor: e['badgeColor'] != null
+                ? Color(e['badgeColor'] as int)
+                : const Color(0xFF2563EB),
+          ),
+        );
       }
 
       // 3. Notices
       final noticeRows = await db.queryAll('Notices');
       _notices.clear();
       for (final e in noticeRows) {
-        _notices.add(NoticeModel(
-          id: e['id'] as String? ?? '',
-          title: e['title'] as String? ?? '',
-          message: e['message'] as String? ?? '',
-          date: e['date'] as String? ?? '',
-          target: e['target'] as String? ?? 'All Students',
-          isUrgent: (e['isUrgent'] as int? ?? 0) == 1,
-        ));
+        _notices.add(
+          NoticeModel(
+            id: e['id'] as String? ?? '',
+            title: e['title'] as String? ?? '',
+            message: e['message'] as String? ?? '',
+            date: e['date'] as String? ?? '',
+            target: e['target'] as String? ?? 'All Students',
+            isUrgent: (e['isUrgent'] as int? ?? 0) == 1,
+          ),
+        );
       }
 
       // 4. Fee Structures
       final feeStructureRows = await db.queryAll('FeeStructures');
       _feeStructures.clear();
       for (final e in feeStructureRows) {
-        _feeStructures.add(FeeStructureModel(
-          id: e['id'] as String? ?? '',
-          batchId: e['batchId'] as String? ?? '',
-          batchName: e['batchName'] as String? ?? '',
-          amount: (e['amount'] as num? ?? 0).toDouble(),
-          frequency: e['frequency'] as String? ?? 'monthly',
-          dueDay: e['dueDay'] as int? ?? 1,
-          description: e['description'] as String? ?? '',
-          isActive: (e['isActive'] as int? ?? 1) == 1,
-        ));
+        _feeStructures.add(
+          FeeStructureModel(
+            id: e['id'] as String? ?? '',
+            batchId: e['batchId'] as String? ?? '',
+            batchName: e['batchName'] as String? ?? '',
+            amount: (e['amount'] as num? ?? 0).toDouble(),
+            frequency: e['frequency'] as String? ?? 'monthly',
+            dueDay: e['dueDay'] as int? ?? 1,
+            description: e['description'] as String? ?? '',
+            isActive: (e['isActive'] as int? ?? 1) == 1,
+          ),
+        );
       }
 
       // 5. Fee Payments
       final paymentRows = await db.queryAll('FeePayments');
       _feePayments.clear();
       for (final e in paymentRows) {
-        _feePayments.add(FeePaymentModel(
-          id: e['id'] as String? ?? '',
-          studentId: e['studentId'] as String? ?? '',
-          studentName: e['studentName'] as String? ?? '',
-          batch: e['batch'] as String? ?? '',
-          amount: (e['amount'] as num? ?? 0).toDouble(),
-          paymentMethod: e['paymentMethod'] as String? ?? 'Cash',
-          receiptNo: e['receiptNo'] as String? ?? '',
-          paymentDate: e['paymentDate'] != null
-              ? DateTime.fromMillisecondsSinceEpoch(e['paymentDate'] as int)
-              : DateTime.now(),
-          notes: DataCipher.decrypt(e['notes'] as String?) ?? '',
-        ));
+        _feePayments.add(
+          FeePaymentModel(
+            id: e['id'] as String? ?? '',
+            studentId: e['studentId'] as String? ?? '',
+            studentName: e['studentName'] as String? ?? '',
+            batch: e['batch'] as String? ?? '',
+            amount: (e['amount'] as num? ?? 0).toDouble(),
+            paymentMethod: e['paymentMethod'] as String? ?? 'Cash',
+            receiptNo: e['receiptNo'] as String? ?? '',
+            paymentDate: e['paymentDate'] != null
+                ? DateTime.fromMillisecondsSinceEpoch(e['paymentDate'] as int)
+                : DateTime.now(),
+            notes: DataCipher.decrypt(e['notes'] as String?) ?? '',
+          ),
+        );
       }
 
       // 6. Attendance Records
       final attendanceRows = await db.queryAll('AttendanceRecords');
       _attendanceRecords.clear();
       for (final e in attendanceRows) {
-        _attendanceRecords.add(AttendanceRecordModel(
-          id: e['id'] as String? ?? '',
-          studentId: e['studentId'] as String? ?? '',
-          studentName: e['studentName'] as String? ?? '',
-          batch: e['batch'] as String? ?? '',
-          date: e['date'] as String? ?? '',
-          status: e['status'] as String? ?? 'Present',
-          markedBy: e['markedBy'] as String? ?? 'Admin',
-          markedAt: e['markedAt'] != null
-              ? DateTime.fromMillisecondsSinceEpoch(e['markedAt'] as int)
-              : DateTime.now(),
-        ));
+        _attendanceRecords.add(
+          AttendanceRecordModel(
+            id: e['id'] as String? ?? '',
+            studentId: e['studentId'] as String? ?? '',
+            studentName: e['studentName'] as String? ?? '',
+            batch: e['batch'] as String? ?? '',
+            date: e['date'] as String? ?? '',
+            status: e['status'] as String? ?? 'Present',
+            markedBy: e['markedBy'] as String? ?? 'Admin',
+            markedAt: e['markedAt'] != null
+                ? DateTime.fromMillisecondsSinceEpoch(e['markedAt'] as int)
+                : DateTime.now(),
+          ),
+        );
       }
 
       // 7. Load persistent pending changes count directly from SQLite (HI-FLUT-006)
@@ -753,13 +802,14 @@ class AppState extends ChangeNotifier {
   /// Persistently recalculates and updates the count of unsynced changes from SQLite (HI-FLUT-006)
   Future<void> refreshPendingChangesCount() async {
     try {
-      _pendingChangesCount = await SQLiteService().getUnsyncedCountAllTables(SyncManager.allSyncableTables);
+      _pendingChangesCount = await SQLiteService().getUnsyncedCountAllTables(
+        SyncManager.allSyncableTables,
+      );
       notifyListeners();
     } catch (e) {
       AppLogger.warning('Notice updating pending changes count: $e');
     }
   }
-
 
   /// Add batch locally
   void addBatchLocally(BatchModel batch) {
@@ -827,17 +877,22 @@ class AppState extends ChangeNotifier {
       _feeStructures[idx] = feeStructure;
       notifyListeners();
       SQLiteService()
-          .update('FeeStructures', {
-            'batchId': feeStructure.batchId,
-            'batchName': feeStructure.batchName,
-            'amount': feeStructure.amount,
-            'frequency': feeStructure.frequency,
-            'dueDay': feeStructure.dueDay,
-            'description': feeStructure.description,
-            'isActive': feeStructure.isActive ? 1 : 0,
-            'syncStatus': 0,
-            'lastModified': DateTime.now().millisecondsSinceEpoch,
-          }, 'id', feeStructure.id)
+          .update(
+            'FeeStructures',
+            {
+              'batchId': feeStructure.batchId,
+              'batchName': feeStructure.batchName,
+              'amount': feeStructure.amount,
+              'frequency': feeStructure.frequency,
+              'dueDay': feeStructure.dueDay,
+              'description': feeStructure.description,
+              'isActive': feeStructure.isActive ? 1 : 0,
+              'syncStatus': 0,
+              'lastModified': DateTime.now().millisecondsSinceEpoch,
+            },
+            'id',
+            feeStructure.id,
+          )
           .catchError((_) => 0);
     }
   }
@@ -880,11 +935,16 @@ class AppState extends ChangeNotifier {
         );
         notifyListeners();
         SQLiteService()
-            .update('Students', {
-              'feeDue': feeStructure.amount,
-              'syncStatus': 0,
-              'lastModified': DateTime.now().millisecondsSinceEpoch,
-            }, 'id', s.id)
+            .update(
+              'Students',
+              {
+                'feeDue': feeStructure.amount,
+                'syncStatus': 0,
+                'lastModified': DateTime.now().millisecondsSinceEpoch,
+              },
+              'id',
+              s.id,
+            )
             .catchError((_) => 0);
       }
     }
@@ -1020,10 +1080,11 @@ class AppState extends ChangeNotifier {
       _students[idx].attendanceToday = newStatus;
       _pendingChangesCount++;
       notifyListeners();
-      
+
       // Save attendance record for history
       final now = DateTime.now();
-      final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final dateStr =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
       final record = AttendanceRecordModel(
         id: 'ATT-${DateTime.now().millisecondsSinceEpoch}',
         studentId: student.id,
@@ -1035,7 +1096,7 @@ class AppState extends ChangeNotifier {
         markedAt: now,
       );
       _saveAttendanceRecordLocally(record);
-      
+
       SQLiteService()
           .update(
             'Students',
@@ -1054,14 +1115,15 @@ class AppState extends ChangeNotifier {
   /// Mark all students in a batch with a single tap locally
   void markAllAttendanceForBatch(String batchName, String status) {
     final now = DateTime.now();
-    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    
+    final dateStr =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
     for (int i = 0; i < _students.length; i++) {
       if (_students[i].batch == batchName) {
         final student = _students[i];
         _students[i].attendanceToday = status;
         _pendingChangesCount++;
-        
+
         // Save attendance record for history
         final record = AttendanceRecordModel(
           id: 'ATT-${DateTime.now().millisecondsSinceEpoch}-$i',
@@ -1074,7 +1136,7 @@ class AppState extends ChangeNotifier {
           markedAt: now,
         );
         _saveAttendanceRecordLocally(record);
-        
+
         SQLiteService()
             .update(
               'Students',
@@ -1098,7 +1160,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final syncResult = await SyncManager().performSync(_instituteId, force: true);
+      final syncResult = await SyncManager().performSync(
+        _instituteId,
+        force: true,
+      );
       await refreshPendingChangesCount();
       _lastSyncedAt = DateTime.now();
       _isSyncing = false;
@@ -1125,8 +1190,7 @@ class AppState extends ChangeNotifier {
   }) {
     final idx = _students.indexWhere((s) => s.id == studentId);
     final entropy = (Random.secure().nextInt(9000) + 1000).toString();
-    final receiptNo =
-        'REC-${DateTime.now().millisecondsSinceEpoch}-$entropy';
+    final receiptNo = 'REC-${DateTime.now().millisecondsSinceEpoch}-$entropy';
 
     if (idx != -1) {
       final s = _students[idx];

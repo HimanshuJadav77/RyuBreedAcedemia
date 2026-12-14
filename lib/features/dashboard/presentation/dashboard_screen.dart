@@ -2,9 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
 import '../../../theme/app_theme.dart';
-import '../../../core/ui/empty_view.dart';
-import '../../../core/ui/loading_view.dart';
-import '../../../core/ui/error_view.dart';
 import '../../../core/scheduling/schedule_timing.dart';
 
 /// Clean Material 3 Dashboard Screen.
@@ -35,7 +32,6 @@ class DashboardScreen extends ConsumerWidget {
     final presentStudents = ref.watch(presentStudentsCountProvider);
     final totalFeePaid = ref.watch(totalFeePaidProvider);
     final totalFeeDue = ref.watch(totalFeeDueProvider);
-    final batchesAsync = ref.watch(batchesProvider);
     final timetableAsync = ref.watch(timetableProvider);
 
     final attendancePct = totalStudents > 0
@@ -86,137 +82,6 @@ class DashboardScreen extends ConsumerWidget {
               attendancePct: attendancePct,
               totalFeePaid: totalFeePaid,
               totalFeeDue: totalFeeDue,
-            ),
-
-            const SizedBox(height: 24),
-
-            // Today's Batch Schedule Section Header
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    "Today's Batch Schedule",
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: textPrimary,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (totalBatches > 0)
-                  TextButton(
-                    onPressed: () => onNavigateTab?.call(2), // Batches tab
-                    style: TextButton.styleFrom(
-                      foregroundColor: accentColor,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    child: const Text('View All Batches'),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-
-            // Batches List from batchesAsync provider
-            batchesAsync.when(
-              loading: () => ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 140),
-                child: const LoadingView(message: 'Loading schedule...'),
-              ),
-              error: (err, _) => ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 140),
-                child: ErrorView(
-                  message: 'Failed to load schedule: $err',
-                  onRetry: () => ref.refresh(batchesProvider),
-                ),
-              ),
-              data: (batches) {
-                if (batches.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: EmptyView(
-                      icon: Icons.calendar_today_outlined,
-                      title: 'No Batches Scheduled',
-                      subtitle:
-                          'Create classroom batches to track attendance & timings.',
-                      actionLabel: 'Create Batch',
-                      onAction: () => onNavigateTab?.call(2),
-                    ),
-                  );
-                }
-
-                // Show up to 3 batches
-                return Column(
-                  children: batches.take(3).map((batch) {
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      color: surfaceColor,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: BorderSide(color: borderColor),
-                      ),
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 4,
-                        ),
-                        leading: Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? const Color(0xFF1E2942)
-                                : const Color(0xFFEFF6FF),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(
-                            Icons.access_time_rounded,
-                            color: accentColor,
-                            size: 22,
-                          ),
-                        ),
-                        title: Text(
-                          batch.name,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: textPrimary,
-                          ),
-                        ),
-                        subtitle: Text(
-                          '${batch.subject} • ${batch.time.isNotEmpty ? batch.time : "Timing unset"} • ${batch.room.isNotEmpty ? batch.room : "Room unset"}',
-                          style: TextStyle(fontSize: 12, color: textSecondary),
-                        ),
-                        trailing: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? const Color(0xFF1E293B)
-                                : const Color(0xFFF1F5F9),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: borderColor),
-                          ),
-                          child: Text(
-                            '${batch.enrolled}/${batch.capacity}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: textPrimary,
-                            ),
-                          ),
-                        ),
-                        onTap: () => onNavigateTab?.call(2),
-                      ),
-                    );
-                  }).toList(),
-                );
-              },
             ),
 
             const SizedBox(height: 24),

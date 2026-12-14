@@ -139,7 +139,7 @@ class SQLiteService {
 
   @visibleForTesting
   Future<void> createAllTablesForTesting(Database db) async {
-    await _onCreate(db, 6);
+    await _onCreate(db, 7);
     await _createIndexes(db);
   }
 
@@ -149,7 +149,7 @@ class SQLiteService {
 
     return await openDatabase(
       path,
-      version: 6,
+      version: 8,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
       onOpen: _onOpen,
@@ -181,6 +181,15 @@ class SQLiteService {
       await db.execute('CREATE INDEX IF NOT EXISTS idx_students_studentId ON Students(studentId);');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_students_feeDue ON Students(feeDue);');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_students_status ON Students(status);');
+      try {
+        await db.execute('''
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_students_active_roll
+          ON Students(instituteId, LOWER(TRIM(batch)), LOWER(TRIM(rollNo)))
+          WHERE LOWER(TRIM(status)) = 'active';
+        ''');
+      } catch (idxErr) {
+        AppLogger.warning('Active roll unique index deferred due to existing duplicates: $idxErr');
+      }
 
       // Batches indexes
       await db.execute('CREATE INDEX IF NOT EXISTS idx_batches_institute ON Batches(instituteId);');
@@ -271,6 +280,9 @@ class SQLiteService {
         attendanceToday TEXT DEFAULT 'Present',
         avatarUrl TEXT,
         recentRank TEXT,
+        batchId TEXT,
+        leftOn INTEGER,
+        academicYear TEXT,
         syncStatus INTEGER DEFAULT 0 CHECK (syncStatus IN (0, 1)),
         lastModified INTEGER NOT NULL,
         FOREIGN KEY (instituteId) REFERENCES Settings(key) ON DELETE CASCADE,
@@ -286,6 +298,8 @@ class SQLiteService {
         name TEXT NOT NULL,
         subject TEXT NOT NULL,
         time TEXT NOT NULL,
+        startTime TEXT,
+        endTime TEXT,
         room TEXT,
         capacity INTEGER DEFAULT 30 CHECK (capacity > 0),
         enrolled INTEGER DEFAULT 0 CHECK (enrolled >= 0),
@@ -738,6 +752,47 @@ class SQLiteService {
             amountPaise = CAST(ROUND(amount * 100.0 + 1e-9) AS INTEGER);
       ''');
     }
+    if (oldVersion < 7) {
+      // Version 7 Migration:
+      // Roll-number history & leaving metadata:
+      // 1. Add leftOn (epoch ms), batchId, and academicYear without overwriting existing rows.
+      // 2. Unambiguously backfill batchId only when exactly 1 matching Batches row exists.
+      try {
+        await db.execute('ALTER TABLE Students ADD COLUMN batchId TEXT;');
+      } catch (_) {}
+      try {
+        await db.execute('ALTER TABLE Students ADD COLUMN leftOn INTEGER;');
+      } catch (_) {}
+      try {
+        await db.execute('ALTER TABLE Students ADD COLUMN academicYear TEXT;');
+      } catch (_) {}
+      await db.execute('''
+        UPDATE Students
+        SET batchId = (
+          SELECT b.id FROM Batches b
+          WHERE b.instituteId = Students.instituteId
+            AND LOWER(TRIM(b.name)) = LOWER(TRIM(Students.batch))
+          LIMIT 1
+        )
+        WHERE (batchId IS NULL OR TRIM(batchId) = '')
+          AND (
+            SELECT COUNT(*) FROM Batches b
+            WHERE b.instituteId = Students.instituteId
+              AND LOWER(TRIM(b.name)) = LOWER(TRIM(Students.batch))
+          ) = 1;
+      ''');
+    }
+    if (oldVersion < 8) {
+      // Version 8 Migration:
+      // Add structured startTime and endTime columns to Batches without inventing
+      // or overwriting historical time values.
+      try {
+        await db.execute('ALTER TABLE Batches ADD COLUMN startTime TEXT;');
+      } catch (_) {}
+      try {
+        await db.execute('ALTER TABLE Batches ADD COLUMN endTime TEXT;');
+      } catch (_) {}
+    }
   }
 
   static const Set<String> syncableTables = {
@@ -758,6 +813,37 @@ class SQLiteService {
 
   // --- Utility Methods ---
   
+  /// Parses admissionDate from epoch ms, DateTime, YYYY-MM-DD, or ISO string
+  /// into a timezone-safe epoch ms integer without shifting calendar dates.
+  static int? normalizeAdmissionDateMs(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is DateTime) {
+      return DateTime.utc(raw.year, raw.month, raw.day).millisecondsSinceEpoch;
+    }
+    if (raw is num) {
+      return raw.toInt();
+    }
+    if (raw is String) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) return null;
+      final dateOnly = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(trimmed);
+      if (dateOnly != null) {
+        final y = int.parse(dateOnly.group(1)!);
+        final m = int.parse(dateOnly.group(2)!);
+        final d = int.parse(dateOnly.group(3)!);
+        return DateTime.utc(y, m, d).millisecondsSinceEpoch;
+      }
+      final parsedInt = int.tryParse(trimmed);
+      if (parsedInt != null) return parsedInt;
+      final parsedDt = DateTime.tryParse(trimmed);
+      if (parsedDt != null) {
+        final local = parsedDt.isUtc ? parsedDt : parsedDt.toLocal();
+        return DateTime.utc(local.year, local.month, local.day).millisecondsSinceEpoch;
+      }
+    }
+    return null;
+  }
+
   /// Normalizes row data against SQLite CHECK constraints, case sensitivity,
   /// numeric bounds, and boolean integer encodings before database writes.
   static Map<String, dynamic> normalizeRowForTable(String table, Map<String, dynamic> input) {
@@ -793,9 +879,38 @@ class SQLiteService {
           final num val = map['feePaidPaise'] as num;
           map['feePaidPaise'] = val < 0 ? 0 : val.toInt();
         }
+        if (map.containsKey('leftOn') && map['leftOn'] != null) {
+          final rawLeft = map['leftOn'];
+          if (rawLeft is num) {
+            map['leftOn'] = rawLeft.toInt();
+          } else if (rawLeft is String && rawLeft.trim().isNotEmpty) {
+            final parsed = DateTime.tryParse(rawLeft.trim());
+            map['leftOn'] = parsed?.millisecondsSinceEpoch;
+          } else {
+            map['leftOn'] = null;
+          }
+        }
+        if (map.containsKey('admissionDate') && map['admissionDate'] != null) {
+          final normAdm = normalizeAdmissionDateMs(map['admissionDate']);
+          if (normAdm != null) {
+            map['admissionDate'] = normAdm;
+          }
+        }
         break;
 
       case 'Batches':
+        if (map.containsKey('startTime') && map['startTime'] != null) {
+          map['startTime'] = map['startTime'].toString().trim();
+        }
+        if (map.containsKey('endTime') && map['endTime'] != null) {
+          map['endTime'] = map['endTime'].toString().trim();
+        }
+        final st = (map['startTime'] ?? '').toString().trim();
+        final et = (map['endTime'] ?? '').toString().trim();
+        final t = (map['time'] ?? '').toString().trim();
+        if (t.isEmpty && st.isNotEmpty && et.isNotEmpty) {
+          map['time'] = '$st - $et';
+        }
         if (map.containsKey('capacity') && map['capacity'] is num) {
           final num val = map['capacity'] as num;
           map['capacity'] = val <= 0 ? 30 : val.toInt();
@@ -1227,16 +1342,23 @@ class SQLiteService {
       final localStatus = (localRow['syncStatus'] as num?)?.toInt() ?? 0;
       final localModified = (localRow['lastModified'] as num?)?.toInt() ?? 0;
 
-      // Conflict resolution: If local has unsynced edits that are strictly newer than remote, skip overwriting
-      if (localStatus == 0 && localModified > remoteModified) {
-        AppLogger.info('Sync conflict: Local record $idVal in $table is newer than remote ($localModified > $remoteModified). Keeping local edit.');
+      // Conflict resolution: Preserve pending local edits (syncStatus == 0) unless remote is strictly newer.
+      if (localStatus == 0 && localModified >= remoteModified) {
+        AppLogger.info('Sync conflict: Local record $idVal in $table is newer or pending ($localModified >= $remoteModified). Keeping local edit.');
         return;
       }
     }
 
     final validCols = await _getTableColumns(db, table);
+    final preNormalized = Map<String, dynamic>.from(remoteData);
+    if (table == 'Students') {
+      if ((preNormalized['rollNo'] == null || preNormalized['rollNo'].toString().trim().isEmpty) &&
+          preNormalized['rollNumber'] != null) {
+        preNormalized['rollNo'] = preNormalized['rollNumber'].toString();
+      }
+    }
     final sanitizedData = <String, dynamic>{};
-    for (final entry in remoteData.entries) {
+    for (final entry in preNormalized.entries) {
       if (validCols.contains(entry.key)) {
         sanitizedData[entry.key] = entry.value;
       }
@@ -1271,12 +1393,97 @@ class SQLiteService {
       }
     }
 
+    // Unambiguously resolve batch <-> batchId for remote student records without inventing arbitrary assignments
+    if (table == 'Students' && instId != null && instId.isNotEmpty) {
+      final hasBatchId = normalized['batchId'] != null &&
+          normalized['batchId'].toString().trim().isNotEmpty;
+      final hasBatchName = normalized['batch'] != null &&
+          normalized['batch'].toString().trim().isNotEmpty;
+      if (!hasBatchId && hasBatchName) {
+        final bMatches = await db.query(
+          'Batches',
+          columns: ['id'],
+          where: 'instituteId = ? AND LOWER(TRIM(name)) = ?',
+          whereArgs: [instId, normalized['batch'].toString().trim().toLowerCase()],
+          limit: 2,
+        );
+        if (bMatches.length == 1) {
+          normalized['batchId'] = bMatches.first['id'];
+        }
+      } else if (hasBatchId && !hasBatchName) {
+        final bById = await db.query(
+          'Batches',
+          columns: ['name'],
+          where: 'instituteId = ? AND id = ?',
+          whereArgs: [instId, normalized['batchId'].toString().trim()],
+          limit: 1,
+        );
+        if (bById.isNotEmpty) {
+          normalized['batch'] = bById.first['name'];
+        }
+      }
+    }
+
+    // Prevent sync from reintroducing duplicate active roll numbers or deleting old student rows via REPLACE
+    if (table == 'Students' &&
+        (normalized['status']?.toString().trim().toLowerCase() ?? 'active') == 'active' &&
+        instId != null &&
+        instId.isNotEmpty) {
+      final batchVal = (normalized['batch'] ?? '').toString().trim().toLowerCase();
+      final rollVal = (normalized['rollNo'] ?? '').toString().trim().toLowerCase();
+      if (batchVal.isNotEmpty && rollVal.isNotEmpty) {
+        final dupActive = await db.query(
+          'Students',
+          where: 'instituteId = ? AND LOWER(TRIM(batch)) = ? AND LOWER(TRIM(rollNo)) = ? AND LOWER(TRIM(status)) = ? AND id != ?',
+          whereArgs: [instId, batchVal, rollVal, 'active', idVal],
+          limit: 1,
+        );
+        if (dupActive.isNotEmpty) {
+          AppLogger.warning(
+            'Sync conflict: Remote active student $idVal duplicates roll "$rollVal" in batch "$batchVal" held by ${dupActive.first['id']}. Skipping overwrite to preserve active roll uniqueness.',
+          );
+          return;
+        }
+      }
+    }
+
     // Write remote data directly so syncStatus=1 and remote lastModified are preserved
     if (existing.isNotEmpty) {
       await db.update(table, normalized, where: '$idColumn = ?', whereArgs: [idVal]);
     } else {
-      await db.insert(table, normalized, conflictAlgorithm: ConflictAlgorithm.replace);
+      await db.insert(
+        table,
+        normalized,
+        conflictAlgorithm: table == 'Students' ? ConflictAlgorithm.abort : ConflictAlgorithm.replace,
+      );
     }
+  }
+
+  /// Applies a remote Firestore deletion to SQLite without creating a DeletedRecords tombstone
+  /// or emitting onLocalDataChanged (preventing listener-triggered sync loops).
+  /// Preserves pending local unsynced edits (`syncStatus == 0`) unless [remoteDeletedAtMs] is strictly newer.
+  Future<bool> deleteFromRemote(
+    String table,
+    String idColumn,
+    String idVal, {
+    int remoteDeletedAtMs = 0,
+  }) async {
+    _requireSafeIdentifier(table, 'table');
+    _requireSafeIdentifier(idColumn, 'idColumn');
+    final db = await database;
+    final existing = await db.query(table, where: '$idColumn = ?', whereArgs: [idVal], limit: 1);
+    if (existing.isEmpty) return false;
+
+    final localRow = existing.first;
+    final localStatus = (localRow['syncStatus'] as num?)?.toInt() ?? 0;
+    final localModified = (localRow['lastModified'] as num?)?.toInt() ?? 0;
+    if (localStatus == 0 && localModified >= remoteDeletedAtMs) {
+      AppLogger.info('Sync conflict: Local pending edit for $idVal in $table kept over remote deletion.');
+      return false;
+    }
+
+    final count = await db.delete(table, where: '$idColumn = ?', whereArgs: [idVal]);
+    return count > 0;
   }
 
   /// Records a local deletion into DeletedRecords so it can be pushed as a tombstone to Firestore,

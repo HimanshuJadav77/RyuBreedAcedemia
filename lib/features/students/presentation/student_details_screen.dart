@@ -8,6 +8,8 @@ import '../../../theme/app_theme.dart';
 import '../../../core/subscription/subscription_feature_guard.dart';
 import '../../../core/subscription/subscription_model.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/attendance/attendance_summary.dart';
+import '../../../core/fees/fee_accounting.dart';
 import 'student_form_sheet.dart';
 
 /// Material 3 Student Profile and Details Screen.
@@ -34,41 +36,31 @@ class StudentDetailsScreen extends ConsumerWidget {
     }
     final confirmed = await AppDialogs.showConfirm(
       context,
-      title: 'Delete Student',
+      title: 'Mark Student as Left',
       message:
-          'Are you sure you want to remove ${student.name} from the institute database? This action cannot be undone.',
-      confirmLabel: 'Delete',
+          'Mark ${student.name} as Inactive/Left? Their Student ID (${student.studentId}), roll number (${student.rollNo}), attendance, and payment history will be preserved, and the roll number will become available for reuse.',
+      confirmLabel: 'Mark Left',
       isDestructive: true,
     );
 
     if (confirmed && context.mounted) {
       final hostContext = Navigator.of(context).context;
       final appState = ref.read(appStateProvider);
-      await ref
-          .read(studentsProvider.notifier)
-          .deleteStudent(student.id, instituteId: appState.instituteId);
-      if (student.isActive && student.batch.trim().isNotEmpty) {
-        final batches = ref.read(batchesProvider).valueOrNull ?? [];
-        final matchingBatch = batches
-            .where(
-              (b) => b.name.toLowerCase() == student.batch.trim().toLowerCase(),
-            )
-            .firstOrNull;
-        if (matchingBatch != null) {
-          await ref
-              .read(batchesProvider.notifier)
-              .decrementEnrolled(matchingBatch.id);
-        }
-        ref.invalidate(batchesProvider);
-      }
+      await ref.read(studentsProvider.notifier).markStudentLeft(
+            student.id,
+            instituteId: appState.instituteId,
+            leftOn: DateTime.now(),
+            leftStatus: 'Inactive',
+          );
+      ref.invalidate(batchesProvider);
       if (context.mounted) {
         Navigator.pop(context); // Go back to student list
       }
       if (hostContext.mounted) {
         await AppDialogs.showSuccess(
           hostContext,
-          'Removed ${student.name}.',
-          title: 'Student Removed',
+          'Marked ${student.name} as left. Historical records preserved.',
+          title: 'Student Marked Left',
         );
       }
     }
@@ -98,6 +90,14 @@ class StudentDetailsScreen extends ConsumerWidget {
     final admissionDateStr = DateFormat(
       'dd MMM yyyy',
     ).format(currentStudent.admissionDate);
+
+    final feeStructures = ref.watch(feeStructuresProvider).valueOrNull ?? const <FeeStructureModel>[];
+    final feePayments = ref.watch(feePaymentsProvider).valueOrNull ?? const <FeePaymentModel>[];
+    final feeSummary = FeeAccounting.calculate(
+      student: currentStudent,
+      feeStructure: FeeAccounting.resolveFeeStructure(currentStudent, feeStructures),
+      payments: feePayments,
+    );
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -214,30 +214,149 @@ class StudentDetailsScreen extends ConsumerWidget {
               _InfoItem('Student ID', currentStudent.studentId),
               _InfoItem('Roll Number', currentStudent.rollNo),
               _InfoItem('Admission Date', admissionDateStr),
+              if (currentStudent.leftOn != null)
+                _InfoItem(
+                  'Left On',
+                  DateFormat('dd MMM yyyy').format(currentStudent.leftOn!),
+                  highlightColor: AppColors.warning,
+                ),
             ],
           ),
 
           const SizedBox(height: 16),
 
-          // Attendance Summary Card
-          _buildInfoSection(
-            context,
-            title: 'Attendance Overview',
-            icon: Icons.event_available_outlined,
-            surfaceColor: surfaceColor,
-            borderColor: borderColor,
-            textPrimary: textPrimary,
-            textSecondary: textSecondary,
-            items: [
-              _InfoItem(
-                'Overall Attendance',
-                '${currentStudent.attendancePct.toInt()}%',
-                highlightColor: currentStudent.attendancePct >= 75
-                    ? AppColors.success
-                    : AppColors.warning,
-              ),
-              _InfoItem("Today's Status", currentStudent.attendanceToday),
-            ],
+          // Attendance Summary Card (computed from AttendanceRecords)
+          Builder(
+            builder: (context) {
+              final attRecords = ref
+                      .watch(
+                        studentAttendanceProvider((
+                          id: currentStudent.id,
+                          studentId: currentStudent.studentId,
+                        )),
+                      )
+                      .valueOrNull ??
+                  const <AttendanceRecordModel>[];
+              final attSummary = AttendanceAccounting.calculate(
+                student: currentStudent,
+                records: attRecords,
+              );
+              final pctColor = attSummary.attendancePct == null
+                  ? textSecondary
+                  : (attSummary.attendancePct! >= 75
+                      ? AppColors.success
+                      : AppColors.warning);
+
+              return Column(
+                children: [
+                  _buildInfoSection(
+                    context,
+                    title: 'Attendance Overview',
+                    icon: Icons.event_available_outlined,
+                    surfaceColor: surfaceColor,
+                    borderColor: borderColor,
+                    textPrimary: textPrimary,
+                    textSecondary: textSecondary,
+                    items: [
+                      _InfoItem(
+                        'Overall Attendance',
+                        attSummary.formattedPercentage,
+                        highlightColor: pctColor,
+                      ),
+                      if (attSummary.hasData)
+                        _InfoItem(
+                          'Sessions Summary',
+                          '${attSummary.presentCount} Present • ${attSummary.absentCount} Absent'
+                              '${attSummary.lateCount > 0 ? ' • ${attSummary.lateCount} Late' : ''}'
+                              '${attSummary.excusedCount > 0 ? ' • ${attSummary.excusedCount} Excused' : ''}'
+                              ' (${attSummary.totalSessions} total)',
+                        ),
+                      _InfoItem(
+                        'Latest Recorded',
+                        attSummary.latestStatus != null
+                            ? '${attSummary.latestStatus} (${attSummary.latestDate})'
+                            : 'No records yet',
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Card(
+                    color: surfaceColor,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: borderColor),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.history_outlined,
+                                size: 18,
+                                color: AppColors.accent,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Recent Attendance History',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 20),
+                          if (attSummary.recentHistory.isEmpty)
+                            Text(
+                              'No attendance sessions recorded for this student yet.',
+                              style: TextStyle(fontSize: 13, color: textSecondary),
+                            )
+                          else
+                            ...attSummary.recentHistory.take(10).map((entry) {
+                              final statusColor = switch (entry.status) {
+                                'Present' => AppColors.success,
+                                'Late' => AppColors.warning,
+                                'Excused' => AppColors.accent,
+                                _ => AppColors.error,
+                              };
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        entry.batch.isNotEmpty
+                                            ? '${entry.date} • ${entry.batch}'
+                                            : entry.date,
+                                        style: TextStyle(fontSize: 13, color: textSecondary),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Text(
+                                      entry.status,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: statusColor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
 
           const SizedBox(height: 16),
@@ -253,14 +372,44 @@ class StudentDetailsScreen extends ConsumerWidget {
             textSecondary: textSecondary,
             items: [
               _InfoItem(
+                'Fee Status',
+                feeSummary.statusLabel,
+                highlightColor: switch (feeSummary.status) {
+                  FeeAccountStatus.paidInFull => AppColors.success,
+                  FeeAccountStatus.advancePaid => const Color(0xFF0D9488),
+                  FeeAccountStatus.partiallyPaid => AppColors.warning,
+                  FeeAccountStatus.unpaid => AppColors.error,
+                  FeeAccountStatus.unconfigured => textSecondary,
+                },
+              ),
+              if (feeSummary.monthlyFeePaise > 0)
+                _InfoItem('Monthly Fee', '₹${feeSummary.monthlyFee.toInt()}'),
+              if (feeSummary.totalPayableMonths > 0)
+                _InfoItem(
+                  'Total Payable (${feeSummary.totalPayableMonths} mo)',
+                  '₹${feeSummary.totalPayable.toInt()}',
+                ),
+              if (feeSummary.totalPayableMonths > 0)
+                _InfoItem(
+                  'Paid / Unpaid Months',
+                  '${feeSummary.fullyPaidMonths} paid • ${feeSummary.unpaidMonths} unpaid'
+                      '${feeSummary.partiallyPaidMonths > 0 ? ' • ${feeSummary.partiallyPaidMonths} partial (₹${feeSummary.partialMonthRemaining.toInt()} due)' : ''}',
+                ),
+              if (feeSummary.advanceCreditPaise > 0)
+                _InfoItem(
+                  'Advance Paid',
+                  '₹${feeSummary.advanceCredit.toInt()} (${feeSummary.advancePaidMonths} mo)',
+                  highlightColor: const Color(0xFF0D9488),
+                ),
+              _InfoItem(
                 'Total Fee Paid',
-                '₹${currentStudent.feePaid.toInt()}',
+                '₹${feeSummary.totalReceived.toInt()}',
                 highlightColor: AppColors.success,
               ),
               _InfoItem(
                 'Outstanding Fee Due',
-                '₹${currentStudent.feeDue.toInt()}',
-                highlightColor: currentStudent.feeDue > 0
+                '₹${feeSummary.outstanding.toInt()}',
+                highlightColor: feeSummary.outstandingPaise > 0
                     ? AppColors.error
                     : AppColors.success,
               ),
@@ -419,17 +568,22 @@ class StudentDetailsScreen extends ConsumerWidget {
                 padding: const EdgeInsets.only(bottom: 8.0),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       item.label,
                       style: TextStyle(fontSize: 13, color: textSecondary),
                     ),
-                    Text(
-                      item.value,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: item.highlightColor ?? textPrimary,
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Text(
+                        item.value,
+                        textAlign: TextAlign.end,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: item.highlightColor ?? textPrimary,
+                        ),
                       ),
                     ),
                   ],

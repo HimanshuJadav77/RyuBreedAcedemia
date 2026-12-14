@@ -212,9 +212,29 @@ class BatchDetailsScreen extends ConsumerWidget {
                   _buildDetailRow(
                     icon: Icons.access_time_outlined,
                     label: 'Class Timing',
-                    value: currentBatch.time.isNotEmpty
-                        ? currentBatch.time
+                    value: currentBatch.displayTime.isNotEmpty
+                        ? currentBatch.displayTime
                         : 'Timing not set',
+                    textPrimary: textPrimary,
+                    textSecondary: textSecondary,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildDetailRow(
+                    icon: Icons.play_circle_outline,
+                    label: 'Start Time',
+                    value: currentBatch.startTime.isNotEmpty
+                        ? currentBatch.startTime
+                        : 'Not set',
+                    textPrimary: textPrimary,
+                    textSecondary: textSecondary,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildDetailRow(
+                    icon: Icons.stop_circle_outlined,
+                    label: 'End Time',
+                    value: currentBatch.endTime.isNotEmpty
+                        ? currentBatch.endTime
+                        : 'Not set',
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
                   ),

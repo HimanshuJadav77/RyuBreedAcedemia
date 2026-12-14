@@ -39,7 +39,8 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
   late final TextEditingController _subjectController;
   late final TextEditingController _teacherController;
   late final TextEditingController _roomController;
-  late final TextEditingController _timeController;
+  late final TextEditingController _startTimeController;
+  late final TextEditingController _endTimeController;
   late final TextEditingController _capacityController;
   late final TextEditingController _feeAmountController;
   String _feeFrequency = 'monthly';
@@ -56,7 +57,8 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
     _subjectController = TextEditingController(text: b?.subject ?? '');
     _teacherController = TextEditingController(text: b?.teacher ?? '');
     _roomController = TextEditingController(text: b?.room ?? '');
-    _timeController = TextEditingController(text: b?.time ?? '');
+    _startTimeController = TextEditingController(text: b?.startTime ?? '');
+    _endTimeController = TextEditingController(text: b?.endTime ?? '');
     _capacityController = TextEditingController(
       text: (b?.capacity ?? 30).toString(),
     );
@@ -83,37 +85,50 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
     _subjectController.dispose();
     _teacherController.dispose();
     _roomController.dispose();
-    _timeController.dispose();
+    _startTimeController.dispose();
+    _endTimeController.dispose();
     _capacityController.dispose();
     _feeAmountController.dispose();
     super.dispose();
   }
 
-  Future<void> _pickTime() async {
-    final start = await showTimePicker(
+  TimeOfDay _parseInitialTime(String raw, TimeOfDay fallback) {
+    final mins = BatchModel.toMinutes(raw);
+    if (mins == null) return fallback;
+    return TimeOfDay(hour: mins ~/ 60, minute: mins % 60);
+  }
+
+  Future<void> _pickStartTime() async {
+    final picked = await showTimePicker(
       context: context,
       helpText: 'Select Batch Start Time',
-      initialTime: const TimeOfDay(hour: 9, minute: 0),
+      initialTime: _parseInitialTime(
+        _startTimeController.text,
+        const TimeOfDay(hour: 9, minute: 0),
+      ),
     );
-    if (start == null || !mounted) return;
+    if (picked == null || !mounted) return;
+    setState(() {
+      _startTimeController.text = BatchModel.formatHhMm(picked.hour, picked.minute);
+    });
+  }
 
-    final end = await showTimePicker(
+  Future<void> _pickEndTime() async {
+    final startInitial = _parseInitialTime(
+      _startTimeController.text,
+      const TimeOfDay(hour: 9, minute: 0),
+    );
+    final picked = await showTimePicker(
       context: context,
       helpText: 'Select Batch End Time',
-      initialTime: TimeOfDay(hour: (start.hour + 1) % 24, minute: start.minute),
+      initialTime: _parseInitialTime(
+        _endTimeController.text,
+        TimeOfDay(hour: (startInitial.hour + 1) % 24, minute: startInitial.minute),
+      ),
     );
-    if (!mounted) return;
-
-    String fmt(TimeOfDay t) {
-      final hh = t.hour.toString().padLeft(2, '0');
-      final mm = t.minute.toString().padLeft(2, '0');
-      return '$hh:$mm';
-    }
-
+    if (picked == null || !mounted) return;
     setState(() {
-      _timeController.text = end != null
-          ? '${fmt(start)} - ${fmt(end)}'
-          : fmt(start);
+      _endTimeController.text = BatchModel.formatHhMm(picked.hour, picked.minute);
     });
   }
 
@@ -144,13 +159,21 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
       final capacity = int.tryParse(_capacityController.text.trim()) ?? 30;
       final notifier = ref.read(batchesProvider.notifier);
 
+      final startStr = _startTimeController.text.trim();
+      final endStr = _endTimeController.text.trim();
+      final combinedTime = (startStr.isNotEmpty && endStr.isNotEmpty)
+          ? '$startStr - $endStr'
+          : (isEditing ? widget.batchToEdit!.time.trim() : '');
+
       if (isEditing) {
         final existing = widget.batchToEdit!;
         final updated = BatchModel(
           id: existing.id,
           name: _nameController.text.trim(),
           subject: _subjectController.text.trim(),
-          time: _timeController.text.trim(),
+          time: combinedTime,
+          startTime: startStr,
+          endTime: endStr,
           room: _roomController.text.trim(),
           capacity: capacity,
           enrolled: existing.enrolled,
@@ -195,7 +218,9 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
           id: 'BAT-${DateTime.now().millisecondsSinceEpoch}',
           name: _nameController.text.trim(),
           subject: _subjectController.text.trim(),
-          time: _timeController.text.trim(),
+          time: combinedTime,
+          startTime: startStr,
+          endTime: endStr,
           room: _roomController.text.trim(),
           capacity: capacity,
           enrolled: 0,
@@ -421,21 +446,29 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: TextFormField(
-                      controller: _timeController,
+                      controller: _startTimeController,
                       readOnly: true,
-                      onTap: _pickTime,
+                      onTap: _pickStartTime,
+                      validator: (v) {
+                        final s = (v ?? '').trim();
+                        final e = _endTimeController.text.trim();
+                        if (s.isEmpty && e.isEmpty) return null;
+                        if (s.isEmpty) return 'Select start time';
+                        if (!BatchModel.isValidHhMm(s)) return 'Use HH:mm';
+                        return null;
+                      },
                       decoration: InputDecoration(
-                        labelText: 'Timing',
-                        hintText: 'e.g. 10:00 AM',
+                        labelText: 'Start Time',
+                        hintText: '09:00',
                         prefixIcon: const Icon(
                           Icons.access_time_outlined,
                           size: 20,
                         ),
-                        suffixIcon: _timeController.text.isNotEmpty
+                        suffixIcon: _startTimeController.text.isNotEmpty
                             ? IconButton(
                                 icon: const Icon(Icons.clear, size: 18),
-                                onPressed: () =>
-                                    setState(() => _timeController.clear()),
+                                onPressed: () => setState(
+                                    () => _startTimeController.clear()),
                               )
                             : null,
                         border: OutlineInputBorder(
@@ -445,6 +478,49 @@ class _BatchFormSheetState extends ConsumerState<BatchFormSheet> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 14),
+
+              // End Time Row
+              TextFormField(
+                controller: _endTimeController,
+                readOnly: true,
+                onTap: _pickEndTime,
+                validator: (v) {
+                  final s = _startTimeController.text.trim();
+                  final e = (v ?? '').trim();
+                  if (s.isEmpty && e.isEmpty) return null;
+                  if (e.isEmpty) return 'Select end time';
+                  if (!BatchModel.isValidHhMm(e)) return 'Use HH:mm';
+                  if (s.isNotEmpty && !BatchModel.isEndAfterStart(s, e)) {
+                    return 'End time must be after start time';
+                  }
+                  return null;
+                },
+                decoration: InputDecoration(
+                  labelText: 'End Time',
+                  hintText: '10:30',
+                  helperText: isEditing &&
+                          _startTimeController.text.isEmpty &&
+                          _endTimeController.text.isEmpty &&
+                          (widget.batchToEdit?.time.trim().isNotEmpty ?? false)
+                      ? 'Legacy timing: ${widget.batchToEdit!.time}'
+                      : null,
+                  prefixIcon: const Icon(
+                    Icons.schedule_outlined,
+                    size: 20,
+                  ),
+                  suffixIcon: _endTimeController.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear, size: 18),
+                          onPressed: () =>
+                              setState(() => _endTimeController.clear()),
+                        )
+                      : null,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
               ),
               const SizedBox(height: 14),
 

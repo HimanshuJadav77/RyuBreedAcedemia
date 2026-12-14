@@ -1,6 +1,7 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../core/subscription/subscription_checkout_helper.dart';
 import '../../../core/subscription/subscription_model.dart';
@@ -11,6 +12,7 @@ import '../../../core/ui/gradient_button.dart';
 import '../../../database/sqlite_service.dart';
 import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
+import '../../../routes/app_routes.dart';
 import '../../../theme/app_theme.dart';
 
 /// Full Subscription management page displaying active plan, dynamic quotas,
@@ -696,10 +698,34 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
 
     if (!widget.showAppBar) return body;
 
-    return Scaffold(
-      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
-      appBar: AppBar(
-        title: const Text('Subscription'),
+    void handleBackNavigation() {
+      final nav = Navigator.of(context);
+      if (nav.canPop()) {
+        nav.pop();
+        return;
+      }
+      final isLoggedIn = ref.read(appStateProvider).isLoggedIn;
+      final fallback = isLoggedIn ? AppRoutes.dashboard : AppRoutes.login;
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        router.go(fallback);
+      }
+    }
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) handleBackNavigation();
+      },
+      child: Scaffold(
+        backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            tooltip: 'Back',
+            onPressed: handleBackNavigation,
+          ),
+          title: const Text('Subscription'),
         actions: [
           IconButton(
             tooltip: 'Refresh plans & status',
@@ -720,6 +746,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
         ],
       ),
       body: body,
+      ),
     );
   }
 

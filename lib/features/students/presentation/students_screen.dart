@@ -47,36 +47,27 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
   ) async {
     final confirmed = await AppDialogs.showConfirm(
       context,
-      title: 'Delete Student',
-      message: 'Are you sure you want to remove ${student.name}?',
-      confirmLabel: 'Delete',
+      title: 'Mark Student as Left',
+      message:
+          'Mark ${student.name} as Inactive/Left? Their Student ID, roll number, attendance, and fee history will be preserved.',
+      confirmLabel: 'Mark Left',
       isDestructive: true,
     );
 
     if (confirmed) {
       final appState = ref.read(appStateProvider);
-      await ref
-          .read(studentsProvider.notifier)
-          .deleteStudent(student.id, instituteId: appState.instituteId);
-      if (student.isActive && student.batch.trim().isNotEmpty) {
-        final batches = ref.read(batchesProvider).valueOrNull ?? [];
-        final matchingBatch = batches
-            .where(
-              (b) => b.name.toLowerCase() == student.batch.trim().toLowerCase(),
-            )
-            .firstOrNull;
-        if (matchingBatch != null) {
-          await ref
-              .read(batchesProvider.notifier)
-              .decrementEnrolled(matchingBatch.id);
-        }
-        ref.invalidate(batchesProvider);
-      }
+      await ref.read(studentsProvider.notifier).markStudentLeft(
+            student.id,
+            instituteId: appState.instituteId,
+            leftOn: DateTime.now(),
+            leftStatus: 'Inactive',
+          );
+      ref.invalidate(batchesProvider);
       if (context.mounted) {
         await AppDialogs.showSuccess(
           context,
-          'Removed ${student.name}.',
-          title: 'Student Removed',
+          'Marked ${student.name} as left. Historical records preserved.',
+          title: 'Student Marked Left',
         );
       }
     }

@@ -1,11 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../database/sqlite_service.dart';
 import '../state/app_state.dart';
+import '../sync/sync_manager.dart';
 import '../repositories/attendance_repository.dart';
 
 class AttendanceRecordsNotifier extends AsyncNotifier<List<AttendanceRecordModel>> {
   @override
   Future<List<AttendanceRecordModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('AttendanceRecords'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     final dbService = SQLiteService();
     final data = await dbService.queryAll('AttendanceRecords');
     return data.map((e) => AttendanceRecordModel(
@@ -66,6 +72,36 @@ final attendanceRecordsByStudentProvider = Provider.family<List<AttendanceRecord
     if (list == null) return [];
     return list.where((r) => r.studentId == studentId).toList();
   }));
+});
+
+/// Targeted per-student attendance provider backed by indexed SQLite `getByStudent`,
+/// while still reacting to `attendanceRecordsProvider` invalidations (local saves & real-time sync).
+final studentAttendanceProvider = FutureProvider.family
+    .autoDispose<List<AttendanceRecordModel>, ({String id, String studentId})>((ref, key) async {
+  final allAsync = ref.watch(attendanceRecordsProvider);
+  final inMemory = allAsync.valueOrNull;
+  final instId = SQLiteService().activeInstituteId;
+  if (instId != null && instId.isNotEmpty) {
+    try {
+      final dbRows = await AttendanceRepository().getByStudent(
+        key.id,
+        studentCode: key.studentId,
+      );
+      if (dbRows.isNotEmpty || inMemory == null || inMemory.isEmpty) {
+        return dbRows;
+      }
+    } catch (_) {
+      // Fallback to in-memory records in isolated widget tests
+    }
+  }
+  if (inMemory != null) {
+    return inMemory
+        .where((r) =>
+            r.studentId == key.id ||
+            (key.studentId.isNotEmpty && r.studentId == key.studentId))
+        .toList();
+  }
+  return const [];
 });
 
 final attendanceRecordsByBatchProvider = Provider.family<List<AttendanceRecordModel>, String>((ref, batchId) {

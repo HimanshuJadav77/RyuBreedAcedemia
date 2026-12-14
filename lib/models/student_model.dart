@@ -11,11 +11,14 @@ class StudentModel {
   final double attendancePct;
   final double feeDue;
   final double feePaid;
-  final String status; // Active / Inactive
+  final String status; // Active / Inactive / Graduated / Transferred
   final DateTime admissionDate;
   String attendanceToday; // Present / Absent / Late
   final String avatarUrl; // Local placeholder (emoji/initials)
   final String recentRank;
+  final String? batchId;
+  final DateTime? leftOn;
+  final String? academicYear;
 
   StudentModel({
     required this.id,
@@ -34,6 +37,9 @@ class StudentModel {
     this.attendanceToday = 'Present',
     required this.avatarUrl,
     required this.recentRank,
+    this.batchId,
+    this.leftOn,
+    this.academicYear,
   });
 
   StudentModel copyWith({
@@ -53,6 +59,10 @@ class StudentModel {
     String? attendanceToday,
     String? avatarUrl,
     String? recentRank,
+    String? batchId,
+    DateTime? leftOn,
+    bool clearLeftOn = false,
+    String? academicYear,
   }) {
     return StudentModel(
       id: id ?? this.id,
@@ -71,6 +81,9 @@ class StudentModel {
       attendanceToday: attendanceToday ?? this.attendanceToday,
       avatarUrl: avatarUrl ?? this.avatarUrl,
       recentRank: recentRank ?? this.recentRank,
+      batchId: batchId ?? this.batchId,
+      leftOn: clearLeftOn ? null : (leftOn ?? this.leftOn),
+      academicYear: academicYear ?? this.academicYear,
     );
   }
 

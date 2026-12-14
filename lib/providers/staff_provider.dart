@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/staff_model.dart';
 import '../repositories/staff_repository.dart';
+import '../sync/sync_manager.dart';
 
 /// Provider for the StaffRepository.
 final staffRepositoryProvider = Provider<IStaffRepository>((ref) {
@@ -14,6 +15,11 @@ class StaffNotifier extends AsyncNotifier<List<StaffModel>> {
 
   @override
   Future<List<StaffModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('Staff'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     return _repository.getAllStaff();
   }
 

@@ -101,46 +101,16 @@ void main() {
     });
 
     test('SQLite integration: insertOrUpdateFromRemote handles doc with status: Active without failing CHECK constraint', () async {
+      final service = SQLiteService();
       final db = await openDatabase(
         inMemoryDatabasePath,
         version: 1,
+        singleInstance: false,
         onCreate: (d, v) async {
-          await d.execute('''
-            CREATE TABLE Settings (
-              key TEXT PRIMARY KEY,
-              value TEXT,
-              lastUpdated INTEGER
-            );
-          ''');
-          await d.execute('''
-            CREATE TABLE Students (
-              id TEXT PRIMARY KEY,
-              instituteId TEXT NOT NULL,
-              studentId TEXT NOT NULL,
-              name TEXT NOT NULL,
-              batch TEXT NOT NULL,
-              rollNo TEXT NOT NULL,
-              phone TEXT,
-              parentName TEXT,
-              parentPhone TEXT,
-              attendancePct REAL DEFAULT 0 CHECK (attendancePct >= 0 AND attendancePct <= 100),
-              feeDue REAL DEFAULT 0 CHECK (feeDue >= 0),
-              feePaid REAL DEFAULT 0 CHECK (feePaid >= 0),
-              feeDuePaise INTEGER DEFAULT 0 CHECK (feeDuePaise >= 0),
-              feePaidPaise INTEGER DEFAULT 0 CHECK (feePaidPaise >= 0),
-              status TEXT DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'graduated', 'transferred')),
-              admissionDate INTEGER NOT NULL,
-              attendanceToday TEXT DEFAULT 'Present',
-              avatarUrl TEXT,
-              recentRank TEXT,
-              syncStatus INTEGER DEFAULT 0 CHECK (syncStatus IN (0, 1)),
-              lastModified INTEGER NOT NULL
-            );
-          ''');
+          await d.execute('PRAGMA foreign_keys = ON;');
         },
       );
-
-      final service = SQLiteService();
+      await service.createAllTablesForTesting(db);
       service.setDatabaseForTesting(db);
 
       // Exact document payload from terminal log
@@ -174,85 +144,21 @@ void main() {
       expect(rows.first['syncStatus'], 1);
       expect(rows.first['name'], 'Prem');
 
+      service.setDatabaseForTesting(null);
       await db.close();
     });
 
     test('SQLite integration: foreign key constraints succeed with PRAGMA foreign_keys = ON on unseeded institute', () async {
+      final service = SQLiteService();
       final db = await openDatabase(
         inMemoryDatabasePath,
         version: 1,
+        singleInstance: false,
         onCreate: (d, v) async {
           await d.execute('PRAGMA foreign_keys = ON;');
-          await d.execute('''
-            CREATE TABLE Settings (
-              key TEXT PRIMARY KEY,
-              value TEXT,
-              lastUpdated INTEGER NOT NULL
-            );
-          ''');
-          await d.execute('''
-            CREATE TABLE Batches (
-              id TEXT PRIMARY KEY,
-              instituteId TEXT NOT NULL,
-              name TEXT NOT NULL,
-              subject TEXT NOT NULL,
-              time TEXT NOT NULL,
-              room TEXT,
-              capacity INTEGER DEFAULT 30 CHECK (capacity > 0),
-              enrolled INTEGER DEFAULT 0 CHECK (enrolled >= 0),
-              teacher TEXT,
-              badgeColor INTEGER,
-              syncStatus INTEGER DEFAULT 0 CHECK (syncStatus IN (0, 1)),
-              lastModified INTEGER NOT NULL,
-              FOREIGN KEY (instituteId) REFERENCES Settings(key) ON DELETE CASCADE
-            );
-          ''');
-          await d.execute('''
-            CREATE TABLE Students (
-              id TEXT PRIMARY KEY,
-              instituteId TEXT NOT NULL,
-              studentId TEXT NOT NULL,
-              name TEXT NOT NULL,
-              batch TEXT NOT NULL,
-              rollNo TEXT NOT NULL,
-              phone TEXT,
-              parentName TEXT,
-              parentPhone TEXT,
-              attendancePct REAL DEFAULT 0,
-              feeDue REAL DEFAULT 0,
-              feePaid REAL DEFAULT 0,
-              status TEXT DEFAULT 'active',
-              admissionDate INTEGER NOT NULL,
-              attendanceToday TEXT DEFAULT 'Present',
-              avatarUrl TEXT,
-              recentRank TEXT,
-              syncStatus INTEGER DEFAULT 0,
-              lastModified INTEGER NOT NULL,
-              FOREIGN KEY (instituteId) REFERENCES Settings(key) ON DELETE CASCADE
-            );
-          ''');
-          await d.execute('''
-            CREATE TABLE FeePayments (
-              id TEXT PRIMARY KEY,
-              instituteId TEXT NOT NULL,
-              studentId TEXT NOT NULL,
-              studentName TEXT NOT NULL,
-              batch TEXT NOT NULL,
-              amount REAL NOT NULL CHECK (amount > 0),
-              paymentMethod TEXT NOT NULL,
-              receiptNo TEXT NOT NULL,
-              paymentDate INTEGER NOT NULL,
-              status TEXT DEFAULT 'pending',
-              syncStatus INTEGER DEFAULT 0,
-              lastModified INTEGER NOT NULL,
-              FOREIGN KEY (instituteId) REFERENCES Settings(key) ON DELETE CASCADE,
-              FOREIGN KEY (studentId) REFERENCES Students(id) ON DELETE CASCADE
-            );
-          ''');
         },
       );
-
-      final service = SQLiteService();
+      await service.createAllTablesForTesting(db);
       service.setDatabaseForTesting(db);
 
       const instId = 'r8gGkQN9nbWcLjIdSJV7zuYYEFC2';

@@ -1,7 +1,7 @@
 // ignore_for_file: subtype_of_sealed_class
 
+import 'dart:async';
 import 'dart:convert';
-import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -130,6 +130,26 @@ class EmulatorFirestore implements FirebaseFirestore {
     if (res.statusCode >= 400) {
       throw Exception('adminSetDoc failed on $path (${res.statusCode}): ${res.body}');
     }
+    notifyPathChanged(cleanPath);
+  }
+
+  /// Direct admin delete that bypasses client security rules
+  Future<void> adminDeleteDoc(String path) async {
+    final cleanPath = path.startsWith('/') ? path.substring(1) : path;
+    final url = Uri.parse('$baseUrl/$cleanPath');
+    final res = await http.delete(url, headers: getHeaders(isAdmin: true));
+    if (res.statusCode >= 400 && res.statusCode != 404) {
+      throw Exception('adminDeleteDoc failed on $path (${res.statusCode}): ${res.body}');
+    }
+    notifyPathChanged(cleanPath);
+  }
+
+  final StreamController<String> _changeController = StreamController<String>.broadcast();
+  Stream<String> get onPathChanged => _changeController.stream;
+
+  void notifyPathChanged(String docOrColPath) {
+    if (_changeController.isClosed) return;
+    _changeController.add(docOrColPath);
   }
 
   /// Direct admin get that bypasses client security rules
@@ -204,6 +224,59 @@ class EmulatorCollectionReference
   @override
   Future<EmulatorQuerySnapshot> get([GetOptions? options]) async {
     return EmulatorQuery(firestore, path).get(options);
+  }
+
+  @override
+  Stream<QuerySnapshot<Map<String, dynamic>>> snapshots({
+    bool includeMetadataChanges = false,
+    ListenSource source = ListenSource.defaultSource,
+  }) {
+    var prevDocs = <String, EmulatorQueryDocumentSnapshot>{};
+    Future<EmulatorQuerySnapshot> buildSnapshot() async {
+      final snap = await get();
+      final nextDocs = {for (final d in snap.docs) d.id: d};
+      final changes = <DocumentChange<Map<String, dynamic>>>[];
+      for (final d in snap.docs) {
+        if (!prevDocs.containsKey(d.id)) {
+          changes.add(EmulatorDocumentChange(DocumentChangeType.added, d));
+        } else if (jsonEncode(prevDocs[d.id]!.data()) != jsonEncode(d.data())) {
+          changes.add(EmulatorDocumentChange(DocumentChangeType.modified, d));
+        }
+      }
+      for (final entry in prevDocs.entries) {
+        if (!nextDocs.containsKey(entry.key)) {
+          changes.add(EmulatorDocumentChange(DocumentChangeType.removed, entry.value));
+        }
+      }
+      prevDocs = nextDocs;
+      return EmulatorQuerySnapshot(snap.docs, changes);
+    }
+
+    StreamSubscription<String>? pathSub;
+    late final StreamController<QuerySnapshot<Map<String, dynamic>>> controller;
+    controller = StreamController<QuerySnapshot<Map<String, dynamic>>>(
+      onListen: () async {
+        pathSub = firestore.onPathChanged.listen((changed) async {
+          if (changed == path || changed.startsWith('$path/')) {
+            try {
+              if (!controller.isClosed) controller.add(await buildSnapshot());
+            } catch (e, st) {
+              if (!controller.isClosed) controller.addError(e, st);
+            }
+          }
+        });
+        try {
+          if (!controller.isClosed) controller.add(await buildSnapshot());
+        } catch (e, st) {
+          if (!controller.isClosed) controller.addError(e, st);
+        }
+      },
+      onCancel: () async {
+        await pathSub?.cancel();
+        if (!controller.isClosed) await controller.close();
+      },
+    );
+    return controller.stream;
   }
 
   @override
@@ -399,6 +472,39 @@ class EmulatorDocumentReference
         message: 'Document set failed (${res.statusCode}): ${res.body}',
       );
     }
+    firestore.notifyPathChanged(path);
+  }
+
+  @override
+  Stream<DocumentSnapshot<Map<String, dynamic>>> snapshots({
+    bool includeMetadataChanges = false,
+    ListenSource source = ListenSource.defaultSource,
+  }) {
+    StreamSubscription<String>? pathSub;
+    late final StreamController<DocumentSnapshot<Map<String, dynamic>>> controller;
+    controller = StreamController<DocumentSnapshot<Map<String, dynamic>>>(
+      onListen: () async {
+        pathSub = firestore.onPathChanged.listen((changed) async {
+          if (changed == path) {
+            try {
+              if (!controller.isClosed) controller.add(await get());
+            } catch (e, st) {
+              if (!controller.isClosed) controller.addError(e, st);
+            }
+          }
+        });
+        try {
+          if (!controller.isClosed) controller.add(await get());
+        } catch (e, st) {
+          if (!controller.isClosed) controller.addError(e, st);
+        }
+      },
+      onCancel: () async {
+        await pathSub?.cancel();
+        if (!controller.isClosed) await controller.close();
+      },
+    );
+    return controller.stream;
   }
 
   @override
@@ -443,12 +549,33 @@ class EmulatorWriteBatch implements WriteBatch {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class EmulatorDocumentChange
+    implements DocumentChange<Map<String, dynamic>> {
+  @override
+  final DocumentChangeType type;
+  @override
+  final EmulatorQueryDocumentSnapshot doc;
+
+  EmulatorDocumentChange(this.type, this.doc);
+
+  @override
+  int get newIndex => 0;
+
+  @override
+  int get oldIndex => 0;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class EmulatorQuerySnapshot
     implements QuerySnapshot<Map<String, dynamic>> {
   @override
   final List<EmulatorQueryDocumentSnapshot> docs;
+  @override
+  final List<DocumentChange<Map<String, dynamic>>> docChanges;
 
-  EmulatorQuerySnapshot(this.docs);
+  EmulatorQuerySnapshot(this.docs, [this.docChanges = const []]);
 
   @override
   int get size => docs.length;

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../repositories/scheduling_repository.dart';
+import '../sync/sync_manager.dart';
 import '../state/app_state.dart';
 
 /// Clean model representing a lecture / period slot in the weekly timetable.
@@ -93,6 +94,11 @@ class TimetableNotifier extends AsyncNotifier<List<TimetableSlotModel>> {
 
   @override
   Future<List<TimetableSlotModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('Timetable'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     return _repository.getTimetableSlots();
   }
 
@@ -138,6 +144,11 @@ class HolidaysNotifier extends AsyncNotifier<List<HolidayModel>> {
 
   @override
   Future<List<HolidayModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('Holidays'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     return _repository.getHolidays();
   }
 

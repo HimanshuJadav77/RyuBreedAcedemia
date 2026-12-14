@@ -186,7 +186,7 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
       }
     }
 
-    // 3. Validate duplicate roll numbers against existing records in SQLite database / state
+    // 3. Validate duplicate active roll numbers against existing records in SQLite database / state
     final existingStudents = ref.read(studentsProvider).valueOrNull ?? [];
     for (int i = 0; i < _entries.length; i++) {
       final entry = _entries[i];
@@ -195,13 +195,14 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
       if (roll.isNotEmpty && batch.isNotEmpty) {
         final duplicate = existingStudents.any(
           (s) =>
+              s.isActive &&
               s.batch.trim().toLowerCase() == batch.toLowerCase() &&
               s.rollNo.trim().toLowerCase() == roll.toLowerCase(),
         );
         if (duplicate) {
           hasValidationErrors = true;
           entry.isExpanded = true;
-          entry.rollError = 'Roll #$roll already exists in batch "$batch"';
+          entry.rollError = 'Roll #$roll is already assigned to an active student in batch "$batch"';
         }
       }
     }
@@ -221,7 +222,7 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
       SubscriptionGuardModal.showForScreen(context, AppScreenKey.students);
       return;
     }
-    final currentCount = existingStudents.length;
+    final currentCount = existingStudents.where((s) => s.isActive).length;
     if (!sub.canAddStudent(currentCount + _entries.length - 1)) {
       final limitStr = sub.effectiveQuotas.isStudentsUnlimited ? 'Unlimited' : '${sub.maxStudents}';
       SubscriptionGuardModal.showForQuota(
@@ -243,24 +244,32 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
       final currentStudents = ref.read(studentsProvider).valueOrNull ?? appState.students;
       int startingCount = currentStudents.length;
 
+      final allBatchesForMap = ref.read(batchesProvider).valueOrNull ?? [];
+      final now = DateTime.now();
+      final canonicalDate = DateTime.utc(now.year, now.month, now.day);
       final newStudents = <StudentModel>[];
       for (int i = 0; i < _entries.length; i++) {
         final entry = _entries[i];
         final nextNum = ++startingCount;
+        final batchName = entry.selectedBatch!.trim();
+        final matchedBatch = allBatchesForMap
+            .where((b) => b.name.toLowerCase() == batchName.toLowerCase())
+            .firstOrNull;
         final student = StudentModel(
           id: 'STU-${baseTimestamp + i}',
           studentId: 'STD-${nextNum.toString().padLeft(3, '0')}',
           name: entry.nameController.text.trim(),
           rollNo: entry.rollController.text.trim(),
-          batch: entry.selectedBatch!.trim(),
-          phone: entry.phoneController.text.trim(),
+          batch: batchName,
+          batchId: matchedBatch?.id,
+          phone: Validators.normalizeIndianMobile(entry.phoneController.text),
           parentName: entry.parentNameController.text.trim(),
-          parentPhone: entry.parentPhoneController.text.trim(),
+          parentPhone: Validators.normalizeIndianMobile(entry.parentPhoneController.text),
           attendancePct: 100.0,
           feeDue: 0.0,
           feePaid: 0.0,
           status: entry.status,
-          admissionDate: DateTime.now(),
+          admissionDate: canonicalDate,
           attendanceToday: 'Present',
           avatarUrl: '👨‍🎓',
           recentRank: '-',
@@ -633,7 +642,7 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
                         prefixIcon: Icon(Icons.phone_outlined, size: 20),
                         isDense: true,
                       ),
-                      validator: (val) => Validators.phone(
+                      validator: (val) => Validators.indianMobile(
                         val,
                         isRequired: false,
                         fieldName: 'phone number',
@@ -670,7 +679,7 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
                               prefixIcon: Icon(Icons.chat_bubble_outline, size: 20),
                               isDense: true,
                             ),
-                            validator: (val) => Validators.phone(
+                            validator: (val) => Validators.indianMobile(
                               val,
                               isRequired: false,
                               fieldName: 'parent phone',

@@ -258,10 +258,10 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.text("Today's Batch Schedule"), findsOneWidget);
-        expect(find.text('Grade 12 Physics'), findsOneWidget);
-        expect(find.text('Physics • 10:00 AM • Lab 2'), findsOneWidget);
-        expect(find.text('28/30'), findsOneWidget);
+        expect(find.text("Today's Batch Schedule"), findsNothing);
+        expect(find.text('Overview'), findsOneWidget);
+        expect(find.text('Students'), findsOneWidget);
+        expect(find.text('Batches'), findsOneWidget);
       },
     );
 
@@ -290,8 +290,8 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.text("Today's Batch Schedule"), findsOneWidget);
-        expect(find.text('No Batches Scheduled'), findsOneWidget);
+        expect(find.text("Today's Batch Schedule"), findsNothing);
+        expect(find.text('No Batches Scheduled'), findsNothing);
         expect(find.text('Fees Collected'), findsOneWidget);
         expect(find.text('Due: ₹3000'), findsOneWidget);
       },

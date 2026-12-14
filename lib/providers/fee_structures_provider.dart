@@ -2,11 +2,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/security/data_cipher.dart';
 import '../database/sqlite_service.dart';
 import '../state/app_state.dart';
+import '../sync/sync_manager.dart';
 import '../repositories/fee_repository.dart';
 
 class FeeStructuresNotifier extends AsyncNotifier<List<FeeStructureModel>> {
   @override
   Future<List<FeeStructureModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('FeeStructures'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     final dbService = SQLiteService();
     final data = await dbService.queryAll('FeeStructures');
     return data.map((e) => FeeStructureModel(
@@ -74,6 +80,11 @@ class FeeStructuresNotifier extends AsyncNotifier<List<FeeStructureModel>> {
 class FeePaymentsNotifier extends AsyncNotifier<List<FeePaymentModel>> {
   @override
   Future<List<FeePaymentModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('FeePayments'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     final dbService = SQLiteService();
     final data = await dbService.queryAll('FeePayments');
     return data.map((e) => FeePaymentModel(

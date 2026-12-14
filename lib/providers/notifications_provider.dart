@@ -2,10 +2,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:convert';
 import '../database/sqlite_service.dart';
 import '../state/app_state.dart';
+import '../sync/sync_manager.dart';
 
 class NotificationsNotifier extends AsyncNotifier<List<NotificationModel>> {
   @override
   Future<List<NotificationModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('Notifications'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     final dbService = SQLiteService();
     final data = await dbService.queryAll('Notifications');
     return data.map((e) => NotificationModel(

@@ -99,14 +99,6 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
       return;
     }
 
-    if (_selectedStudent!.feeDue > 0 && amount > _selectedStudent!.feeDue + 0.001) {
-      await AppDialogs.showWarning(
-        context,
-        'Payment amount (₹${amount.toStringAsFixed(0)}) cannot exceed remaining due (₹${_selectedStudent!.feeDue.toStringAsFixed(0)}).',
-      );
-      return;
-    }
-
     if (!SubscriptionFeatureGuard.protectScreen(
       context,
       ref,

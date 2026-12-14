@@ -26,6 +26,28 @@ class AttendanceRepository implements BaseRepository<AttendanceRecordModel> {
     return _fromMap(rows.first);
   }
 
+  /// Targeted indexed query for a single student's attendance records using `idx_attendance_student_date`.
+  Future<List<AttendanceRecordModel>> getByStudent(
+    String studentDocId, {
+    String? studentCode,
+  }) async {
+    final docId = studentDocId.trim();
+    final code = (studentCode ?? '').trim();
+    if (docId.isEmpty && code.isEmpty) return [];
+    final useBoth = docId.isNotEmpty && code.isNotEmpty && docId != code;
+    final rows = await dbService.queryAll(
+      tableName,
+      where: useBoth ? 'studentId IN (?, ?)' : 'studentId = ?',
+      whereArgs: useBoth ? [docId, code] : [docId.isNotEmpty ? docId : code],
+    );
+    return rows.map((e) => _fromMap(e)).toList()
+      ..sort((a, b) {
+        final dateCmp = b.date.compareTo(a.date);
+        if (dateCmp != 0) return dateCmp;
+        return b.markedAt.compareTo(a.markedAt);
+      });
+  }
+
   @override
   Future<int> insert(AttendanceRecordModel record) async {
     return await dbService.insert(tableName, _toMap(record));

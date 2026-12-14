@@ -68,23 +68,8 @@ class FeeRepository {
           throw ArgumentError('Payment amount must be greater than zero.');
         }
 
-        // Prevent overpayment against existing positive student due
-        final stuRows = await txn.query(
-          'Students',
-          columns: ['feeDue'],
-          where: 'id = ? AND instituteId = ?',
-          whereArgs: [payment.studentId, instituteId],
-          limit: 1,
-        );
-        if (stuRows.isNotEmpty) {
-          final currentDue = (stuRows.first['feeDue'] as num?)?.toDouble() ?? 0.0;
-          if (currentDue > 0 && roundedAmount > currentDue + 0.001) {
-            throw ArgumentError(
-              'Payment amount (₹${roundedAmount.toStringAsFixed(0)}) exceeds remaining due (₹${currentDue.toStringAsFixed(0)}).',
-            );
-          }
-        }
-
+        // Advance and multi-month payments are permitted; any excess over current due
+        // reduces feeDue to 0.0 and increases feePaid for future-month allocation.
         final amountPaise = (roundedAmount * 100).round();
 
         final payData = {

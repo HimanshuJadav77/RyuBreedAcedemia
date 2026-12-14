@@ -489,6 +489,26 @@ class SyncManager {
   void Function(SyncResult result)? _onAutoSyncCompleted;
   Duration _autoBackupDebounce = const Duration(seconds: 6);
 
+  // Real-time Firestore incoming sync state
+  final StreamController<Set<String>> _remoteDataChangedController =
+      StreamController<Set<String>>.broadcast();
+  Stream<Set<String>> get onRemoteDataChanged =>
+      _remoteDataChangedController.stream;
+
+  final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
+      _realtimeCollectionSubs = [];
+  final List<StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>>
+      _realtimeSettingsSubs = [];
+  String? _realtimeInstituteId;
+  Timer? _realtimeEmitTimer;
+  Timer? _realtimeReconnectTimer;
+  int _realtimeReconnectAttempts = 0;
+  final Set<String> _pendingChangedTables = {};
+  Future<void> _realtimeWriteChain = Future.value();
+
+  bool get isRealtimeListening =>
+      _realtimeInstituteId != null && _realtimeCollectionSubs.isNotEmpty;
+
   bool get isSyncing => _isSyncing;
 
   /// Backward-compatible alias for existing callers
@@ -531,6 +551,18 @@ class SyncManager {
       if (entry.value is Timestamp) {
         sanitized[entry.key] =
             (entry.value as Timestamp).millisecondsSinceEpoch;
+      }
+    }
+    final lm = sanitized['lastModified'];
+    if (lm == null || (lm is num && lm <= 0)) {
+      final updatedAt = sanitized['updatedAt'];
+      if (updatedAt is num && updatedAt > 0) {
+        sanitized['lastModified'] = updatedAt.toInt();
+      } else if (updatedAt is String && updatedAt.trim().isNotEmpty) {
+        final parsed = DateTime.tryParse(updatedAt.trim());
+        if (parsed != null) {
+          sanitized['lastModified'] = parsed.millisecondsSinceEpoch;
+        }
       }
     }
     return sanitized;
@@ -1376,7 +1408,8 @@ class SyncManager {
   }
 
   /// Subscribes to local SQLite mutations for [instituteId] and triggers a
-  /// debounced automatic cloud backup when records change.
+  /// debounced automatic cloud backup when records change, while also starting
+  /// incoming real-time Firestore listeners for [instituteId].
   void startAutoSyncListener(
     String instituteId, {
     void Function(SyncResult result)? onAutoSyncCompleted,
@@ -1389,6 +1422,7 @@ class SyncManager {
     _localDataSub = _dbService.onLocalDataChanged.listen((_) {
       scheduleAutoBackup(instituteId);
     });
+    startRealtimeListeners(instituteId);
   }
 
   void stopAutoSyncListener() {
@@ -1398,6 +1432,156 @@ class SyncManager {
     _autoBackupDebounceTimer = null;
     _autoBackupInstituteId = null;
     _onAutoSyncCompleted = null;
+    unawaited(stopRealtimeListeners());
+  }
+
+  void _enqueueRealtimeChange(String tableName, Future<void> Function() task) {
+    _realtimeWriteChain = _realtimeWriteChain.then((_) async {
+      try {
+        await task();
+      } catch (e) {
+        AppLogger.warning('Real-time sync write error for $tableName: $e');
+      }
+    });
+  }
+
+  void _scheduleRemoteTablesEmit(String tableName) {
+    _pendingChangedTables.add(tableName);
+    _realtimeEmitTimer?.cancel();
+    _realtimeEmitTimer = Timer(const Duration(milliseconds: 120), () {
+      if (_pendingChangedTables.isEmpty || _remoteDataChangedController.isClosed) {
+        return;
+      }
+      final batch = Set<String>.from(_pendingChangedTables);
+      _pendingChangedTables.clear();
+      _remoteDataChangedController.add(batch);
+    });
+  }
+
+  void _handleRealtimeListenerError(String instituteId, String scope, Object err) {
+    AppLogger.warning('Firestore real-time listener error ($scope): $err');
+    if (_realtimeInstituteId != instituteId) return;
+    if (_realtimeReconnectAttempts >= 3) return;
+    _realtimeReconnectTimer?.cancel();
+    final delaySecs = 3 * (_realtimeReconnectAttempts + 1);
+    _realtimeReconnectTimer = Timer(Duration(seconds: delaySecs), () {
+      if (_realtimeInstituteId != instituteId) return;
+      _realtimeReconnectAttempts++;
+      final target = instituteId;
+      stopRealtimeListeners().then((_) => startRealtimeListeners(target));
+    });
+  }
+
+  /// Starts institute-scoped Firestore `.snapshots()` listeners for all 13 synced
+  /// collections and 3 synced settings documents. Safe to call repeatedly.
+  Future<void> startRealtimeListeners(String instituteId) async {
+    if (!_canScheduleAutoBackup(instituteId)) return;
+    if (_realtimeInstituteId == instituteId && _realtimeCollectionSubs.isNotEmpty) {
+      return;
+    }
+    await stopRealtimeListeners();
+    _realtimeInstituteId = instituteId;
+    _realtimeReconnectAttempts = 0;
+
+    final instDoc = _firestore.collection('institutes').doc(instituteId);
+
+    for (final mapping in syncTableMappings) {
+      final table = mapping['table']!;
+      final collection = mapping['collection']!;
+      final pk = mapping['pk']!;
+      final sub = instDoc.collection(collection).snapshots().listen(
+        (snapshot) {
+          if (_realtimeInstituteId != instituteId) return;
+          if (snapshot.docChanges.isEmpty) return;
+
+          for (final change in snapshot.docChanges) {
+            final doc = change.doc;
+            _enqueueRealtimeChange(table, () async {
+              if (_realtimeInstituteId != instituteId) return;
+              if (change.type == DocumentChangeType.removed) {
+                final tombstones = await _dbService
+                    .queryAll(
+                      'DeletedRecords',
+                      where: 'tableName = ? AND recordId = ? AND instituteId = ?',
+                      whereArgs: [table, doc.id, instituteId],
+                    )
+                    .catchError((_) => <Map<String, dynamic>>[]);
+                if (tombstones.isNotEmpty) return;
+                final removed = await _dbService.deleteFromRemote(table, pk, doc.id);
+                if (removed) {
+                  _scheduleRemoteTablesEmit(table);
+                }
+                return;
+              }
+
+              final raw = doc.data();
+              if (raw == null || raw.isEmpty) {
+                AppLogger.warning('Real-time sync skipped empty/malformed doc ${doc.id} in $collection');
+                return;
+              }
+              final data = _sanitizeRemoteData(raw);
+              data[pk] = data[pk] ?? doc.id;
+              data['instituteId'] = instituteId;
+              final decoded = _decodeJsonFieldsFromRemote(table, data);
+              await _dbService.insertOrUpdateFromRemote(table, decoded, pk);
+              _scheduleRemoteTablesEmit(table);
+            });
+          }
+        },
+        onError: (Object err) => _handleRealtimeListenerError(instituteId, collection, err),
+      );
+      _realtimeCollectionSubs.add(sub);
+    }
+
+    const settingsTableMap = {
+      'staff_directory': 'Staff',
+      'institute_timetable': 'Timetable',
+      'institute_holidays': 'Holidays',
+    };
+    for (final entry in settingsTableMap.entries) {
+      final baseKey = entry.key;
+      final notifyKey = entry.value;
+      final sub = instDoc.collection('settings').doc(baseKey).snapshots().listen(
+        (doc) {
+          if (_realtimeInstituteId != instituteId || !doc.exists) return;
+          final data = doc.data();
+          if (data == null || data['value'] == null) return;
+          _enqueueRealtimeChange(notifyKey, () async {
+            if (_realtimeInstituteId != instituteId) return;
+            final dirty = await _dbService.getSetting('${baseKey}_dirty_$instituteId');
+            if (dirty == '1') return;
+            final rawVal = data['value'];
+            final encodedVal = rawVal is String ? rawVal : jsonEncode(rawVal);
+            final scopedKey = '${baseKey}_$instituteId';
+            final existingVal = await _dbService.getSetting(scopedKey);
+            if (existingVal == encodedVal) return;
+            await _dbService.setSetting(scopedKey, encodedVal);
+            await _dbService.setSetting('${baseKey}_legacy_owner', instituteId);
+            _scheduleRemoteTablesEmit(notifyKey);
+          });
+        },
+        onError: (Object err) => _handleRealtimeListenerError(instituteId, 'settings/$baseKey', err),
+      );
+      _realtimeSettingsSubs.add(sub);
+    }
+  }
+
+  /// Cancels all active Firestore real-time listeners and pending emit/reconnect timers.
+  Future<void> stopRealtimeListeners() async {
+    _realtimeInstituteId = null;
+    _realtimeEmitTimer?.cancel();
+    _realtimeEmitTimer = null;
+    _realtimeReconnectTimer?.cancel();
+    _realtimeReconnectTimer = null;
+    _pendingChangedTables.clear();
+    for (final sub in _realtimeCollectionSubs) {
+      await sub.cancel();
+    }
+    _realtimeCollectionSubs.clear();
+    for (final sub in _realtimeSettingsSubs) {
+      await sub.cancel();
+    }
+    _realtimeSettingsSubs.clear();
   }
 
   void scheduleAutoBackup([String? instituteIdOverride]) {

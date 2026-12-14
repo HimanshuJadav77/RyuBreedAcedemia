@@ -504,14 +504,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Verify the timing field has a clock icon
+      // Verify the start and end time fields have time icons
       expect(find.byIcon(Icons.access_time_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.schedule_outlined), findsOneWidget);
 
-      // Verify TextField for time is read-only
-      final textField = tester.widget<TextField>(find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.labelText == 'Timing',
+      // Verify TextFields for Start Time and End Time are read-only
+      final startField = tester.widget<TextField>(find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'Start Time',
       ));
-      expect(textField.readOnly, isTrue);
+      final endField = tester.widget<TextField>(find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'End Time',
+      ));
+      expect(startField.readOnly, isTrue);
+      expect(endField.readOnly, isTrue);
     });
   });
 }

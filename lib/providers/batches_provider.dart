@@ -2,10 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../database/sqlite_service.dart';
 import '../state/app_state.dart';
+import '../sync/sync_manager.dart';
 
 class BatchesNotifier extends AsyncNotifier<List<BatchModel>> {
   @override
   Future<List<BatchModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('Batches'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     final dbService = SQLiteService();
     final data = await dbService.queryAll('Batches');
     return data.map((e) => BatchModel(
@@ -13,6 +19,8 @@ class BatchesNotifier extends AsyncNotifier<List<BatchModel>> {
       name: e['name'] as String? ?? '',
       subject: e['subject'] as String? ?? '',
       time: e['time'] as String? ?? '',
+      startTime: e['startTime'] as String? ?? '',
+      endTime: e['endTime'] as String? ?? '',
       room: e['room'] as String? ?? '',
       capacity: e['capacity'] as int? ?? 0,
       enrolled: e['enrolled'] as int? ?? 0,
@@ -34,6 +42,8 @@ class BatchesNotifier extends AsyncNotifier<List<BatchModel>> {
       'name': batch.name,
       'subject': batch.subject,
       'time': batch.time,
+      'startTime': batch.startTime,
+      'endTime': batch.endTime,
       'room': batch.room,
       'capacity': batch.capacity,
       'enrolled': batch.enrolled,
@@ -55,6 +65,8 @@ class BatchesNotifier extends AsyncNotifier<List<BatchModel>> {
       'name': batch.name,
       'subject': batch.subject,
       'time': batch.time,
+      'startTime': batch.startTime,
+      'endTime': batch.endTime,
       'room': batch.room,
       'capacity': batch.capacity,
       'enrolled': batch.enrolled,
@@ -82,17 +94,7 @@ class BatchesNotifier extends AsyncNotifier<List<BatchModel>> {
     final index = current.indexWhere((b) => b.id == batchId);
     if (index != -1) {
       final b = current[index];
-      current[index] = BatchModel(
-        id: b.id,
-        name: b.name,
-        subject: b.subject,
-        time: b.time,
-        room: b.room,
-        capacity: b.capacity,
-        enrolled: b.enrolled + 1,
-        teacher: b.teacher,
-        badgeColor: b.badgeColor,
-      );
+      current[index] = b.copyWith(enrolled: b.enrolled + 1);
       state = AsyncValue.data(List.from(current));
       await SQLiteService().update('Batches', {
         'enrolled': b.enrolled + 1,
@@ -107,17 +109,7 @@ class BatchesNotifier extends AsyncNotifier<List<BatchModel>> {
     final index = current.indexWhere((b) => b.id == batchId);
     if (index != -1) {
       final b = current[index];
-      current[index] = BatchModel(
-        id: b.id,
-        name: b.name,
-        subject: b.subject,
-        time: b.time,
-        room: b.room,
-        capacity: b.capacity,
-        enrolled: (b.enrolled - 1).clamp(0, b.capacity),
-        teacher: b.teacher,
-        badgeColor: b.badgeColor,
-      );
+      current[index] = b.copyWith(enrolled: (b.enrolled - 1).clamp(0, b.capacity));
       state = AsyncValue.data(List.from(current));
       await SQLiteService().update('Batches', {
         'enrolled': (b.enrolled - 1).clamp(0, b.capacity),

@@ -25,6 +25,34 @@ class Validators {
     return normalized.isEmpty ? null : normalized;
   }
 
+  /// Normalizes an Indian mobile number by stripping whitespace and common separators.
+  /// Returns digits only, or empty string if null.
+  static String normalizeIndianMobile(String? val) {
+    if (val == null) return '';
+    return val.replaceAll(RegExp(r'[\s\-()]'), '');
+  }
+
+  /// Validates an Indian 10-digit mobile number strictly.
+  /// Rejects letters, invalid symbols, fewer than 10 digits, and more than 10 digits.
+  static String? indianMobile(
+    String? val, {
+    bool isRequired = false,
+    String fieldName = 'mobile number',
+  }) {
+    if (val == null || val.trim().isEmpty) {
+      if (isRequired) return '$fieldName is required';
+      return null;
+    }
+    final cleaned = normalizeIndianMobile(val);
+    if (!RegExp(r'^\d+$').hasMatch(cleaned)) {
+      return 'Enter a valid numeric 10-digit $fieldName';
+    }
+    if (cleaned.length != 10) {
+      return 'Enter an exact 10-digit $fieldName';
+    }
+    return null;
+  }
+
   /// Checks if a phone number contains at least 10 valid digits.
   static bool isValidPhone(String? val) {
     if (val == null) return false;

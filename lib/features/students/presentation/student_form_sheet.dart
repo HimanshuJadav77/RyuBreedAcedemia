@@ -102,8 +102,9 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
       SubscriptionGuardModal.showForScreen(context, AppScreenKey.students);
       return;
     }
-    final currentCount = ref.read(studentsProvider).valueOrNull?.length ?? 0;
-    if (!isEditing && !sub.canAddStudent(currentCount)) {
+    final currentStudents = ref.read(studentsProvider).valueOrNull ?? [];
+    final activeCount = currentStudents.where((s) => s.isActive).length;
+    if (!isEditing && !sub.canAddStudent(activeCount)) {
       SubscriptionGuardModal.showForQuota(
         context,
         'students',
@@ -128,17 +129,19 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
       return;
     }
 
-    // Enforce per-batch roll-number uniqueness
+    // Enforce per-batch active roll-number uniqueness (inactive/left students release their roll numbers)
     final rollNo = _rollController.text.trim();
-    final currentStudents = ref.read(studentsProvider).value ?? [];
-    final rollExistsInBatch = currentStudents.any((s) =>
-        s.batch.toLowerCase() == batchName.toLowerCase() &&
-        s.rollNo.toLowerCase() == rollNo.toLowerCase() &&
-        (!isEditing || s.id != widget.studentToEdit!.id));
+    final targetIsActive = _status.trim().toLowerCase() == 'active';
+    final rollExistsInBatch = targetIsActive &&
+        currentStudents.any((s) =>
+            s.isActive &&
+            s.batch.toLowerCase() == batchName.toLowerCase() &&
+            s.rollNo.toLowerCase() == rollNo.toLowerCase() &&
+            (!isEditing || s.id != widget.studentToEdit!.id));
     if (rollExistsInBatch) {
       await AppDialogs.showWarning(
         context,
-        'Roll number "$rollNo" already exists in batch "$batchName". Please use a unique roll number.',
+        'Roll number "$rollNo" is already assigned to an active student in batch "$batchName". Please use a unique roll number.',
       );
       return;
     }
@@ -159,10 +162,16 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
           'name': _nameController.text.trim(),
           'rollNo': rollNo,
           'batch': batchName,
-          'phone': _phoneController.text.trim(),
+          'batchId': matchingBatch.id,
+          'phone': Validators.normalizeIndianMobile(_phoneController.text),
           'parentName': _parentNameController.text.trim(),
-          'parentPhone': _parentPhoneController.text.trim(),
+          'parentPhone': Validators.normalizeIndianMobile(_parentPhoneController.text),
           'status': _status,
+          'leftOn': !nowActive
+              ? (wasActive
+                  ? DateTime.now().millisecondsSinceEpoch
+                  : existing.leftOn?.millisecondsSinceEpoch)
+              : null,
         });
 
         // Sync batch enrollment counts when status or batch changes
@@ -196,23 +205,26 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
           }
         }
         final nextNum = maxNum + 1;
+        final now = DateTime.now();
         final newStudent = StudentModel(
-          id: 'STU-${DateTime.now().millisecondsSinceEpoch}',
+          id: 'STU-${now.millisecondsSinceEpoch}',
           studentId: 'STD-${nextNum.toString().padLeft(3, '0')}',
           name: _nameController.text.trim(),
           rollNo: rollNo,
           batch: batchName,
-          phone: _phoneController.text.trim(),
+          phone: Validators.normalizeIndianMobile(_phoneController.text),
           parentName: _parentNameController.text.trim(),
-          parentPhone: _parentPhoneController.text.trim(),
+          parentPhone: Validators.normalizeIndianMobile(_parentPhoneController.text),
           attendancePct: 100.0,
           feeDue: 0.0,
           feePaid: 0.0,
           status: _status,
-          admissionDate: DateTime.now(),
+          admissionDate: DateTime.utc(now.year, now.month, now.day),
           attendanceToday: 'Present',
           avatarUrl: '👨‍🎓',
           recentRank: '-',
+          batchId: matchingBatch.id,
+          leftOn: targetIsActive ? null : DateTime.now(),
         );
 
         await notifier.addStudent(newStudent);
@@ -447,7 +459,7 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
                   prefixIcon: const Icon(Icons.phone_outlined, size: 20),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                validator: (val) => Validators.phone(
+                validator: (val) => Validators.indianMobile(
                   val,
                   isRequired: false,
                   fieldName: 'phone number',
@@ -483,7 +495,7 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
                   prefixIcon: const Icon(Icons.phone_android_outlined, size: 20),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                validator: (val) => Validators.phone(
+                validator: (val) => Validators.indianMobile(
                   val,
                   isRequired: false,
                   fieldName: 'parent phone number',

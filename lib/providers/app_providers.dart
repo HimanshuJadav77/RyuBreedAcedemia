@@ -36,7 +36,7 @@ export 'scheduling_provider.dart' show
   timetableProvider, holidaysProvider, TimetableSlotModel, schedulingRepositoryProvider;
 
 export 'attendance_provider.dart' show
-  attendanceRecordsProvider, attendanceRecordsByStudentProvider,
+  attendanceRecordsProvider, attendanceRecordsByStudentProvider, studentAttendanceProvider,
   attendanceRecordsByBatchProvider, attendanceRecordsByDateProvider,
   attendanceStatsProvider;
 

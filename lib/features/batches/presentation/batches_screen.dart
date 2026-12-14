@@ -512,7 +512,7 @@ class _BatchesScreenState extends ConsumerState<BatchesScreen> {
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        b.time.isNotEmpty ? b.time : 'Timing unset',
+                        b.displayTime.isNotEmpty ? b.displayTime : 'Timing unset',
                         style: TextStyle(fontSize: 12, color: textSecondary),
                       ),
                     ],

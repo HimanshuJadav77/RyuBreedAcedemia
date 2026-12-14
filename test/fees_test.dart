@@ -50,6 +50,16 @@ class FakeStudentsNotifier extends StudentsNotifier {
   }
 }
 
+class FakeFeeStructuresNotifier extends FeeStructuresNotifier {
+  final List<FeeStructureModel> initialStructures;
+  FakeFeeStructuresNotifier([this.initialStructures = const []]);
+
+  @override
+  Future<List<FeeStructureModel>> build() async {
+    return List.from(initialStructures);
+  }
+}
+
 StudentModel _makeSampleStudent({
   String id = 's1',
   String name = 'Aarav Patel',
@@ -112,10 +122,22 @@ void main() {
 
     final payment = _makeSamplePayment();
 
+    final structure = FeeStructureModel(
+      id: 'fs_g10',
+      batchId: 'b_g10',
+      batchName: 'Grade 10 Physics',
+      amount: 25000.0,
+      frequency: 'one-time',
+      dueDay: 5,
+      description: 'Course fee',
+      isActive: true,
+    );
+
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           studentsProvider.overrideWith(() => FakeStudentsNotifier([s1, s2])),
+          feeStructuresProvider.overrideWith(() => FakeFeeStructuresNotifier([structure])),
           feePaymentsProvider.overrideWith(() => FakeFeePaymentsNotifier([payment])),
         ],
         child: MaterialApp(
@@ -137,7 +159,7 @@ void main() {
 
     // Verify dues list (only s1 shown by default because 'Dues Only' filter is on)
     expect(find.text('Aarav Patel'), findsOneWidget);
-    expect(find.text('Due: ₹5000'), findsOneWidget);
+    expect(find.textContaining('Due: ₹5000'), findsOneWidget);
     expect(find.text('Collect'), findsOneWidget);
 
     // Toggle 'Dues Only' filter chip off to see s2 as well

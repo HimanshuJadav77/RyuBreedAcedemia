@@ -11,6 +11,7 @@ import '../../../core/ui/error_view.dart';
 import '../../../core/ui/gradient_button.dart';
 import '../../../services/pdf_service.dart';
 import 'payment_collection_sheet.dart';
+import '../../../core/fees/fee_accounting.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_feature_guard.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
@@ -103,17 +104,27 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
 
     final studentsAsync = ref.watch(studentsProvider);
     final paymentsAsync = ref.watch(feePaymentsProvider);
+    final structuresAsync = ref.watch(feeStructuresProvider);
+    final feeStructures = structuresAsync.valueOrNull ?? const <FeeStructureModel>[];
+    final feePayments = paymentsAsync.valueOrNull ?? const <FeePaymentModel>[];
+
+    final summariesByStudentId = <String, FeeAccountSummary>{};
+    if (studentsAsync.hasValue) {
+      for (final s in studentsAsync.value!) {
+        summariesByStudentId[s.id] = FeeAccounting.calculate(
+          student: s,
+          feeStructure: FeeAccounting.resolveFeeStructure(s, feeStructures),
+          payments: feePayments,
+        );
+      }
+    }
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
-      body: NestedScrollView(
-        headerSliverBuilder: (context, innerBoxIsScrolled) {
-          return [
-            SliverToBoxAdapter(
-              child: Column(
-                children: [
-                  // Top Financial Overview Card
-                  Container(
+      body: Column(
+        children: [
+          // Top Financial Overview Card
+          Container(
                     color: surfaceColor,
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                     child: Column(
@@ -124,7 +135,10 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                             _buildOverviewMetric(
                               label: 'Total Collected',
                               amount: studentsAsync.maybeWhen(
-                                data: (students) => students.fold<double>(0.0, (sum, s) => sum + s.feePaid),
+                                data: (students) => students.fold<double>(
+                                  0.0,
+                                  (sum, s) => sum + (summariesByStudentId[s.id]?.totalReceived ?? s.feePaid),
+                                ),
                                 orElse: () => 0.0,
                               ),
                               color: const Color(0xFF16A34A),
@@ -134,7 +148,10 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                             _buildOverviewMetric(
                               label: 'Outstanding Dues',
                               amount: studentsAsync.maybeWhen(
-                                data: (students) => students.fold<double>(0.0, (sum, s) => sum + s.feeDue),
+                                data: (students) => students.fold<double>(
+                                  0.0,
+                                  (sum, s) => sum + (summariesByStudentId[s.id]?.outstanding ?? s.feeDue),
+                                ),
                                 orElse: () => 0.0,
                               ),
                               color: AppColors.warning,
@@ -144,7 +161,9 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                             _buildOverviewCount(
                               label: 'Students Due',
                               count: studentsAsync.maybeWhen(
-                                data: (students) => students.where((s) => s.feeDue > 0).length,
+                                data: (students) => students
+                                    .where((s) => (summariesByStudentId[s.id]?.outstandingPaise ?? 0) > 0)
+                                    .length,
                                 orElse: () => 0,
                               ),
                               color: AppColors.accent,
@@ -180,36 +199,34 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
-          ];
-        },
-        body: TabBarView(
-          controller: _tabController,
-          children: [
-            // Tab 1: Outstanding Dues List
-            _buildDuesTab(
-              studentsAsync: studentsAsync,
-              surfaceColor: surfaceColor,
-              borderColor: borderColor,
-              textPrimary: textPrimary,
-              textSecondary: textSecondary,
-              isDark: isDark,
-            ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                // Tab 1: Outstanding Dues List
+                _buildDuesTab(
+                  studentsAsync: studentsAsync,
+                  surfaceColor: surfaceColor,
+                  borderColor: borderColor,
+                  textPrimary: textPrimary,
+                  textSecondary: textSecondary,
+                  isDark: isDark,
+                ),
 
-            // Tab 2: Payment History Ledger
-            _buildHistoryTab(
-              paymentsAsync: paymentsAsync,
-              studentsAsync: studentsAsync,
-              surfaceColor: surfaceColor,
-              borderColor: borderColor,
-              textPrimary: textPrimary,
-              textSecondary: textSecondary,
-              isDark: isDark,
+                // Tab 2: Payment History Ledger
+                _buildHistoryTab(
+                  paymentsAsync: paymentsAsync,
+                  studentsAsync: studentsAsync,
+                  surfaceColor: surfaceColor,
+                  borderColor: borderColor,
+                  textPrimary: textPrimary,
+                  textSecondary: textSecondary,
+                  isDark: isDark,
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
       floatingActionButton: AppGradientFab(
         heroTag: null,
@@ -240,9 +257,16 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
         onRetry: () => ref.refresh(studentsProvider),
       ),
       data: (students) {
+        final structures = ref.watch(feeStructuresProvider).valueOrNull ?? const <FeeStructureModel>[];
+        final payments = ref.watch(feePaymentsProvider).valueOrNull ?? const <FeePaymentModel>[];
         final query = _duesSearchController.text.trim().toLowerCase();
         final filtered = students.where((s) {
-          if (_onlyWithDuesFilter && s.feeDue <= 0) return false;
+          final summary = FeeAccounting.calculate(
+            student: s,
+            feeStructure: FeeAccounting.resolveFeeStructure(s, structures),
+            payments: payments,
+          );
+          if (_onlyWithDuesFilter && summary.outstandingPaise <= 0) return false;
           if (query.isEmpty) return true;
           return s.name.toLowerCase().contains(query) ||
               s.rollNo.toLowerCase().contains(query) ||
@@ -329,6 +353,27 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (context, index) {
                         final s = filtered[index];
+                        final summary = FeeAccounting.calculate(
+                          student: s,
+                          feeStructure: FeeAccounting.resolveFeeStructure(s, structures),
+                          payments: payments,
+                        );
+                        final badgeColor = switch (summary.status) {
+                          FeeAccountStatus.paidInFull => const Color(0xFF16A34A),
+                          FeeAccountStatus.advancePaid => const Color(0xFF0D9488),
+                          FeeAccountStatus.partiallyPaid => AppColors.warning,
+                          FeeAccountStatus.unpaid => AppColors.error,
+                          FeeAccountStatus.unconfigured => textSecondary,
+                        };
+                        final badgeText = switch (summary.status) {
+                          FeeAccountStatus.paidInFull => 'Paid in Full',
+                          FeeAccountStatus.advancePaid =>
+                            'Advance: ₹${summary.advanceCredit.toInt()} (${summary.advancePaidMonths}m)',
+                          FeeAccountStatus.partiallyPaid =>
+                            'Due: ₹${summary.outstanding.toInt()} (${summary.fullyPaidMonths}/${summary.totalPayableMonths}m)',
+                          FeeAccountStatus.unpaid => 'Unpaid: ₹${summary.outstanding.toInt()}',
+                          FeeAccountStatus.unconfigured => 'No Fee Set',
+                        };
                         final initials = s.name.isNotEmpty
                             ? s.name.trim().split(' ').map((p) => p.isNotEmpty ? p[0] : '').take(2).join().toUpperCase()
                             : 'S';
@@ -379,21 +424,21 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                                           Container(
                                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                             decoration: BoxDecoration(
-                                              color: (s.feeDue > 0 ? AppColors.warning : const Color(0xFF16A34A)).withValues(alpha: 0.12),
+                                              color: badgeColor.withValues(alpha: 0.12),
                                               borderRadius: BorderRadius.circular(4),
                                             ),
                                             child: Text(
-                                              s.feeDue > 0 ? 'Due: ₹${s.feeDue.toInt()}' : 'Paid in Full',
+                                              badgeText,
                                               style: TextStyle(
                                                 fontSize: 11,
                                                 fontWeight: FontWeight.w700,
-                                                color: s.feeDue > 0 ? AppColors.warning : const Color(0xFF16A34A),
+                                                color: badgeColor,
                                               ),
                                             ),
                                           ),
                                           const SizedBox(width: 8),
                                           Text(
-                                            'Paid: ₹${s.feePaid.toInt()}',
+                                            'Paid: ₹${summary.totalReceived.toInt()}',
                                             style: TextStyle(fontSize: 11, color: textSecondary),
                                           ),
                                         ],

@@ -42,6 +42,26 @@ class FakeStudentsNotifier extends StudentsNotifier {
   bool addStudentCalled = false;
   bool updateStudentCalled = false;
   bool deleteStudentCalled = false;
+  bool markLeftCalled = false;
+
+  @override
+  Future<void> markStudentLeft(
+    String studentId, {
+    String? instituteId,
+    DateTime? leftOn,
+    String leftStatus = 'Inactive',
+  }) async {
+    markLeftCalled = true;
+    final current = state.valueOrNull ?? [];
+    final idx = current.indexWhere((s) => s.id == studentId);
+    if (idx != -1) {
+      current[idx] = current[idx].copyWith(
+        status: leftStatus,
+        leftOn: leftOn ?? DateTime.now(),
+      );
+      state = AsyncValue.data(List.from(current));
+    }
+  }
 
   FakeStudentsNotifier([this.initialStudents = const []]);
 
@@ -304,15 +324,15 @@ void main() {
       await tester.tap(find.byIcon(Icons.delete_outline).first);
       await tester.pumpAndSettle();
 
-      expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Delete Student')), findsOneWidget);
+      expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Mark Student as Left')), findsOneWidget);
       expect(find.text('Cancel'), findsOneWidget);
-      expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Delete')), findsOneWidget);
+      expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Mark Left')), findsOneWidget);
 
-      // Confirm deletion
-      await tester.tap(find.text('Delete'));
+      // Confirm marking student as left
+      await tester.tap(find.text('Mark Left'));
       await tester.pumpAndSettle();
 
-      expect(fakeNotifier.deleteStudentCalled, isTrue);
+      expect(fakeNotifier.markLeftCalled, isTrue);
     });
   });
 

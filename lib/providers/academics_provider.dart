@@ -3,10 +3,16 @@ import 'dart:convert';
 import '../database/sqlite_service.dart';
 import '../state/app_state.dart';
 import '../repositories/notice_repository.dart';
+import '../sync/sync_manager.dart';
 
 class HomeworksNotifier extends AsyncNotifier<List<HomeworkModel>> {
   @override
   Future<List<HomeworkModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('Homework'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     final dbService = SQLiteService();
     final data = await dbService.queryAll('Homework');
     return data.map((e) => HomeworkModel(
@@ -107,6 +113,11 @@ final homeworksProvider = AsyncNotifierProvider<HomeworksNotifier, List<Homework
 class TestsNotifier extends AsyncNotifier<List<TestModel>> {
   @override
   Future<List<TestModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('Tests'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     final dbService = SQLiteService();
     final data = await dbService.queryAll('Tests');
     return data.map((e) => TestModel(
@@ -187,6 +198,11 @@ class NoticesNotifier extends AsyncNotifier<List<NoticeModel>> {
 
   @override
   Future<List<NoticeModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('Notices'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     return _repository.getAllNotices();
   }
 
@@ -241,6 +257,11 @@ final noticesProvider = AsyncNotifierProvider<NoticesNotifier, List<NoticeModel>
 class HomeworkSubmissionsNotifier extends AsyncNotifier<List<HomeworkSubmissionModel>> {
   @override
   Future<List<HomeworkSubmissionModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('HomeworkSubmissions'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     final dbService = SQLiteService();
     final data = await dbService.queryAll('HomeworkSubmissions');
     return data.map((e) => HomeworkSubmissionModel(
@@ -326,6 +347,11 @@ final homeworkSubmissionsProvider = AsyncNotifierProvider<HomeworkSubmissionsNot
 class StudyMaterialsNotifier extends AsyncNotifier<List<StudyMaterialModel>> {
   @override
   Future<List<StudyMaterialModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('StudyMaterials'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     final dbService = SQLiteService();
     final data = await dbService.queryAll('StudyMaterials');
     return data.map((e) => StudyMaterialModel(
@@ -408,6 +434,11 @@ final studyMaterialsProvider = AsyncNotifierProvider<StudyMaterialsNotifier, Lis
 class ChaptersNotifier extends AsyncNotifier<List<ChapterModel>> {
   @override
   Future<List<ChapterModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('Chapters'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     final dbService = SQLiteService();
     final data = await dbService.queryAll('Chapters');
     return data.map((e) => ChapterModel(
@@ -484,6 +515,11 @@ final chaptersProvider = AsyncNotifierProvider<ChaptersNotifier, List<ChapterMod
 class LessonPlansNotifier extends AsyncNotifier<List<LessonPlanModel>> {
   @override
   Future<List<LessonPlanModel>> build() async {
+    final remoteSub = SyncManager()
+        .onRemoteDataChanged
+        .where((tables) => tables.contains('LessonPlans'))
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(remoteSub.cancel);
     final dbService = SQLiteService();
     final data = await dbService.queryAll('LessonPlans');
     return data.map((e) => LessonPlanModel(

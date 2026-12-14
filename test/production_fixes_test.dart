@@ -221,18 +221,18 @@ void main() {
       expect(stu!.feeDue, 3000);
       expect(stu.feePaid, 2000);
 
-      // Overpayment ₹4,000 rejected
+      // Zero-amount payment rejected
       await expectLater(
         feeRepo.recordPaymentWithStudentBalanceUpdate(
           payment: FeePaymentModel(
-            id: 'p_over',
+            id: 'p_zero',
             studentId: 'stu_1',
             studentName: 'Rohan',
             batch: 'Physics A',
-            amount: 4000,
+            amount: 0,
             paymentDate: DateTime.now(),
             paymentMethod: 'Cash',
-            receiptNo: 'ROVER',
+            receiptNo: 'RZERO',
             status: FeePaymentStatus.success,
           ),
           instituteId: 'inst_fee',
