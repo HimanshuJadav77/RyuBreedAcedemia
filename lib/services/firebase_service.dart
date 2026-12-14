@@ -100,15 +100,16 @@ class FirebaseService {
       // Create the native notification channel and request OS permission.
       await AppNotificationService.instance.initialize();
 
-      // Attach registration listener to automatically update rotated FID/FCM tokens
+      // Attach token refresh listener to automatically update rotated FCM registration tokens
       await _fcmTokenRefreshSubscription?.cancel();
-      _fcmTokenRefreshSubscription = messaging.onRegistered.listen(
+      // ignore: deprecated_member_use
+      _fcmTokenRefreshSubscription = messaging.onTokenRefresh.listen(
         (newToken) async {
-          AppLogger.info('FCM registration refreshed for institute $instituteId');
+          AppLogger.info('FCM registration token refreshed for institute $instituteId');
           await updateFcmToken(instituteId, newToken);
         },
         onError: (err) {
-          AppLogger.warning('FCM onRegistered error', err);
+          AppLogger.warning('FCM onTokenRefresh error', err);
         },
       );
 
@@ -159,8 +160,6 @@ class FirebaseService {
         } catch (e) {
           AppLogger.warning('FCM getToken failed', e);
         }
-        // Register app instance to trigger onRegistered listener (FID in firebase_messaging 17+)
-        await messaging.register();
       }
     } catch (e) {
       // Gracefully bypass if FCM is unavailable on this platform or test environment
@@ -234,7 +233,8 @@ class FirebaseService {
         }, SetOptions(merge: true));
       } catch (_) {}
       try {
-        await FirebaseMessaging.instance.unregister();
+        // ignore: deprecated_member_use
+        await FirebaseMessaging.instance.deleteToken();
       } catch (_) {}
     }
 
