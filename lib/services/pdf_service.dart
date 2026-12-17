@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import '../core/fees/fee_accounting.dart';
 import '../state/app_state.dart';
 
 class PdfService {
@@ -21,11 +22,33 @@ class PdfService {
     required String paymentMode,
     String? transactionId,
     String paymentStatus = 'PAID',
+    FeeAccountSummary? feeSummary,
+    List<String> paidMonths = const [],
+    DateTime? paymentDate,
+    String? notes,
   }) async {
     final pdf = pw.Document();
-    final nowFormatted = DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.now());
-    final totalFee = student.feePaid + student.feeDue;
-    final remainingDue = student.feeDue;
+    final effectiveDate = paymentDate ?? DateTime.now();
+    final nowFormatted = DateFormat('dd MMM yyyy, hh:mm a').format(effectiveDate);
+    final totalFee = feeSummary != null
+        ? (feeSummary.totalPayable > 0
+            ? feeSummary.totalPayable
+            : feeSummary.totalReceived + feeSummary.outstanding)
+        : (student.feePaid + student.feeDue);
+    final cumulativePaid = feeSummary?.totalReceived ?? student.feePaid;
+    final remainingDue = feeSummary?.outstanding ?? student.feeDue;
+    final advanceCredit = feeSummary?.advanceCredit ?? 0.0;
+    final paidMonthsLabel = paidMonths
+        .map((m) => RegExp(r'^\d{4}-\d{2}$').hasMatch(m) ? FeePaymentMonths.formatMonthLabel(m) : m)
+        .where((m) => m.trim().isNotEmpty)
+        .join(', ');
+    final paidCountText = feeSummary != null && feeSummary.totalPayableMonths > 0
+        ? ' (${feeSummary.fullyPaidMonths} of ${feeSummary.totalPayableMonths} month(s) paid)'
+        : '';
+    final unpaidDetailText = feeSummary != null &&
+            (feeSummary.unpaidMonths > 0 || feeSummary.partiallyPaidMonths > 0)
+        ? ' (${feeSummary.unpaidMonths} unpaid${feeSummary.partiallyPaidMonths > 0 ? ', ${feeSummary.partiallyPaidMonths} partial' : ''})'
+        : '';
 
     pdf.addPage(
       pw.Page(
@@ -190,7 +213,7 @@ class PdfService {
                       children: [
                         pw.Padding(
                           padding: const pw.EdgeInsets.all(8),
-                          child: pw.Text('Tuition & Academic Term Fee (${student.batch})'),
+                          child: pw.Text('Total Payable Fee (${student.batch})'),
                         ),
                         pw.Padding(
                           padding: const pw.EdgeInsets.all(8),
@@ -210,15 +233,28 @@ class PdfService {
                         ),
                       ],
                     ),
+                    if (paidMonthsLabel.isNotEmpty)
+                      pw.TableRow(
+                        children: [
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.all(8),
+                            child: pw.Text('Paid Month(s) (This Receipt)'),
+                          ),
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.all(8),
+                            child: pw.Text(paidMonthsLabel, textAlign: pw.TextAlign.right),
+                          ),
+                        ],
+                      ),
                     pw.TableRow(
                       children: [
                         pw.Padding(
                           padding: const pw.EdgeInsets.all(8),
-                          child: pw.Text('Total Cumulative Paid to Date'),
+                          child: pw.Text('Total Cumulative Paid$paidCountText'),
                         ),
                         pw.Padding(
                           padding: const pw.EdgeInsets.all(8),
-                          child: pw.Text('INR ${student.feePaid.toStringAsFixed(2)}', textAlign: pw.TextAlign.right),
+                          child: pw.Text('INR ${cumulativePaid.toStringAsFixed(2)}', textAlign: pw.TextAlign.right),
                         ),
                       ],
                     ),
@@ -227,14 +263,53 @@ class PdfService {
                       children: [
                         pw.Padding(
                           padding: const pw.EdgeInsets.all(8),
-                          child: pw.Text('Remaining Balance Due', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.red800)),
+                          child: pw.Text(
+                            'Remaining Balance Due$unpaidDetailText',
+                            style: pw.TextStyle(
+                              fontWeight: pw.FontWeight.bold,
+                              color: remainingDue > 0 ? PdfColors.red800 : PdfColors.green800,
+                            ),
+                          ),
                         ),
                         pw.Padding(
                           padding: const pw.EdgeInsets.all(8),
-                          child: pw.Text('INR ${remainingDue.toStringAsFixed(2)}', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.red800)),
+                          child: pw.Text(
+                            'INR ${remainingDue.toStringAsFixed(2)}',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              fontWeight: pw.FontWeight.bold,
+                              color: remainingDue > 0 ? PdfColors.red800 : PdfColors.green800,
+                            ),
+                          ),
                         ),
                       ],
                     ),
+                    if (advanceCredit > 0)
+                      pw.TableRow(
+                        children: [
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.all(8),
+                            child: pw.Text('Advance Fee Credit', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.teal800)),
+                          ),
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.all(8),
+                            child: pw.Text('INR ${advanceCredit.toStringAsFixed(2)}', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.teal800)),
+                          ),
+                        ],
+                      ),
+                    if (feeSummary != null)
+                      pw.TableRow(
+                        children: [
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.all(8),
+                            child: pw.Text('Account Fee Status'),
+                          ),
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.all(8),
+                            child: pw.Text(feeSummary.statusLabel, textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
               ),
@@ -248,13 +323,22 @@ class PdfService {
                   color: PdfColors.grey100,
                   borderRadius: pw.BorderRadius.circular(6),
                 ),
-                child: pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
-                    pw.Text('Payment Mode: $paymentMode', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey800)),
-                    if (transactionId != null && transactionId.isNotEmpty)
-                      pw.Text('Transaction ID: $transactionId', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey800)),
-                    pw.Text('Status: $paymentStatus', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
+                    pw.Row(
+                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                      children: [
+                        pw.Text('Payment Mode: $paymentMode', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey800)),
+                        if (transactionId != null && transactionId.isNotEmpty)
+                          pw.Text('Transaction ID: $transactionId', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey800)),
+                        pw.Text('Status: $paymentStatus', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
+                      ],
+                    ),
+                    if (notes != null && notes.trim().isNotEmpty) ...[
+                      pw.SizedBox(height: 4),
+                      pw.Text('Notes: ${notes.trim()}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+                    ],
                   ],
                 ),
               ),
@@ -658,6 +742,10 @@ class PdfService {
     required String paymentMode,
     String? transactionId,
     String paymentStatus = 'PAID',
+    FeeAccountSummary? feeSummary,
+    List<String> paidMonths = const [],
+    DateTime? paymentDate,
+    String? notes,
   }) async {
     final bytes = await generateFeeReceiptBytes(
       instituteName: instituteName,
@@ -667,6 +755,10 @@ class PdfService {
       paymentMode: paymentMode,
       transactionId: transactionId,
       paymentStatus: paymentStatus,
+      feeSummary: feeSummary,
+      paidMonths: paidMonths,
+      paymentDate: paymentDate,
+      notes: notes,
     );
 
     await Printing.sharePdf(

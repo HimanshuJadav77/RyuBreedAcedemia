@@ -496,6 +496,11 @@ class SyncManager {
   Stream<Set<String>> get onRemoteDataChanged =>
       _remoteDataChangedController.stream;
 
+  final StreamController<String> _entitlementChangedController =
+      StreamController<String>.broadcast();
+  Stream<String> get onEntitlementChanged =>
+      _entitlementChangedController.stream;
+
   final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
       _realtimeCollectionSubs = [];
   final List<StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>>
@@ -1591,6 +1596,55 @@ class SyncManager {
       );
       _realtimeSettingsSubs.add(sub);
     }
+
+    // Real-time listeners for per-institute restrictions / status and global feature flags
+    bool isFirstInstEvent = true;
+    final instSub = instDoc.snapshots().listen(
+      (doc) {
+        if (_realtimeInstituteId != instituteId) return;
+        if (isFirstInstEvent) {
+          isFirstInstEvent = false;
+          return;
+        }
+        if (!_entitlementChangedController.isClosed) {
+          _entitlementChangedController.add(instituteId);
+        }
+      },
+      onError: (Object err) => AppLogger.warning('Institute entitlement listener notice: $err'),
+    );
+    _realtimeSettingsSubs.add(instSub);
+
+    bool isFirstFeaturesEvent = true;
+    final featuresSub = _firestore.collection('system_config').doc('features').snapshots().listen(
+      (doc) {
+        if (_realtimeInstituteId != instituteId) return;
+        if (isFirstFeaturesEvent) {
+          isFirstFeaturesEvent = false;
+          return;
+        }
+        if (!_entitlementChangedController.isClosed) {
+          _entitlementChangedController.add(instituteId);
+        }
+      },
+      onError: (Object err) => AppLogger.warning('Global features listener notice: $err'),
+    );
+    _realtimeSettingsSubs.add(featuresSub);
+
+    bool isFirstPlansEvent = true;
+    final plansSub = _firestore.collection('system_config').doc('plans').snapshots().listen(
+      (doc) {
+        if (_realtimeInstituteId != instituteId) return;
+        if (isFirstPlansEvent) {
+          isFirstPlansEvent = false;
+          return;
+        }
+        if (!_entitlementChangedController.isClosed) {
+          _entitlementChangedController.add(instituteId);
+        }
+      },
+      onError: (Object err) => AppLogger.warning('Plan catalog listener notice: $err'),
+    );
+    _realtimeSettingsSubs.add(plansSub);
   }
 
   /// Cancels all active Firestore real-time listeners and pending emit/reconnect timers.

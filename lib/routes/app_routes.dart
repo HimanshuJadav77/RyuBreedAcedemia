@@ -19,6 +19,7 @@ class AppRoutes {
   static const String profile = '/profile';
   static const String subscription = '/subscription';
   static const String notifications = '/notifications';
+  static const String about = '/about';
 
   static const Set<String> alwaysAccessibleRoutes = {
     profile,
@@ -27,6 +28,7 @@ class AppRoutes {
     login,
     verifyEmail,
     notifications,
+    about,
   };
 
   static const Set<String> registeredRoutes = {
@@ -49,6 +51,7 @@ class AppRoutes {
     profile,
     subscription,
     notifications,
+    about,
   };
 
   static bool isRegisteredRoute(String routePath) =>

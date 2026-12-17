@@ -15,6 +15,7 @@ import 'payment_collection_sheet.dart';
 import '../../../core/fees/fee_accounting.dart';
 import '../../../core/subscription/subscription_feature_guard.dart';
 import '../../../core/subscription/subscription_model.dart';
+import '../../../services/pdf_service.dart';
 
 /// Clean Material 3 Fees Management Screen.
 /// Compact batch-filtered student list with payment history on dedicated action.
@@ -45,13 +46,12 @@ class _FeesScreenState extends ConsumerState<FeesScreen> {
   }
 
   Future<void> _openPaymentHistory(BuildContext context) async {
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      constraints: const BoxConstraints(maxWidth: 640),
-      builder: (ctx) => _PaymentHistorySheet(
-        onClose: () {},
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (ctx) => _PaymentHistorySheet(
+          onClose: () {},
+        ),
       ),
     );
   }
@@ -135,52 +135,24 @@ class _FeesScreenState extends ConsumerState<FeesScreen> {
 
           Divider(height: 1, thickness: 1, color: borderColor),
 
-          // Batch Filter + Search Bar
+          // Search Bar + Icon-only Batch Filter + Payment History
           Container(
             color: surfaceColor,
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
             child: Row(
               children: [
-                // Batch Filter Dropdown
+                // Spacious Search Field
                 Expanded(
-                  flex: 2,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _selectedBatchFilter,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Batch',
-                      hintText: 'All Batches',
-                      prefixIcon: const Icon(Icons.filter_list_outlined, size: 18),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                      isDense: true,
-                    ),
-                    items: [
-                      const DropdownMenuItem(value: 'All', child: Text('All Batches')),
-                      ..._getBatchNames(studentsAsync).map((b) => DropdownMenuItem(
-                        value: b,
-                        child: Text(b),
-                      )),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) setState(() => _selectedBatchFilter = val);
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                // Search Field
-                Expanded(
-                  flex: 3,
                   child: TextField(
                     controller: _searchController,
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       hintText: 'Search name, roll, batch...',
                       hintStyle: TextStyle(fontSize: 13, color: textSecondary),
-                      prefixIcon: const Icon(Icons.search, size: 18, color: AppColors.accent),
+                      prefixIcon: const Icon(Icons.search, size: 20, color: AppColors.accent),
                       suffixIcon: _searchController.text.isNotEmpty
                           ? IconButton(
-                              icon: const Icon(Icons.clear, size: 16),
+                              icon: const Icon(Icons.clear, size: 18),
                               onPressed: () {
                                 _searchController.clear();
                                 setState(() {});
@@ -189,19 +161,113 @@ class _FeesScreenState extends ConsumerState<FeesScreen> {
                           : null,
                       filled: true,
                       fillColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(10),
                         borderSide: BorderSide(color: borderColor),
                       ),
-                      isDense: true,
                     ),
                   ),
                 ),
                 const SizedBox(width: 8),
+                // Batch Filter Button (no selected batch name shown until opened)
+                PopupMenuButton<String>(
+                  tooltip: 'Filter by Batch',
+                  initialValue: _selectedBatchFilter,
+                  onSelected: (val) => setState(() => _selectedBatchFilter = val),
+                  itemBuilder: (ctx) {
+                    final batches = _getBatchNames(studentsAsync);
+                    return [
+                      PopupMenuItem<String>(
+                        value: 'All',
+                        child: Row(
+                          children: [
+                            Icon(
+                              _selectedBatchFilter == 'All'
+                                  ? Icons.check_circle_rounded
+                                  : Icons.radio_button_unchecked,
+                              size: 18,
+                              color: _selectedBatchFilter == 'All'
+                                  ? AppColors.accent
+                                  : textSecondary,
+                            ),
+                            const SizedBox(width: 10),
+                            const Expanded(child: Text('All Batches')),
+                          ],
+                        ),
+                      ),
+                      ...batches.map(
+                        (b) => PopupMenuItem<String>(
+                          value: b,
+                          child: Row(
+                            children: [
+                              Icon(
+                                _selectedBatchFilter == b
+                                    ? Icons.check_circle_rounded
+                                    : Icons.radio_button_unchecked,
+                                size: 18,
+                                color: _selectedBatchFilter == b
+                                    ? AppColors.accent
+                                    : textSecondary,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  b,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ];
+                  },
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: _selectedBatchFilter != 'All'
+                          ? AppColors.accent.withValues(alpha: 0.14)
+                          : (isDark ? AppColors.darkSurface : AppColors.lightSurface),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: _selectedBatchFilter != 'All'
+                            ? AppColors.accent
+                            : borderColor,
+                      ),
+                    ),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Icon(
+                          Icons.filter_list_outlined,
+                          size: 20,
+                          color: _selectedBatchFilter != 'All'
+                              ? AppColors.accent
+                              : textSecondary,
+                        ),
+                        if (_selectedBatchFilter != 'All')
+                          Positioned(
+                            top: 8,
+                            right: 8,
+                            child: Container(
+                              width: 7,
+                              height: 7,
+                              decoration: const BoxDecoration(
+                                color: AppColors.accent,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
                 // Payment History Button
                 IconButton(
-                  icon: const Icon(Icons.receipt_long_outlined, size: 20, color: AppColors.accent),
+                  icon: const Icon(Icons.receipt_long_outlined, size: 22, color: AppColors.accent),
                   tooltip: 'Payment History',
                   onPressed: () => _openPaymentHistory(context),
                 ),
@@ -488,58 +554,32 @@ class _PaymentHistorySheetState extends ConsumerState<_PaymentHistorySheet> {
 
     final paymentsAsync = ref.watch(feePaymentsProvider);
     final studentsAsync = ref.watch(studentsProvider);
+    final structuresAsync = ref.watch(feeStructuresProvider);
     final allStudents = studentsAsync.value ?? [];
+    final allStructures = structuresAsync.valueOrNull ?? const <FeeStructureModel>[];
+    final allPayments = paymentsAsync.valueOrNull ?? const <FeePaymentModel>[];
 
-    return Container(
-      decoration: BoxDecoration(
-        color: surfaceColor,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      padding: EdgeInsets.only(
-        top: 16,
-        left: 20,
-        right: 20,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Drag handle
-          Center(
-            child: Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
+    return Scaffold(
+      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+      appBar: AppBar(
+        title: const Text('Payment History'),
+        automaticallyImplyLeading: false,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.close, size: 22),
+            tooltip: 'Close',
+            onPressed: () {
+              Navigator.pop(context);
+              widget.onClose();
+            },
           ),
-          const SizedBox(height: 16),
-
-          // Header
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Payment History',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: textPrimary,
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.close, size: 20),
-                onPressed: () {
-                  Navigator.pop(context);
-                  widget.onClose();
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
 
           // Search + Filter Chips
           Column(
@@ -639,7 +679,7 @@ class _PaymentHistorySheetState extends ConsumerState<_PaymentHistorySheet> {
           const SizedBox(height: 16),
 
           // Payments List
-          Flexible(
+          Expanded(
             child: paymentsAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (err, _) => Center(child: Text('Error: $err')),
@@ -770,8 +810,11 @@ class _PaymentHistorySheetState extends ConsumerState<_PaymentHistorySheet> {
                                           '${p.receiptNo} • ${p.batch}',
                                           style: TextStyle(fontSize: 10, color: textSecondary),
                                         ),
-                                        const SizedBox(height: 2),
-                                        Row(
+                                        const SizedBox(height: 3),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
                                           children: [
                                             Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
@@ -788,12 +831,10 @@ class _PaymentHistorySheetState extends ConsumerState<_PaymentHistorySheet> {
                                                 ),
                                               ),
                                             ),
-                                            const SizedBox(width: 6),
                                             Text(
                                               dateStr,
                                               style: TextStyle(fontSize: 10, color: textSecondary),
                                             ),
-                                            const SizedBox(width: 8),
                                             Text(
                                               'Month(s): ${FeePaymentMonths.extractMonths(p).map(FeePaymentMonths.formatMonthLabel).join(', ')}',
                                               style: const TextStyle(
@@ -818,17 +859,44 @@ class _PaymentHistorySheetState extends ConsumerState<_PaymentHistorySheet> {
                                           color: Color(0xFF16A34A),
                                         ),
                                       ),
-                                      const SizedBox(height: 2),
-                                      IconButton(
-                                        icon: const Icon(
-                                          Icons.chat_outlined,
-                                          size: 18,
-                                          color: Color(0xFF16A34A),
-                                        ),
-                                        tooltip: 'Share to Parent WhatsApp',
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                        onPressed: () => _shareToParentWhatsApp(p, matchedStudent),
+                                      const SizedBox(height: 4),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            icon: const Icon(
+                                              Icons.share_outlined,
+                                              size: 18,
+                                              color: AppColors.accent,
+                                            ),
+                                            tooltip: 'Share Receipt PDF',
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                                            onPressed: () => _shareReceiptPdf(
+                                              p,
+                                              matchedStudent,
+                                              allStructures,
+                                              allPayments,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          IconButton(
+                                            icon: const Icon(
+                                              Icons.chat_outlined,
+                                              size: 18,
+                                              color: Color(0xFF16A34A),
+                                            ),
+                                            tooltip: 'Share to Parent WhatsApp',
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                                            onPressed: () => _shareToParentWhatsApp(
+                                              p,
+                                              matchedStudent,
+                                              allStructures,
+                                              allPayments,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ],
                                   ),
@@ -842,6 +910,7 @@ class _PaymentHistorySheetState extends ConsumerState<_PaymentHistorySheet> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -866,35 +935,102 @@ class _PaymentHistorySheetState extends ConsumerState<_PaymentHistorySheet> {
     );
   }
 
-  void _shareToParentWhatsApp(FeePaymentModel payment, StudentModel? student) {
+  StudentModel _resolveReceiptStudent(FeePaymentModel payment, StudentModel? student) {
+    return student ??
+        StudentModel(
+          id: payment.studentId,
+          studentId: payment.studentId,
+          name: payment.studentName,
+          batch: payment.batch,
+          rollNo: '-',
+          phone: '',
+          parentName: 'Parent',
+          parentPhone: '',
+          attendancePct: 0,
+          feeDue: 0,
+          feePaid: payment.amount,
+          status: 'Active',
+          admissionDate: payment.paymentDate,
+          attendanceToday: 'Present',
+          avatarUrl: '',
+          recentRank: '-',
+        );
+  }
+
+  Future<void> _shareReceiptPdf(
+    FeePaymentModel payment,
+    StudentModel? student,
+    List<FeeStructureModel> structures,
+    List<FeePaymentModel> allPayments,
+  ) async {
     final appState = ref.read(appStateProvider);
-    final rawPhone = (student != null && student.parentPhone.trim().isNotEmpty)
-        ? student.parentPhone
-        : (student?.phone ?? '');
-    final cleaned = rawPhone.replaceAll(RegExp(r'\D'), '');
-    if (cleaned.length < 10) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No valid parent mobile number found.')),
-      );
+    final resolvedStudent = _resolveReceiptStudent(payment, student);
+    final summary = FeeAccounting.calculate(
+      student: resolvedStudent,
+      feeStructure: FeeAccounting.resolveFeeStructure(resolvedStudent, structures),
+      payments: allPayments,
+    );
+    final paidMonths = FeePaymentMonths.extractMonths(payment);
+    await PdfService.instance.printOrShareReceipt(
+      instituteName: appState.instituteName.isNotEmpty
+          ? appState.instituteName
+          : 'RyuBreed Academia',
+      receiptNo: payment.receiptNo,
+      student: resolvedStudent,
+      amountPaidNow: payment.amount,
+      paymentMode: payment.paymentMethod,
+      feeSummary: summary,
+      paidMonths: paidMonths,
+      paymentDate: payment.paymentDate,
+      notes: FeePaymentMonths.stripMonthsTag(payment.notes),
+    );
+  }
+
+  Future<void> _shareToParentWhatsApp(
+    FeePaymentModel payment,
+    StudentModel? student,
+    List<FeeStructureModel> structures,
+    List<FeePaymentModel> allPayments,
+  ) async {
+    final appState = ref.read(appStateProvider);
+    final resolvedStudent = _resolveReceiptStudent(payment, student);
+    final summary = FeeAccounting.calculate(
+      student: resolvedStudent,
+      feeStructure: FeeAccounting.resolveFeeStructure(resolvedStudent, structures),
+      payments: allPayments,
+    );
+    final uri = PaymentCollectionSheet.buildParentWhatsAppUri(
+      student: resolvedStudent,
+      amount: payment.amount,
+      paidMonths: FeePaymentMonths.extractMonths(payment),
+      paymentMethod: payment.paymentMethod,
+      receiptNo: payment.receiptNo,
+      paymentDate: payment.paymentDate,
+      instituteName: appState.instituteName,
+      feeSummary: summary,
+    );
+    if (uri == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No valid parent mobile number found.')),
+        );
+      }
       return;
     }
-    final waDigits = cleaned.length == 10 ? '91$cleaned' : cleaned;
-    final parentName = (student != null && student.parentName.trim().isNotEmpty)
-        ? student.parentName.trim()
-        : 'Parent';
-    final months = FeePaymentMonths.extractMonths(payment)
-        .map(FeePaymentMonths.formatMonthLabel)
-        .join(', ');
-    final institute = appState.instituteName.isNotEmpty ? appState.instituteName : 'RyuBreed Academia';
-    final msg =
-        'Dear $parentName,\n'
-        'Fee payment of ₹${payment.amount.toInt()} has been received for ${payment.studentName} (${payment.batch}).\n'
-        'Paid Month(s): $months\n'
-        'Mode: ${payment.paymentMethod}\n'
-        'Receipt: ${payment.receiptNo}\n'
-        'Date: ${DateFormat('dd MMM yyyy').format(payment.paymentDate)}\n\n'
-        'Thank you!\n$institute';
-    final uri = Uri.parse('https://wa.me/$waDigits?text=${Uri.encodeComponent(msg)}');
-    launchUrl(uri, mode: LaunchMode.externalApplication);
+    try {
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('WhatsApp application could not be opened.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to launch WhatsApp: $e')),
+        );
+      }
+    }
   }
 }

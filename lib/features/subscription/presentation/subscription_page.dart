@@ -61,7 +61,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
             : 'Active';
         AppDialogs.showSuccess(
           context,
-          '$planTitle is now active.\nValid Until: $validUntilStr\nLicense: $licenseKey\nPayment ID: $paymentId',
+          '$planTitle is now active.\nValid Until: $validUntilStr\nPayment ID: $paymentId',
           title: 'Subscription Activated',
         );
       },
@@ -408,16 +408,6 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                     _DetailRow(
                       label: isExpired ? 'Expired On' : 'Renews / Expires On',
                       value: _formatDate(sub.validUntil),
-                      textPrimary: textPrimary,
-                      textSecondary: textSecondary,
-                    ),
-                  ],
-                  if (sub.licenseKey != null && sub.licenseKey!.isNotEmpty) ...[
-                    const Divider(height: 18),
-                    _DetailRow(
-                      label: 'License Key',
-                      value: sub.licenseKey!,
-                      isMonospace: true,
                       textPrimary: textPrimary,
                       textSecondary: textSecondary,
                     ),
@@ -986,14 +976,12 @@ class _QuotaRow extends StatelessWidget {
 class _DetailRow extends StatelessWidget {
   final String label;
   final String value;
-  final bool isMonospace;
   final Color textPrimary;
   final Color textSecondary;
 
   const _DetailRow({
     required this.label,
     required this.value,
-    this.isMonospace = false,
     required this.textPrimary,
     required this.textSecondary,
   });
@@ -1013,7 +1001,6 @@ class _DetailRow extends StatelessWidget {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              fontFamily: isMonospace ? 'monospace' : null,
               color: textPrimary,
             ),
           ),

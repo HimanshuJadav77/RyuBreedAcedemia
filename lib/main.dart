@@ -23,12 +23,12 @@ import 'screens/parent_student_portal.dart';
 import 'screens/email_verification_screen.dart';
 import 'core/subscription/subscription_service.dart';
 import 'core/config/app_config_provider.dart';
-import 'core/subscription/subscription_model.dart';
 import 'core/subscription/subscription_provider.dart';
 import 'app/navigation/app_shell.dart';
 import 'features/profile/presentation/profile_page.dart';
 import 'features/subscription/presentation/subscription_page.dart';
 import 'features/notifications/presentation/notifications_screen.dart';
+import 'features/about/presentation/about_app_screen.dart';
 import 'database/sqlite_service.dart';
 import 'routes/app_routes.dart';
 import 'core/security/app_logger.dart';
@@ -53,6 +53,7 @@ Future<void> main() async {
     );
     if (!kIsWeb) {
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+      unawaited(AppNotificationService.instance.initialize(requestPermissions: false));
     }
   } catch (e) {
     AppLogger.error('Firebase initialization error on startup: $e');
@@ -307,6 +308,10 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           path: AppRoutes.subscription,
           builder: (context, state) => const SubscriptionPage(),
         ),
+        GoRoute(
+          path: AppRoutes.about,
+          builder: (context, state) => const AboutAppScreen(),
+        ),
       ],
     );
 
@@ -464,16 +469,6 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           (location == AppRoutes.splash && (kIsWeb || _splashDone))) {
         return AppRoutes.dashboard;
       }
-
-      // Router-level screen entitlement guard for deep links
-      final screenKey = AppScreenKey.fromRoute(location);
-      if (screenKey != null) {
-        final sub = SubscriptionService.instance.current;
-        if (sub.instituteId == appState.instituteId &&
-            sub.screenAccess(screenKey) == AccessMode.locked) {
-          return AppRoutes.subscription;
-        }
-      }
     }
 
     return null;
@@ -533,18 +528,27 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           themeMode: appState.themeMode,
           themeAnimationDuration: Duration.zero,
           builder: (context, child) {
-            if (_isInitializing) {
-              return _buildLoadingIndicator(appState.isDarkMode);
-            }
-            return ResponsiveBreakpoints.builder(
-              child: child!,
-              breakpoints: [
-                const Breakpoint(start: 0, end: 480, name: MOBILE),
-                const Breakpoint(start: 481, end: 800, name: TABLET),
-                const Breakpoint(start: 801, end: 1200, name: DESKTOP),
-                const Breakpoint(start: 1201, end: double.infinity, name: 'XL'),
-              ],
+            final mq = MediaQuery.of(context);
+            final clampedChild = MediaQuery(
+              data: mq.copyWith(
+                textScaler: mq.textScaler.clamp(
+                  minScaleFactor: 0.85,
+                  maxScaleFactor: 1.25,
+                ),
+              ),
+              child: _isInitializing
+                  ? _buildLoadingIndicator(appState.isDarkMode)
+                  : ResponsiveBreakpoints.builder(
+                      child: child!,
+                      breakpoints: [
+                        const Breakpoint(start: 0, end: 480, name: MOBILE),
+                        const Breakpoint(start: 481, end: 800, name: TABLET),
+                        const Breakpoint(start: 801, end: 1200, name: DESKTOP),
+                        const Breakpoint(start: 1201, end: double.infinity, name: 'XL'),
+                      ],
+                    ),
             );
+            return clampedChild;
           },
         );
       },

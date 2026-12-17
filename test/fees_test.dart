@@ -7,8 +7,10 @@ import 'package:ryubreedacedemia/providers/students_provider.dart';
 import 'package:ryubreedacedemia/providers/fee_structures_provider.dart';
 import 'package:ryubreedacedemia/core/subscription/subscription_model.dart';
 import 'package:ryubreedacedemia/core/subscription/subscription_provider.dart';
+import 'package:ryubreedacedemia/core/fees/fee_accounting.dart';
 import 'package:ryubreedacedemia/features/fees/presentation/fees_screen.dart';
 import 'package:ryubreedacedemia/features/fees/presentation/payment_collection_sheet.dart';
+import 'package:ryubreedacedemia/services/pdf_service.dart';
 import 'package:ryubreedacedemia/theme/app_theme.dart';
 
 class FakeFeePaymentsNotifier extends FeePaymentsNotifier {
@@ -164,9 +166,18 @@ void main() {
 
     expect(find.text('Aarav Patel'), findsOneWidget);
     expect(find.text('Diya Sharma'), findsNothing);
+
+    // Closed batch filter does not show batch name label on bar
+    expect(find.text('All Batches'), findsNothing);
+    // Open batch filter menu to verify selection options
+    await tester.tap(find.byIcon(Icons.filter_list_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('All Batches'), findsOneWidget);
+    await tester.tap(find.text('All Batches'));
+    await tester.pumpAndSettle();
   });
 
-  testWidgets('Payment History opens as modal with search and filters', (tester) async {
+  testWidgets('Payment History opens full page with search, filters, PDF share, and WhatsApp', (tester) async {
     tester.view.physicalSize = const Size(800, 1200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() => tester.view.resetPhysicalSize());
@@ -193,26 +204,78 @@ void main() {
     await tester.tap(find.byIcon(Icons.receipt_long_outlined));
     await tester.pumpAndSettle();
 
-    // Verify modal is open
+    // Verify full-page screen is open with PDF Share & WhatsApp buttons
     expect(find.text('Payment History'), findsOneWidget);
     expect(find.text('RCP-11111 • Grade 10 Physics'), findsOneWidget);
     expect(find.text('RCP-22222 • Grade 10 Physics'), findsOneWidget);
     expect(find.text('₹5000'), findsWidgets);
     expect(find.text('₹8000'), findsOneWidget);
+    expect(find.byIcon(Icons.share_outlined), findsNWidgets(2));
+    expect(find.byIcon(Icons.chat_outlined), findsNWidgets(2));
 
-    // Search for RCP-11111 in the modal's search field
+    // Search for RCP-11111 in the full-page search field
     await tester.enterText(find.byType(TextField).last, '11111');
     await tester.pumpAndSettle();
 
     expect(find.text('RCP-11111 • Grade 10 Physics'), findsOneWidget);
     expect(find.text('RCP-22222 • Grade 10 Physics'), findsNothing);
 
-    // Close the modal
+    // Close the full-page modal
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
 
-    // Ensure modal is fully closed
-    await tester.pumpAndSettle();
+    expect(find.text('Payment History'), findsNothing);
+  });
+
+  test('Receipt PDF and WhatsApp URI include accurate paid, dues, and unpaid breakdown', () async {
+    final s1 = _makeSampleStudent(feeDue: 0.0, feePaid: 0.0).copyWith(
+      admissionDate: DateTime(2026, 9, 1),
+    );
+    final struct = FeeStructureModel(
+      id: 'fs_m',
+      batchId: 'b_g10',
+      batchName: 'Grade 10 Physics',
+      amount: 1000.0,
+      frequency: 'monthly',
+      dueDay: 5,
+      description: 'Monthly tuition',
+      isActive: true,
+    );
+    final p1 = _makeSamplePayment(amount: 2000.0);
+    final summary = FeeAccounting.calculate(
+      student: s1,
+      feeStructure: struct,
+      payments: [p1],
+      asOfDate: DateTime(2026, 12, 15),
+    );
+
+    final bytes = await PdfService.instance.generateFeeReceiptBytes(
+      instituteName: 'RyuBreed Academia',
+      receiptNo: p1.receiptNo,
+      student: s1,
+      amountPaidNow: p1.amount,
+      paymentMode: p1.paymentMethod,
+      feeSummary: summary,
+      paidMonths: const ['2026-09', '2026-10'],
+      paymentDate: p1.paymentDate,
+    );
+    expect(bytes, isNotEmpty);
+
+    final waUri = PaymentCollectionSheet.buildParentWhatsAppUri(
+      student: s1,
+      amount: p1.amount,
+      paidMonths: const ['2026-09', '2026-10'],
+      paymentMethod: p1.paymentMethod,
+      receiptNo: p1.receiptNo,
+      paymentDate: p1.paymentDate,
+      instituteName: 'RyuBreed Academia',
+      feeSummary: summary,
+    );
+    expect(waUri, isNotNull);
+    final decodedText = waUri!.queryParameters['text'] ?? '';
+    expect(decodedText, contains('Total Paid: ₹2000'));
+    expect(decodedText, contains('Remaining Dues: ₹2000'));
+    expect(decodedText, contains('unpaid mo'));
   });
 
   testWidgets('PaymentCollectionSheet validates fields and records payment', (tester) async {

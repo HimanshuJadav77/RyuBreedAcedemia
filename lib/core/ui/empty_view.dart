@@ -8,6 +8,7 @@ class EmptyView extends StatelessWidget {
   final String title;
   final String? subtitle;
   final String? actionLabel;
+  final IconData actionIcon;
   final VoidCallback? onAction;
 
   const EmptyView({
@@ -16,6 +17,7 @@ class EmptyView extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.actionLabel,
+    this.actionIcon = Icons.add,
     this.onAction,
   });
 
@@ -73,7 +75,7 @@ class EmptyView extends StatelessWidget {
               const SizedBox(height: 20),
               AppGradientButton(
                 onPressed: onAction,
-                icon: const Icon(Icons.add, size: 18),
+                icon: Icon(actionIcon, size: 18),
                 borderRadius: 10,
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                 child: Text(actionLabel!),

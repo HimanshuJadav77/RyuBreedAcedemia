@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -48,6 +49,7 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell>
     with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  StreamSubscription<String>? _entitlementSub;
   int _lastResumeSubRefreshMs = 0;
   static String? _lastStartupSyncedInstituteId;
   static const bool _noticesEnabled = false;
@@ -97,6 +99,24 @@ class _AppShellState extends ConsumerState<AppShell>
       _syncInitialSubscriptionWithPopup();
       _triggerDailyAutoSync();
       final instId = widget.state.instituteId;
+      if (instId.isNotEmpty && !instId.startsWith('mock-') && Firebase.apps.isNotEmpty) {
+        SyncManager().startRealtimeListeners(instId);
+      }
+      _entitlementSub = SyncManager().onEntitlementChanged.listen((changedInstId) {
+        if (!mounted || changedInstId != widget.state.instituteId) return;
+        ref
+            .read(subscriptionProvider.notifier)
+            .loadSubscription(changedInstId, forceRefresh: true)
+            .then((_) {
+              if (!mounted) return;
+              final sub = ref.read(subscriptionProvider);
+              widget.state.setPlan(sub.isValid ? sub.plan : PlanTier.free);
+              if (sub.isValid && sub.licenseKey != null && sub.licenseKey!.isNotEmpty) {
+                widget.state.activateSmartLicense(sub.effectivePlanId, sub.licenseKey!);
+              }
+            })
+            .catchError((_) {});
+      });
       ref.read(appConfigProvider.notifier).loadCached(instituteId: instId).then((_) {
         if (mounted) {
           ref.read(appConfigProvider.notifier).refresh(instituteId: instId);
@@ -116,6 +136,10 @@ class _AppShellState extends ConsumerState<AppShell>
       ref
           .read(appConfigProvider.notifier)
           .refresh(instituteId: instituteId)
+          .catchError((_) {});
+      ref
+          .read(notificationsProvider.notifier)
+          .refresh()
           .catchError((_) {});
       ref
           .read(subscriptionProvider.notifier)
@@ -139,6 +163,7 @@ class _AppShellState extends ConsumerState<AppShell>
 
   @override
   void dispose() {
+    _entitlementSub?.cancel();
     if (widget.state.instituteId.isEmpty) {
       _lastStartupSyncedInstituteId = null;
     }
@@ -617,7 +642,6 @@ class _AppShellState extends ConsumerState<AppShell>
                   child: Column(
                     children: [
                       _TrialStatusBanner(state: state),
-                      _buildAnnouncementBannerSlot(),
                       Expanded(child: _buildGatedBodyContent()),
                     ],
                   ),
@@ -646,7 +670,6 @@ class _AppShellState extends ConsumerState<AppShell>
             child: Column(
               children: [
                 _TrialStatusBanner(state: state),
-                _buildAnnouncementBannerSlot(),
                 Expanded(child: _buildGatedBodyContent()),
               ],
             ),
@@ -797,10 +820,17 @@ class _AppShellState extends ConsumerState<AppShell>
       }
     }
 
-    return NavigationDrawer(
+    return Drawer(
       backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
       surfaceTintColor: Colors.transparent,
-      children: [
+      child: Column(
+        children: [
+          Expanded(
+            child: NavigationDrawer(
+              elevation: 0,
+              backgroundColor: Colors.transparent,
+              surfaceTintColor: Colors.transparent,
+              children: [
         // Clickable Blue-Purple Gradient Institute Header -> Profile Page
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -990,22 +1020,74 @@ class _AppShellState extends ConsumerState<AppShell>
           currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(10),
         ),
-        const SizedBox(height: 16),
-      ],
-    );
-  }
-
-  Widget _buildAnnouncementBannerSlot() {
-    final runtimeCfg = ref.watch(appConfigProvider);
-    final instId = widget.state.instituteId;
-    final active = runtimeCfg.visibleAnnouncements(instId);
-    if (active.isEmpty) return const SizedBox.shrink();
-    final top = active.first;
-    return InAppAnnouncementBanner(
-      announcement: top,
-      onDismiss: () {
-        ref.read(appConfigProvider.notifier).dismissAnnouncement(instId, top.id);
-      },
+        const SizedBox(height: 12),
+              ],
+            ),
+          ),
+          SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Divider(height: 1),
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: () {
+                      Navigator.pop(context);
+                      context.push(AppRoutes.about);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                      child: Row(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: Image.asset(
+                              'assets/images/app_logo.png',
+                              width: 24,
+                              height: 24,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'RyuBreed Academia',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDark ? const Color(0xFFE2E8F0) : AppColors.lightTextPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  'v${AppConfigService.installedAppVersion}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: isDark ? const Color(0xFF94A3B8) : AppColors.lightTextSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: isDark ? const Color(0xFF94A3B8) : AppColors.lightTextSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1035,6 +1117,19 @@ class _AppShellState extends ConsumerState<AppShell>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textSecondary =
         isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final sub = ref.watch(subscriptionProvider);
+    final ent = sub.effectiveEntitlements[screenKey.name];
+    final isAdminRestricted =
+        ent != null && (!ent.globallyEnabled || ent.instituteRestricted);
+    final adminReason = ent?.restrictionReason?.trim() ?? '';
+    final gateMessage = isAdminRestricted
+        ? (adminReason.isNotEmpty &&
+                adminReason != 'globally_disabled' &&
+                adminReason != 'restricted_by_admin'
+            ? '${screenKey.label} is currently unavailable ($adminReason).'
+            : '${screenKey.label} is currently unavailable. Please try again later or contact support.')
+        : 'Access to ${screenKey.label} is currently restricted by your subscription plan.';
+
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
@@ -1053,14 +1148,18 @@ class _AppShellState extends ConsumerState<AppShell>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(
-                    Icons.lock_outline_rounded,
+                  Icon(
+                    isAdminRestricted
+                        ? Icons.block_outlined
+                        : Icons.lock_outline_rounded,
                     size: 44,
                     color: AppColors.warning,
                   ),
                   const SizedBox(height: 14),
                   Text(
-                    '${screenKey.label} Restricted',
+                    isAdminRestricted
+                        ? '${screenKey.label} Unavailable'
+                        : '${screenKey.label} Restricted',
                     style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
@@ -1069,7 +1168,7 @@ class _AppShellState extends ConsumerState<AppShell>
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Access to ${screenKey.label} is currently restricted by your administrator or subscription plan.',
+                    gateMessage,
                     style: TextStyle(fontSize: 13, color: textSecondary),
                     textAlign: TextAlign.center,
                   ),
@@ -1080,15 +1179,17 @@ class _AppShellState extends ConsumerState<AppShell>
                     alignment: WrapAlignment.center,
                     children: [
                       if (_selectedNavIndex != 0 &&
-                          !_isNavIndexLocked(0, ref.read(subscriptionProvider)))
+                          !_isNavIndexLocked(0, sub))
                         OutlinedButton(
                           onPressed: () => _navigateToIndex(0),
                           child: const Text('Dashboard'),
                         ),
-                      ElevatedButton(
-                        onPressed: () => context.push(AppRoutes.subscription),
-                        child: const Text('View Plan'),
-                      ),
+                      if (!isAdminRestricted)
+                        ElevatedButton(
+                          onPressed: () =>
+                              SubscriptionGuardModal.showForScreen(context, screenKey),
+                          child: const Text('Upgrade Plan'),
+                        ),
                     ],
                   ),
                 ],

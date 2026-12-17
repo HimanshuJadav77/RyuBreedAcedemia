@@ -249,6 +249,64 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     });
+
+    testWidgets('NotificationsScreen deduplicates announcement delivered via both AppConfig and FCM', (tester) async {
+      final appState = _TestAppState();
+      final ann = AppAnnouncement(
+        id: 'ann-both-1',
+        title: 'Dual Channel Notice',
+        message: 'Sent via both in-app and FCM',
+        type: 'announcement',
+        priority: 'high',
+        targetType: 'all',
+        status: 'published',
+        deliveryChannel: 'both',
+      );
+
+      await tester.runAsync(() async {
+        await SQLiteService().insert('Notifications', {
+          'id': 'ann-both-1',
+          'instituteId': 'inst-p2',
+          'title': 'Dual Channel Notice',
+          'message': 'Sent via both in-app and FCM',
+          'type': 'announcement',
+          'target': 'all',
+          'scheduledAt': DateTime(2026, 12, 16, 10).millisecondsSinceEpoch,
+          'isRead': 0,
+          'createdAt': DateTime(2026, 12, 16, 10).millisecondsSinceEpoch,
+          'readBy': '{}',
+          'syncStatus': 1,
+          'lastModified': DateTime(2026, 12, 16, 10).millisecondsSinceEpoch,
+        });
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appStateProvider.overrideWith((ref) => appState),
+            appConfigProvider.overrideWith(
+              (ref) => _TestAppConfigNotifier(
+                AppRuntimeConfigState(
+                  config: AppConfigData.defaults(),
+                  announcements: [ann],
+                ),
+              ),
+            ),
+          ],
+          child: const MaterialApp(
+            home: NotificationsScreen(),
+          ),
+        ),
+      );
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+
+      // Should appear strictly once despite existing in both stores
+      expect(find.text('Dual Channel Notice'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    });
   });
 
   group('Phase 2: Mobile validation & Portrait orientation', () {

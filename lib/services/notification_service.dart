@@ -134,10 +134,12 @@ class AppNotificationService {
           message.data['message']?.toString() ??
           message.data['text']?.toString() ??
           'You have a new notification from RyuBreed Academia.';
-      final rawId =
-          message.data['id']?.toString().trim() ??
-          message.messageId?.trim() ??
-          '';
+      final rawId = (message.data['announcementId'] ??
+              message.data['id'] ??
+              message.messageId ??
+              '')
+          .toString()
+          .trim();
       final createdMs =
           message.sentTime?.millisecondsSinceEpoch ??
           DateTime.now().millisecondsSinceEpoch;
@@ -165,7 +167,10 @@ class AppNotificationService {
         'instituteId': resolvedInstId,
         'title': title,
         'message': body,
-        'type': message.data['type']?.toString() ?? 'custom',
+        'type': (message.data['announcementType'] ??
+                message.data['type'] ??
+                'custom')
+            .toString(),
         'target': message.data['target']?.toString() ?? 'all',
         'scheduledAt': createdMs,
         'isRead': 0,
@@ -193,11 +198,16 @@ class AppNotificationService {
         message.data['message']?.toString() ??
         message.data['text']?.toString() ??
         'You have a new notification from RyuBreed Academia.';
+    final stableKey =
+        (message.data['announcementId'] ?? message.data['id'])?.toString().trim();
+    final notificationId = (stableKey != null && stableKey.isNotEmpty)
+        ? (stableKey.hashCode & 0x7fffffff)
+        : DateTime.now().millisecondsSinceEpoch.remainder(1 << 31);
 
     await initialize(requestPermissions: false);
     try {
       await _plugin.show(
-        id: DateTime.now().millisecondsSinceEpoch.remainder(1 << 31),
+        id: notificationId,
         title: title,
         body: body,
         notificationDetails: const NotificationDetails(

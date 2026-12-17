@@ -33,6 +33,7 @@ class PaymentCollectionSheet extends ConsumerStatefulWidget {
     required String receiptNo,
     required DateTime paymentDate,
     String instituteName = 'RyuBreed Academia',
+    FeeAccountSummary? feeSummary,
   }) {
     final raw = (student.parentPhone.trim().isNotEmpty
             ? student.parentPhone
@@ -48,6 +49,13 @@ class PaymentCollectionSheet extends ConsumerStatefulWidget {
     final inst = instituteName.trim().isNotEmpty
         ? instituteName.trim()
         : 'RyuBreed Academia';
+    final summaryLines = feeSummary != null
+        ? 'Total Paid: ₹${feeSummary.totalReceived.toInt()} (${feeSummary.fullyPaidMonths} mo)\n'
+            'Remaining Dues: ₹${feeSummary.outstanding.toInt()}'
+            '${feeSummary.unpaidMonths > 0 ? ' (${feeSummary.unpaidMonths} unpaid mo)' : ''}'
+            '${feeSummary.advanceCredit > 0 ? '\nAdvance Credit: ₹${feeSummary.advanceCredit.toInt()}' : ''}\n'
+            'Status: ${feeSummary.statusLabel}\n'
+        : '';
     final msg =
         'Dear ${student.parentName.isNotEmpty ? student.parentName : 'Parent'},\n'
         'Fee payment of ₹${amount.toInt()} has been received for ${student.name}'
@@ -55,6 +63,7 @@ class PaymentCollectionSheet extends ConsumerStatefulWidget {
         '${student.batch.isNotEmpty ? ' • ${student.batch}' : ''}.\n'
         'Date: ${DateFormat("dd MMM yyyy").format(paymentDate)}\n'
         'Paid Month(s): $monthsStr\n'
+        '$summaryLines'
         'Payment Mode: $paymentMethod\n'
         'Receipt: $receiptNo\n\n'
         'Thank you!\n$inst';
@@ -195,6 +204,15 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
         instituteId: appState.instituteId,
       );
 
+      // Compute updated FeeAccountSummary for receipts before dismissing sheet
+      final structuresAfter = ref.read(feeStructuresProvider).valueOrNull ?? const <FeeStructureModel>[];
+      final paymentsAfter = ref.read(feePaymentsProvider).valueOrNull ?? const <FeePaymentModel>[];
+      final updatedSummary = FeeAccounting.calculate(
+        student: student,
+        feeStructure: FeeAccounting.resolveFeeStructure(student, structuresAfter),
+        payments: paymentsAfter,
+      );
+
       // Invalidate students provider so updated balance reflects immediately
       ref.invalidate(studentsProvider);
 
@@ -236,6 +254,7 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
                       receiptNo: receiptNo,
                       paymentDate: now,
                       instituteName: appState.instituteName,
+                      feeSummary: updatedSummary,
                     );
                     Navigator.of(ctx).pop();
                     if (uri == null) {
@@ -280,6 +299,10 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
                       student: student,
                       amountPaidNow: amount,
                       paymentMode: _paymentMethod,
+                      feeSummary: updatedSummary,
+                      paidMonths: selectedMonthsSorted,
+                      paymentDate: now,
+                      notes: FeePaymentMonths.stripMonthsTag(payment.notes),
                     );
                   },
                   child: const Text('Receipt'),
@@ -446,12 +469,12 @@ class _PaymentCollectionSheetState extends ConsumerState<PaymentCollectionSheet>
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                   items: batchNames.map((name) {
-                    final count = allStudents.where((s) => s.batch == name).length;
                     return DropdownMenuItem(
                       value: name,
                       child: Text(
-                        '$name ($count students)',
+                        name,
                         style: TextStyle(fontSize: 13, color: textPrimary),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     );
                   }).toList(),

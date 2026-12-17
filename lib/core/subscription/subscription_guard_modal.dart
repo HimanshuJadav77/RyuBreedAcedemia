@@ -133,6 +133,12 @@ class SubscriptionGuardModal extends ConsumerWidget {
         ? AppColors.darkTextSecondary
         : AppColors.lightTextSecondary;
 
+    final ent = screen != null
+        ? sub.effectiveEntitlements[screen!.name]
+        : (feature != null ? sub.effectiveEntitlements[feature!.name] : null);
+    final isAdminRestricted =
+        ent != null && (!ent.globallyEnabled || ent.instituteRestricted);
+
     final isExpired = sub.isExpired || !sub.isValid;
     final recommended = _resolveRecommendedPlan(sub, dynamicPlans);
     final targetPlanLabel = recommended != null
@@ -143,11 +149,20 @@ class SubscriptionGuardModal extends ConsumerWidget {
         screen?.label ??
         (quotaKey != null ? '${SubscriptionModel.formatPlanTitleCase(quotaKey!)} Limit' : 'Feature');
 
-    final defaultMessage = sub.clockTampered
-        ? 'Device clock rollback detected. Connect to the internet to re-verify your subscription.'
-        : (isExpired
-            ? 'Subscription inactive. Subscribe to use $subjectLabel.'
-            : '$subjectLabel is unlocked on $targetPlanLabel.');
+    final adminReason = ent?.restrictionReason?.trim() ?? '';
+    final adminMessage = (adminReason.isNotEmpty &&
+            adminReason != 'globally_disabled' &&
+            adminReason != 'restricted_by_admin')
+        ? '$subjectLabel is currently unavailable ($adminReason).'
+        : '$subjectLabel is currently unavailable. Please try again later or contact support.';
+
+    final defaultMessage = isAdminRestricted
+        ? adminMessage
+        : (sub.clockTampered
+            ? 'Device clock rollback detected. Connect to the internet to re-verify your subscription.'
+            : (isExpired
+                ? 'Subscription inactive. Subscribe to use $subjectLabel.'
+                : '$subjectLabel is unlocked on $targetPlanLabel.'));
 
     return Container(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
@@ -172,26 +187,34 @@ class SubscriptionGuardModal extends ConsumerWidget {
             width: 56,
             height: 56,
             decoration: BoxDecoration(
-              color: (isExpired || sub.clockTampered)
-                  ? AppColors.error.withValues(alpha: 0.15)
+              color: (isAdminRestricted || isExpired || sub.clockTampered)
+                  ? AppColors.warning.withValues(alpha: 0.15)
                   : AppColors.accent.withValues(alpha: 0.15),
               shape: BoxShape.circle,
             ),
             child: Icon(
-              (isExpired || sub.clockTampered)
-                  ? Icons.lock_clock_outlined
-                  : Icons.lock_outline,
+              isAdminRestricted
+                  ? Icons.block_outlined
+                  : ((isExpired || sub.clockTampered)
+                      ? Icons.lock_clock_outlined
+                      : Icons.lock_outline),
               size: 28,
-              color: (isExpired || sub.clockTampered)
-                  ? AppColors.error
-                  : AppColors.accent,
+              color: isAdminRestricted
+                  ? AppColors.warning
+                  : ((isExpired || sub.clockTampered)
+                      ? AppColors.error
+                      : AppColors.accent),
             ),
           ),
           const SizedBox(height: 16),
           Text(
-            sub.clockTampered
-                ? 'Clock Verification Required'
-                : (sub.isExpired ? 'Subscription Expired' : (isExpired ? 'Subscription Required' : 'Upgrade Required')),
+            isAdminRestricted
+                ? '$subjectLabel Unavailable'
+                : (sub.clockTampered
+                    ? 'Clock Verification Required'
+                    : (sub.isExpired
+                        ? 'Subscription Expired'
+                        : (isExpired ? 'Subscription Required' : 'Upgrade Required'))),
             style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w800,
@@ -205,64 +228,80 @@ class SubscriptionGuardModal extends ConsumerWidget {
             style: TextStyle(fontSize: 13, color: textSecondary, height: 1.4),
           ),
           const SizedBox(height: 24),
-          if (sub.trialEligible && !sub.isValid && !sub.clockTampered) ...[
+          if (isAdminRestricted) ...[
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(context),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: const Text('OK'),
+              ),
+            ),
+          ] else ...[
+            if (sub.trialEligible && !sub.isValid && !sub.clockTampered) ...[
+              AppGradientButton(
+                expand: true,
+                borderRadius: 12,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                onPressed: () async {
+                  final hostContext = Navigator.of(context).context;
+                  Navigator.pop(context);
+                  final success = await ref
+                      .read(subscriptionProvider.notifier)
+                      .startTrial(sub.instituteId);
+                  if (hostContext.mounted) {
+                    await AppDialogs.showInfo(
+                      hostContext,
+                      title: success ? 'Trial Activated' : 'Trial Unavailable',
+                      message: success
+                          ? '7-Day Free Trial activated successfully!'
+                          : 'Failed to activate trial. Please contact support.',
+                      tone: success ? AppDialogTone.success : AppDialogTone.error,
+                    );
+                  }
+                },
+                icon: const Icon(Icons.flash_on, size: 18),
+                child: const Text('Start 7-Day Free Trial'),
+              ),
+              const SizedBox(height: 10),
+            ],
             AppGradientButton(
               expand: true,
               borderRadius: 12,
               padding: const EdgeInsets.symmetric(vertical: 14),
-              onPressed: () async {
-                final hostContext = Navigator.of(context).context;
+              onPressed: () {
                 Navigator.pop(context);
-                final success = await ref
-                    .read(subscriptionProvider.notifier)
-                    .startTrial(sub.instituteId);
-                if (hostContext.mounted) {
-                  await AppDialogs.showInfo(
-                    hostContext,
-                    title: success ? 'Trial Activated' : 'Trial Unavailable',
-                    message: success
-                        ? '7-Day Free Trial activated successfully!'
-                        : 'Failed to activate trial. Please contact support.',
-                    tone: success ? AppDialogTone.success : AppDialogTone.error,
-                  );
-                }
+                final appState = ref.read(appStateProvider);
+                showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: Colors.transparent,
+                  builder: (ctx) => PricingTierModal(state: appState),
+                );
               },
-              icon: const Icon(Icons.flash_on, size: 18),
-              child: const Text('Start 7-Day Free Trial'),
+              icon: const Icon(Icons.star_outline, size: 18),
+              child: Text(
+                sub.isExpired
+                    ? 'Renew Subscription'
+                    : (isExpired
+                        ? 'Subscribe Now'
+                        : (recommended != null ? 'Upgrade to $targetPlanLabel' : 'View Plans')),
+              ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                'Dismiss',
+                style: TextStyle(color: textSecondary, fontSize: 13),
+              ),
+            ),
           ],
-          AppGradientButton(
-            expand: true,
-            borderRadius: 12,
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            onPressed: () {
-              Navigator.pop(context);
-              final appState = ref.read(appStateProvider);
-              showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                backgroundColor: Colors.transparent,
-                builder: (ctx) => PricingTierModal(state: appState),
-              );
-            },
-            icon: const Icon(Icons.star_outline, size: 18),
-            child: Text(
-              sub.isExpired
-                  ? 'Renew Subscription'
-                  : (isExpired
-                      ? 'Subscribe Now'
-                      : (recommended != null ? 'Upgrade to $targetPlanLabel' : 'View Plans')),
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              'Dismiss',
-              style: TextStyle(color: textSecondary, fontSize: 13),
-            ),
-          ),
         ],
       ),
     );

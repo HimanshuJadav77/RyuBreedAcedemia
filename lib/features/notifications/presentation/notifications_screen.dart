@@ -49,31 +49,37 @@ class NotificationsScreen extends ConsumerWidget {
     final localNotifications = localNotificationsAsync.valueOrNull ?? const [];
 
     final visibleAnnouncements = runtimeCfg.visibleAnnouncements(instituteId);
+    final localById = {for (final n in localNotifications) n.id: n};
+    final visibleAnnIds = <String>{};
     final items = <_NotificationDisplayItem>[
-      ...visibleAnnouncements.map(
-        (a) => _NotificationDisplayItem(
+      ...visibleAnnouncements.map((a) {
+        visibleAnnIds.add(a.id);
+        final localMatch = localById[a.id];
+        return _NotificationDisplayItem(
           id: a.id,
           title: a.title,
           message: a.message,
           priority: a.priority,
           type: _typeToString(a.type),
-          timestamp: a.startsAt ?? a.endsAt ?? DateTime.now(),
-          isRead: runtimeCfg.readAnnouncementIds.contains(a.id),
+          timestamp: a.startsAt ?? localMatch?.createdAt ?? a.endsAt ?? DateTime.now(),
+          isRead: runtimeCfg.readAnnouncementIds.contains(a.id) || (localMatch?.isRead ?? false),
           isAnnouncement: true,
-        ),
-      ),
-      ...localNotifications.map(
-        (n) => _NotificationDisplayItem(
-          id: n.id,
-          title: n.title,
-          message: n.message,
-          priority: n.type == 'absence_alert' || n.type == 'fee_reminder' ? 'high' : 'normal',
-          type: _typeToString(n.type),
-          timestamp: n.createdAt,
-          isRead: n.isRead,
-          isAnnouncement: false,
-        ),
-      ),
+        );
+      }),
+      ...localNotifications
+          .where((n) => !visibleAnnIds.contains(n.id))
+          .map(
+            (n) => _NotificationDisplayItem(
+              id: n.id,
+              title: n.title,
+              message: n.message,
+              priority: n.type == 'absence_alert' || n.type == 'fee_reminder' ? 'high' : 'normal',
+              type: _typeToString(n.type),
+              timestamp: n.createdAt,
+              isRead: n.isRead,
+              isAnnouncement: false,
+            ),
+          ),
     ]..sort((a, b) => b.timestamp.compareTo(a.timestamp));
 
     final hasUnread = items.any((item) => !item.isRead);
@@ -117,6 +123,9 @@ class NotificationsScreen extends ConsumerWidget {
     void dismissSingleAction(_NotificationDisplayItem item) {
       if (item.isAnnouncement) {
         ref.read(appConfigProvider.notifier).dismissAnnouncement(instituteId, item.id);
+        if (localById.containsKey(item.id)) {
+          ref.read(notificationsProvider.notifier).clearNotification(item.id, instituteId: instituteId);
+        }
       } else {
         ref
             .read(notificationsProvider.notifier)
@@ -128,6 +137,9 @@ class NotificationsScreen extends ConsumerWidget {
       if (item.isRead) return;
       if (item.isAnnouncement) {
         ref.read(appConfigProvider.notifier).markAnnouncementAsRead(instituteId, item.id);
+        if (localById.containsKey(item.id)) {
+          ref.read(notificationsProvider.notifier).markNotificationAsRead(item.id);
+        }
       } else {
         ref.read(notificationsProvider.notifier).markNotificationAsRead(item.id);
       }
@@ -188,6 +200,7 @@ class NotificationsScreen extends ConsumerWidget {
         subtitle:
             'You have no new announcements at this time. Check back later for updates.',
         actionLabel: 'Refresh',
+        actionIcon: Icons.refresh_rounded,
         onAction: refreshAction,
       );
     }

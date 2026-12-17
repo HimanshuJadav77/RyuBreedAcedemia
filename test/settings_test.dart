@@ -177,12 +177,12 @@ void main() {
     await tester.pumpWidget(buildTestWidget());
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(find.text('RyuBreed Academia v1.0.0'), 200);
+    await tester.scrollUntilVisible(find.text('RyuBreed Academia'), 200);
 
     expect(find.text('Account'), findsOneWidget);
     expect(find.text('Sign Out'), findsOneWidget);
     expect(find.text('Email Verification'), findsNothing);
-    expect(find.text('RyuBreed Academia v1.0.0'), findsOneWidget);
+    expect(find.text('RyuBreed Academia'), findsOneWidget);
 
     await tester.tap(find.text('Sign Out'));
     await tester.pumpAndSettle();

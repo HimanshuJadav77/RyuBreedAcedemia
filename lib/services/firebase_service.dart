@@ -141,10 +141,17 @@ class FirebaseService {
       // Listen to message opened from background/tray
       await _messageOpenedSubscription?.cancel();
       _messageOpenedSubscription = FirebaseMessaging.onMessageOpenedApp.listen(
-        (RemoteMessage message) {
+        (RemoteMessage message) async {
           AppLogger.info('Notification tapped in system tray: ${message.notification?.title}');
+          await AppNotificationService.instance.persistRemoteMessage(
+            message,
+            instituteId: instituteId,
+          );
           if (message.data['type'] == 'subscription_alert') {
-            SubscriptionService.instance.fetchAndVerifyLicense(instituteId);
+            await SubscriptionService.instance.fetchAndVerifyLicense(
+              instituteId,
+              forceRefresh: true,
+            );
           }
         },
         onError: (err) {
@@ -152,8 +159,7 @@ class FirebaseService {
         },
       );
 
-      if (settings.authorizationStatus == AuthorizationStatus.authorized ||
-          settings.authorizationStatus == AuthorizationStatus.provisional) {
+      if (settings.authorizationStatus != AuthorizationStatus.denied) {
         // Retrieve current FCM token immediately and persist to Firestore
         try {
           // ignore: deprecated_member_use
@@ -174,6 +180,7 @@ class FirebaseService {
   /// Persist active FCM token to Firestore institute document & settings/fcm
   Future<void> updateFcmToken(String instituteId, String token) async {
     if (instituteId.isEmpty || token.trim().isEmpty) return;
+    final cleanToken = token.trim();
     bool synced = false;
 
     // 1. Always persist to settings/fcm subcollection first (allowed by firestore.rules for institute owner)
@@ -184,7 +191,8 @@ class FirebaseService {
           .collection('settings')
           .doc('fcm')
           .set({
-        'fcmToken': token,
+        'fcmToken': cleanToken,
+        'fcmTokens': FieldValue.arrayUnion([cleanToken]),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       synced = true;
@@ -195,7 +203,7 @@ class FirebaseService {
     // 2. Best-effort mirror to root institutes/{id} document
     try {
       await _firestore.collection('institutes').doc(instituteId).set({
-        'fcmToken': token,
+        'fcmToken': cleanToken,
         'fcmUpdatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       synced = true;
@@ -222,7 +230,7 @@ class FirebaseService {
     final user = _auth.currentUser;
     final uid = user?.uid;
     // ignore: deprecated_member_use
-    await FirebaseMessaging.instance.getToken().catchError((_) => null);
+    final currentToken = await FirebaseMessaging.instance.getToken().catchError((_) => null);
 
     if (uid != null && uid.isNotEmpty) {
       try {
@@ -233,6 +241,8 @@ class FirebaseService {
             .doc('fcm')
             .set({
           'fcmToken': FieldValue.delete(),
+          if (currentToken != null && currentToken.trim().isNotEmpty)
+            'fcmTokens': FieldValue.arrayRemove([currentToken.trim()]),
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
       } catch (_) {}
