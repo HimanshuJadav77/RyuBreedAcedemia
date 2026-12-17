@@ -90,8 +90,9 @@ class FirebaseService {
     if (instituteId.isEmpty) return;
     try {
       final messaging = FirebaseMessaging.instance;
-      // Request permission on platforms requiring explicit consent
-      final settings = await messaging.requestPermission(
+      // Request permission and create native notification channels first so OS dialog choices
+      // on Android 13+ are reflected when checking notification settings.
+      await messaging.requestPermission(
         alert: true,
         badge: true,
         sound: true,
@@ -99,6 +100,8 @@ class FirebaseService {
 
       // Create the native notification channel and request OS permission.
       await AppNotificationService.instance.initialize();
+
+      final settings = await messaging.getNotificationSettings();
 
       // Attach token refresh listener to automatically update rotated FCM registration tokens
       await _fcmTokenRefreshSubscription?.cancel();

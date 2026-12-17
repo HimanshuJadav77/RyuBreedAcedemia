@@ -130,16 +130,16 @@ class _AppShellState extends ConsumerState<AppShell>
     if (state == AppLifecycleState.resumed && mounted) {
       final instituteId = widget.state.instituteId;
       if (instituteId.isEmpty || instituteId.startsWith('mock-')) return;
+      ref
+          .read(notificationsProvider.notifier)
+          .refresh()
+          .catchError((_) {});
       final nowMs = DateTime.now().millisecondsSinceEpoch;
       if (nowMs - _lastResumeSubRefreshMs < 15000) return;
       _lastResumeSubRefreshMs = nowMs;
       ref
           .read(appConfigProvider.notifier)
           .refresh(instituteId: instituteId)
-          .catchError((_) {});
-      ref
-          .read(notificationsProvider.notifier)
-          .refresh()
           .catchError((_) {});
       ref
           .read(subscriptionProvider.notifier)
