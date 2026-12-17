@@ -9,6 +9,7 @@ import 'package:ryubreedacedemia/state/app_state.dart';
 import 'package:ryubreedacedemia/theme/app_theme.dart';
 import 'package:ryubreedacedemia/core/ui/app_dialogs.dart';
 import 'package:ryubreedacedemia/core/ui/gradient_button.dart';
+import 'package:ryubreedacedemia/core/validation/validators.dart';
 import 'package:ryubreedacedemia/widgets/glass_container.dart';
 
 class PortalLoginScreen extends ConsumerStatefulWidget {
@@ -310,6 +311,11 @@ class _PortalLoginScreenState extends ConsumerState<PortalLoginScreen> {
                           border: InputBorder.none,
                         ),
                         keyboardType: TextInputType.phone,
+                        validator: (val) => Validators.indianMobile(
+                          val,
+                          isRequired: false,
+                          fieldName: 'phone number',
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),

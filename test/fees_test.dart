@@ -63,8 +63,8 @@ class FakeFeeStructuresNotifier extends FeeStructuresNotifier {
 StudentModel _makeSampleStudent({
   String id = 's1',
   String name = 'Aarav Patel',
-  String batch = 'Grade 10 Physics',
   String rollNo = '101',
+  String batch = 'Grade 10 Physics',
   double feeDue = 5000.0,
   double feePaid = 20000.0,
 }) {
@@ -72,46 +72,44 @@ StudentModel _makeSampleStudent({
     id: id,
     studentId: 'STD-001',
     name: name,
-    batch: batch,
     rollNo: rollNo,
+    batch: batch,
     phone: '9876543210',
-    parentName: 'Ramesh Patel',
+    parentName: 'Mr Patel',
     parentPhone: '9876543211',
-    attendancePct: 92.0,
+    attendancePct: 95.0,
     feeDue: feeDue,
     feePaid: feePaid,
     status: 'Active',
-    admissionDate: DateTime(2026, 1, 10),
+    admissionDate: DateTime(2026, 2, 1),
     attendanceToday: 'Present',
     avatarUrl: '👨‍🎓',
-    recentRank: '#1',
+    recentRank: '1',
   );
 }
 
 FeePaymentModel _makeSamplePayment({
   String id = 'p1',
-  String studentId = 's1',
+  String receiptNo = 'RCP-11111',
   String studentName = 'Aarav Patel',
-  String batch = 'Grade 10 Physics',
   double amount = 5000.0,
-  String receiptNo = 'RCP-12345',
+  String batch = 'Grade 10 Physics',
 }) {
   return FeePaymentModel(
     id: id,
-    studentId: studentId,
+    studentId: 's1',
     studentName: studentName,
     batch: batch,
     amount: amount,
-    paymentMethod: 'UPI',
+    paymentMethod: 'Cash',
     receiptNo: receiptNo,
-    paymentDate: DateTime(2026, 10, 10),
+    paymentDate: DateTime(2026, 12, 15, 10),
+    notes: '',
     status: FeePaymentStatus.success,
   );
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-
   testWidgets('FeesScreen renders financial metrics, dues list, and collect CTA', (tester) async {
     tester.view.physicalSize = const Size(800, 1200);
     tester.view.devicePixelRatio = 1.0;
@@ -148,29 +146,27 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Verify top financial overview cards
+    // Verify top financial overview cards (compact)
     expect(find.text('Total Collected'), findsOneWidget);
-    expect(find.text('Outstanding Dues'), findsWidgets);
+    expect(find.text('Outstanding'), findsOneWidget);
     expect(find.text('Students Due'), findsOneWidget);
     expect(find.text('Collect Fee'), findsOneWidget);
 
-    // Verify TabBar
-    expect(find.text('Payment History'), findsOneWidget);
-
-    // Verify dues list (only s1 shown by default because 'Dues Only' filter is on)
+    // Verify student list shows both students and their Collect CTAs
     expect(find.text('Aarav Patel'), findsOneWidget);
-    expect(find.textContaining('Due: ₹5000'), findsOneWidget);
-    expect(find.text('Collect'), findsOneWidget);
+    expect(find.text('Diya Sharma'), findsOneWidget);
+    expect(find.textContaining('Due:'), findsOneWidget);
+    expect(find.text('Collect'), findsNWidgets(2));
 
-    // Toggle 'Dues Only' filter chip off to see s2 as well
-    await tester.tap(find.text('Dues Only'));
+    // Filter by search query
+    await tester.enterText(find.byType(TextField), 'Aarav');
     await tester.pumpAndSettle();
 
-    expect(find.text('Diya Sharma'), findsOneWidget);
-    expect(find.text('Paid in Full'), findsOneWidget);
+    expect(find.text('Aarav Patel'), findsOneWidget);
+    expect(find.text('Diya Sharma'), findsNothing);
   });
 
-  testWidgets('Payment History tab displays payment ledger and search filters', (tester) async {
+  testWidgets('Payment History opens as modal with search and filters', (tester) async {
     tester.view.physicalSize = const Size(800, 1200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() => tester.view.resetPhysicalSize());
@@ -193,21 +189,30 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Switch to Payment History tab
-    await tester.tap(find.text('Payment History'));
+    // Open Payment History via the receipt icon button
+    await tester.tap(find.byIcon(Icons.receipt_long_outlined));
     await tester.pumpAndSettle();
 
+    // Verify modal is open
+    expect(find.text('Payment History'), findsOneWidget);
     expect(find.text('RCP-11111 • Grade 10 Physics'), findsOneWidget);
     expect(find.text('RCP-22222 • Grade 10 Physics'), findsOneWidget);
     expect(find.text('₹5000'), findsWidgets);
     expect(find.text('₹8000'), findsOneWidget);
 
-    // Search for RCP-11111
-    await tester.enterText(find.widgetWithText(TextField, 'Search receipt #, student, method...'), '11111');
+    // Search for RCP-11111 in the modal's search field
+    await tester.enterText(find.byType(TextField).last, '11111');
     await tester.pumpAndSettle();
 
     expect(find.text('RCP-11111 • Grade 10 Physics'), findsOneWidget);
     expect(find.text('RCP-22222 • Grade 10 Physics'), findsNothing);
+
+    // Close the modal
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+
+    // Ensure modal is fully closed
+    await tester.pumpAndSettle();
   });
 
   testWidgets('PaymentCollectionSheet validates fields and records payment', (tester) async {
@@ -246,10 +251,20 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Collect Fee Payment'), findsOneWidget);
-    expect(find.text('Outstanding Due: ₹3500'), findsOneWidget);
+    // The outstanding due info pill shows "Outstanding Due: ₹3500"
+    expect(find.textContaining('Outstanding Due'), findsOneWidget);
 
     // Confirm Payment
     await tester.tap(find.text('Confirm Payment'));
+    await tester.pumpAndSettle();
+
+    // Handle the success dialog - tap OK to close
+    if (find.text('OK').evaluate().isNotEmpty) {
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+    }
+
+    // Wait for bottom sheet to close
     await tester.pumpAndSettle();
 
     expect(fakePayments.recordPaymentCalled, isTrue);

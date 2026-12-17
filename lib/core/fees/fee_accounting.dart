@@ -25,6 +25,7 @@ class FeeAccountSummary {
   final int totalReceivedPaise;
   final int outstandingPaise;
   final FeeAccountStatus status;
+  final DateTime? nextDueDate;
 
   const FeeAccountSummary({
     required this.totalPayableMonths,
@@ -42,6 +43,7 @@ class FeeAccountSummary {
     required this.totalReceivedPaise,
     required this.outstandingPaise,
     required this.status,
+    this.nextDueDate,
   });
 
   double get monthlyFee => monthlyFeePaise / 100.0;
@@ -86,11 +88,29 @@ class FeeAccounting {
     return null;
   }
 
+  static DateTime addMonthsClamped(DateTime anchor, int months) {
+    final totalMonths = anchor.year * 12 + (anchor.month - 1) + months;
+    final targetYear = totalMonths ~/ 12;
+    final targetMonth = (totalMonths % 12) + 1;
+    final lastDayOfTargetMonth = DateTime(targetYear, targetMonth + 1, 0).day;
+    final targetDay =
+        anchor.day > lastDayOfTargetMonth ? lastDayOfTargetMonth : anchor.day;
+    return DateTime(targetYear, targetMonth, targetDay);
+  }
+
   static int computePayableMonths(DateTime admissionDate, DateTime endDate) {
-    final admUtc = DateTime.utc(admissionDate.year, admissionDate.month, 1);
-    final endUtc = DateTime.utc(endDate.year, endDate.month, 1);
-    if (endUtc.isBefore(admUtc)) return 1;
-    return (endUtc.year - admUtc.year) * 12 + (endUtc.month - admUtc.month) + 1;
+    final admDate = DateTime(
+      admissionDate.year,
+      admissionDate.month,
+      admissionDate.day,
+    );
+    final endOnly = DateTime(endDate.year, endDate.month, endDate.day);
+    if (!endOnly.isAfter(admDate)) return 1;
+    int months = 1;
+    while (!addMonthsClamped(admDate, months).isAfter(endOnly)) {
+      months++;
+    }
+    return months;
   }
 
   static FeeAccountSummary calculate({
@@ -244,6 +264,19 @@ class FeeAccounting {
       status = FeeAccountStatus.paidInFull;
     }
 
+    final isOneTime = feeStructure != null &&
+        feeStructure.frequency.trim().toLowerCase() == 'one-time';
+    final DateTime? nextDueDate = (student.leftOn == null &&
+            feeStructure != null &&
+            feeStructure.isActive &&
+            monthlyFeePaise > 0 &&
+            !isOneTime)
+        ? addMonthsClamped(
+            student.admissionDate,
+            fullyPaidMonths + advancePaidMonths,
+          )
+        : null;
+
     return FeeAccountSummary(
       totalPayableMonths: totalPayableMonths,
       monthlyFeePaise: monthlyFeePaise,
@@ -260,7 +293,106 @@ class FeeAccounting {
       totalReceivedPaise: totalReceivedPaise,
       outstandingPaise: outstandingPaise,
       status: status,
+      nextDueDate: nextDueDate,
     );
+  }
+}
+
+/// Deterministic helper for encoding/decoding user-selected paid months
+/// (`YYYY-MM`) on [FeePaymentModel.notes] without breaking SQLite/Firestore schemas.
+class FeePaymentMonths {
+  static final RegExp _tagRegex = RegExp(r'\[MONTHS:([0-9,\-]+)\]');
+  static const List<String> _monthNames = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+
+  static String toYearMonth(DateTime dt) =>
+      '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}';
+
+  static String formatMonthLabel(String ym) {
+    final parts = ym.split('-');
+    if (parts.length != 2) return ym;
+    final y = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (y == null || m == null || m < 1 || m > 12) return ym;
+    return '${_monthNames[m - 1]} $y';
+  }
+
+  static List<String> extractMonths(FeePaymentModel payment) {
+    final match = _tagRegex.firstMatch(payment.notes);
+    if (match != null) {
+      final raw = match.group(1) ?? '';
+      final parsed = raw
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => RegExp(r'^\d{4}-\d{2}$').hasMatch(s))
+          .toList();
+      if (parsed.isNotEmpty) return parsed;
+    }
+    return [toYearMonth(payment.paymentDate)];
+  }
+
+  static String stripMonthsTag(String notes) =>
+      notes.replaceAll(_tagRegex, '').trim();
+
+  static String attachMonths(String notes, List<String> months) {
+    final clean = stripMonthsTag(notes);
+    final valid = months
+        .map((s) => s.trim())
+        .where((s) => RegExp(r'^\d{4}-\d{2}$').hasMatch(s))
+        .toSet()
+        .toList()
+      ..sort();
+    if (valid.isEmpty) return clean;
+    final tag = '[MONTHS:${valid.join(',')}]';
+    return clean.isEmpty ? tag : '$clean $tag';
+  }
+
+  static List<String> generateSelectableMonths({DateTime? anchor}) {
+    final base = anchor ?? DateTime.now();
+    final result = <String>[];
+    for (int offset = -3; offset <= 8; offset++) {
+      final d = DateTime(base.year, base.month + offset, 1);
+      result.add(toYearMonth(d));
+    }
+    return result;
+  }
+
+  static List<String> generateSelectableMonthsForStudent(
+    StudentModel? student, {
+    DateTime? anchor,
+    int futureMonths = 6,
+  }) {
+    if (student == null) {
+      return generateSelectableMonths(anchor: anchor);
+    }
+    final now = anchor ?? DateTime.now();
+    final start = DateTime(student.admissionDate.year, student.admissionDate.month, 1);
+    final end = DateTime(now.year, now.month + futureMonths, 1);
+    final effectiveEnd = end.isBefore(start) ? start : end;
+    final result = <String>[];
+    var cursor = start;
+    while (!cursor.isAfter(effectiveEnd)) {
+      result.add(toYearMonth(cursor));
+      cursor = DateTime(cursor.year, cursor.month + 1, 1);
+    }
+    return result;
+  }
+
+  static List<String> paidMonthsForStudent(
+    String studentId,
+    List<FeePaymentModel> payments,
+  ) {
+    final set = <String>{};
+    for (final p in payments) {
+      if (p.studentId != studentId || p.status != FeePaymentStatus.success) {
+        continue;
+      }
+      set.addAll(extractMonths(p));
+    }
+    final list = set.toList()..sort();
+    return list;
   }
 }
 

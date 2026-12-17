@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
@@ -241,12 +242,18 @@ class _StaffFormSheetState extends ConsumerState<StaffFormSheet> {
               TextFormField(
                 controller: _phoneController,
                 keyboardType: TextInputType.phone,
+                maxLength: 10,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(10),
+                ],
                 decoration: const InputDecoration(
                   labelText: 'Phone Number *',
                   hintText: 'e.g., 9876543210',
+                  counterText: '',
                   prefixIcon: Icon(Icons.phone_outlined, size: 20),
                 ),
-                validator: (val) => Validators.phone(
+                validator: (val) => Validators.indianMobile(
                   val,
                   isRequired: true,
                   fieldName: 'phone number',

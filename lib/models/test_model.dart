@@ -9,6 +9,7 @@ class TestModel {
   final double avgScore;
   final String topPerformer;
   final String status;
+  final String description;
 
   TestModel({
     required this.id,
@@ -20,6 +21,7 @@ class TestModel {
     required this.avgScore,
     required this.topPerformer,
     required this.status,
+    this.description = '',
   });
 
   TestModel copyWith({
@@ -32,6 +34,7 @@ class TestModel {
     double? avgScore,
     String? topPerformer,
     String? status,
+    String? description,
   }) {
     return TestModel(
       id: id ?? this.id,
@@ -43,6 +46,7 @@ class TestModel {
       avgScore: avgScore ?? this.avgScore,
       topPerformer: topPerformer ?? this.topPerformer,
       status: status ?? this.status,
+      description: description ?? this.description,
     );
   }
 }

@@ -61,62 +61,6 @@ class HomeworkSubmissionModel {
   }
 }
 
-class StudyMaterialModel {
-  final String id;
-  final String title;
-  final String batch;
-  final String subject;
-  final String chapter;
-  final String topic;
-  final List<String> attachmentPaths; // Local file paths (PDF, images, etc.)
-  final String description;
-  final DateTime createdAt;
-  final String createdBy;
-  final bool isPublished;
-
-  StudyMaterialModel({
-    required this.id,
-    required this.title,
-    required this.batch,
-    required this.subject,
-    required this.chapter,
-    required this.topic,
-    required this.attachmentPaths,
-    required this.description,
-    required this.createdAt,
-    required this.createdBy,
-    this.isPublished = true,
-  });
-
-  StudyMaterialModel copyWith({
-    String? id,
-    String? title,
-    String? batch,
-    String? subject,
-    String? chapter,
-    String? topic,
-    List<String>? attachmentPaths,
-    String? description,
-    DateTime? createdAt,
-    String? createdBy,
-    bool? isPublished,
-  }) {
-    return StudyMaterialModel(
-      id: id ?? this.id,
-      title: title ?? this.title,
-      batch: batch ?? this.batch,
-      subject: subject ?? this.subject,
-      chapter: chapter ?? this.chapter,
-      topic: topic ?? this.topic,
-      attachmentPaths: attachmentPaths ?? this.attachmentPaths,
-      description: description ?? this.description,
-      createdAt: createdAt ?? this.createdAt,
-      createdBy: createdBy ?? this.createdBy,
-      isPublished: isPublished ?? this.isPublished,
-    );
-  }
-}
-
 class ChapterModel {
   final String id;
   final String batch;

@@ -70,26 +70,6 @@ class FakeTestsNotifier extends TestsNotifier {
   }
 }
 
-class FakeStudyMaterialsNotifier extends StudyMaterialsNotifier {
-  final List<StudyMaterialModel> initialList;
-  FakeStudyMaterialsNotifier([this.initialList = const []]);
-
-  @override
-  Future<List<StudyMaterialModel>> build() async => List.from(initialList);
-
-  @override
-  Future<void> refresh() async {
-    state = AsyncValue.data(List.from(initialList));
-  }
-
-  @override
-  Future<void> deleteMaterial(String id) async {
-    final current = List<StudyMaterialModel>.from(state.value ?? []);
-    current.removeWhere((m) => m.id == id);
-    state = AsyncValue.data(current);
-  }
-}
-
 class FakeBatchesNotifier extends BatchesNotifier {
   final List<BatchModel> initialBatches;
   FakeBatchesNotifier([this.initialBatches = const []]);
@@ -163,33 +143,16 @@ void main() {
     ),
   ];
 
-  final sampleMaterials = [
-    StudyMaterialModel(
-      id: 'm1',
-      title: 'Optics Formula Sheet & Diagrams',
-      batch: 'Grade 10 Physics',
-      subject: 'Physics',
-      chapter: 'Unit 3: Wave Optics',
-      topic: 'Lenses',
-      attachmentPaths: [],
-      description: 'Comprehensive formula summary for ray tracing and mirror formula.',
-      createdAt: DateTime.now(),
-      createdBy: 'Dr. Bose',
-    ),
-  ];
-
   Widget buildTestableWidget({
     List<BatchModel> batches = const [],
     List<HomeworkModel> homeworks = const [],
     List<TestModel> tests = const [],
-    List<StudyMaterialModel> materials = const [],
   }) {
     return ProviderScope(
       overrides: [
         batchesProvider.overrideWith(() => FakeBatchesNotifier(batches)),
         homeworksProvider.overrideWith(() => FakeHomeworksNotifier(homeworks)),
         testsProvider.overrideWith(() => FakeTestsNotifier(tests)),
-        studyMaterialsProvider.overrideWith(() => FakeStudyMaterialsNotifier(materials)),
       ],
       child: const MaterialApp(
         home: AcademicsScreen(),
@@ -197,18 +160,17 @@ void main() {
     );
   }
 
-  testWidgets('AcademicsScreen renders 3 tabs, filter bar, and create FAB', (tester) async {
+  testWidgets('AcademicsScreen renders 2 tabs, filter bar, and create FAB without Materials tab', (tester) async {
     await tester.pumpWidget(buildTestableWidget(
       batches: sampleBatches,
       homeworks: sampleHomeworks,
       tests: sampleTests,
-      materials: sampleMaterials,
     ));
     await tester.pumpAndSettle();
 
     expect(find.text('Homework'), findsOneWidget);
     expect(find.text('Tests'), findsOneWidget);
-    expect(find.text('Materials'), findsOneWidget);
+    expect(find.text('Materials'), findsNothing);
     expect(find.text('All Batches'), findsOneWidget);
     expect(find.byType(TextField), findsOneWidget);
     expect(find.text('Create'), findsOneWidget);
@@ -219,7 +181,6 @@ void main() {
       batches: sampleBatches,
       homeworks: sampleHomeworks,
       tests: sampleTests,
-      materials: sampleMaterials,
     ));
     await tester.pumpAndSettle();
 
@@ -233,7 +194,6 @@ void main() {
       batches: sampleBatches,
       homeworks: sampleHomeworks,
       tests: sampleTests,
-      materials: sampleMaterials,
     ));
     await tester.pumpAndSettle();
 
@@ -253,7 +213,6 @@ void main() {
       batches: sampleBatches,
       homeworks: sampleHomeworks,
       tests: sampleTests,
-      materials: sampleMaterials,
     ));
     await tester.pumpAndSettle();
 
@@ -266,21 +225,20 @@ void main() {
     expect(find.text('Top: Aarav Patel'), findsOneWidget);
   });
 
-  testWidgets('Switching to Materials tab displays study materials', (tester) async {
+  testWidgets('Create options sheet excludes Study Material', (tester) async {
     await tester.pumpWidget(buildTestableWidget(
       batches: sampleBatches,
       homeworks: sampleHomeworks,
       tests: sampleTests,
-      materials: sampleMaterials,
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Materials'));
+    await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Optics Formula Sheet & Diagrams'), findsOneWidget);
-    expect(find.text('• Unit 3: Wave Optics'), findsOneWidget);
-    expect(find.text('Comprehensive formula summary for ray tracing and mirror formula.'), findsOneWidget);
+    expect(find.text('Homework Assignment'), findsOneWidget);
+    expect(find.text('Test / Quiz'), findsOneWidget);
+    expect(find.text('Study Material'), findsNothing);
   });
 
   testWidgets('Search query filters items accurately', (tester) async {
@@ -288,7 +246,6 @@ void main() {
       batches: sampleBatches,
       homeworks: sampleHomeworks,
       tests: sampleTests,
-      materials: sampleMaterials,
     ));
     await tester.pumpAndSettle();
 
@@ -305,7 +262,6 @@ void main() {
       batches: sampleBatches,
       homeworks: [],
       tests: [],
-      materials: [],
     ));
     await tester.pumpAndSettle();
 

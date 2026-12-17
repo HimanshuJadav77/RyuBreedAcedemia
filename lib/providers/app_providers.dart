@@ -23,7 +23,7 @@ export 'fee_structures_provider.dart' show
 
 export 'academics_provider.dart' show 
   homeworksProvider, testsProvider, noticesProvider, noticeRepositoryProvider,
-  homeworkSubmissionsProvider, studyMaterialsProvider,
+  homeworkSubmissionsProvider,
   chaptersProvider, lessonPlansProvider;
 
 export 'notifications_provider.dart' show
@@ -61,7 +61,6 @@ void invalidateAllAcademicProviders(WidgetRef ref) {
   ref.invalidate(staffProvider);
   ref.invalidate(timetableProvider);
   ref.invalidate(holidaysProvider);
-  ref.invalidate(studyMaterialsProvider);
   ref.invalidate(chaptersProvider);
   ref.invalidate(lessonPlansProvider);
   ref.invalidate(notificationsProvider);

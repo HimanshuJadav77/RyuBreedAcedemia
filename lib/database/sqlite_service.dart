@@ -149,7 +149,7 @@ class SQLiteService {
 
     return await openDatabase(
       path,
-      version: 8,
+      version: 9,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
       onOpen: _onOpen,
@@ -325,6 +325,7 @@ class SQLiteService {
         total INTEGER DEFAULT 0 CHECK (total >= 0),
         isCompleted INTEGER DEFAULT 0 CHECK (isCompleted IN (0, 1)),
         attachments TEXT,
+        description TEXT DEFAULT '',
         syncStatus INTEGER DEFAULT 0 CHECK (syncStatus IN (0, 1)),
         lastModified INTEGER NOT NULL,
         FOREIGN KEY (instituteId) REFERENCES Settings(key) ON DELETE CASCADE
@@ -343,6 +344,7 @@ class SQLiteService {
         avgScore REAL DEFAULT 0 CHECK (avgScore >= 0 AND avgScore <= totalMarks),
         topPerformer TEXT,
         status TEXT DEFAULT 'scheduled' CHECK (lower(status) IN ('scheduled', 'completed', 'cancelled')),
+        description TEXT DEFAULT '',
         syncStatus INTEGER DEFAULT 0 CHECK (syncStatus IN (0, 1)),
         lastModified INTEGER NOT NULL,
         FOREIGN KEY (instituteId) REFERENCES Settings(key) ON DELETE CASCADE
@@ -791,6 +793,16 @@ class SQLiteService {
       } catch (_) {}
       try {
         await db.execute('ALTER TABLE Batches ADD COLUMN endTime TEXT;');
+      } catch (_) {}
+    }
+    if (oldVersion < 9) {
+      // Version 9 Migration:
+      // Add description column to Homework and Tests tables.
+      try {
+        await db.execute("ALTER TABLE Homework ADD COLUMN description TEXT DEFAULT '';");
+      } catch (_) {}
+      try {
+        await db.execute("ALTER TABLE Tests ADD COLUMN description TEXT DEFAULT '';");
       } catch (_) {}
     }
   }

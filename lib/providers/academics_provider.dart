@@ -25,6 +25,7 @@ class HomeworksNotifier extends AsyncNotifier<List<HomeworkModel>> {
       total: e['total'] ?? 0,
       attachments: ((e['attachments'] as String?) ?? '').split(',').where((String a) => a.isNotEmpty).toList(),
       isCompleted: (e['isCompleted'] ?? 0) == 1,
+      description: e['description']?.toString() ?? '',
     )).toList();
   }
 
@@ -46,6 +47,7 @@ class HomeworksNotifier extends AsyncNotifier<List<HomeworkModel>> {
       'total': hw.total,
       'isCompleted': hw.isCompleted ? 1 : 0,
       'attachments': jsonEncode(hw.attachments),
+      'description': hw.description,
       'syncStatus': 0,
       'lastModified': DateTime.now().millisecondsSinceEpoch,
     });
@@ -67,6 +69,7 @@ class HomeworksNotifier extends AsyncNotifier<List<HomeworkModel>> {
       'total': hw.total,
       'isCompleted': hw.isCompleted ? 1 : 0,
       'attachments': jsonEncode(hw.attachments),
+      'description': hw.description,
       'syncStatus': 0,
       'lastModified': DateTime.now().millisecondsSinceEpoch,
     }, 'id', hw.id);
@@ -94,6 +97,7 @@ class HomeworksNotifier extends AsyncNotifier<List<HomeworkModel>> {
         total: hw.total,
         attachments: hw.attachments,
         isCompleted: !hw.isCompleted,
+        description: hw.description,
       );
       current[index] = updated;
       state = AsyncValue.data(List.from(current));
@@ -130,6 +134,7 @@ class TestsNotifier extends AsyncNotifier<List<TestModel>> {
       avgScore: (e['avgScore'] ?? 0).toDouble(),
       topPerformer: e['topPerformer'] ?? '',
       status: e['status'] ?? '',
+      description: e['description']?.toString() ?? '',
     )).toList();
   }
 
@@ -151,6 +156,7 @@ class TestsNotifier extends AsyncNotifier<List<TestModel>> {
       'avgScore': test.avgScore,
       'topPerformer': test.topPerformer,
       'status': test.status,
+      'description': test.description,
       'syncStatus': 0,
       'lastModified': DateTime.now().millisecondsSinceEpoch,
     });
@@ -172,6 +178,7 @@ class TestsNotifier extends AsyncNotifier<List<TestModel>> {
       'avgScore': test.avgScore,
       'topPerformer': test.topPerformer,
       'status': test.status,
+      'description': test.description,
       'syncStatus': 0,
       'lastModified': DateTime.now().millisecondsSinceEpoch,
     }, 'id', test.id);
@@ -342,93 +349,6 @@ class HomeworkSubmissionsNotifier extends AsyncNotifier<List<HomeworkSubmissionM
 
 final homeworkSubmissionsProvider = AsyncNotifierProvider<HomeworkSubmissionsNotifier, List<HomeworkSubmissionModel>>(() {
   return HomeworkSubmissionsNotifier();
-});
-
-class StudyMaterialsNotifier extends AsyncNotifier<List<StudyMaterialModel>> {
-  @override
-  Future<List<StudyMaterialModel>> build() async {
-    final remoteSub = SyncManager()
-        .onRemoteDataChanged
-        .where((tables) => tables.contains('StudyMaterials'))
-        .listen((_) => ref.invalidateSelf());
-    ref.onDispose(remoteSub.cancel);
-    final dbService = SQLiteService();
-    final data = await dbService.queryAll('StudyMaterials');
-    return data.map((e) => StudyMaterialModel(
-      id: e['id'] ?? '',
-      title: e['title'] ?? '',
-      batch: e['batch'] ?? '',
-      subject: e['subject'] ?? '',
-      chapter: e['chapter'] ?? '',
-      topic: e['topic'] ?? '',
-      attachmentPaths: (e['attachmentPaths'] != null && (e['attachmentPaths'] as String).isNotEmpty)
-          ? List<String>.from(jsonDecode(e['attachmentPaths'] as String))
-          : [],
-      description: e['description'] ?? '',
-      createdAt: DateTime.fromMillisecondsSinceEpoch(e['createdAt'] ?? 0),
-      createdBy: e['createdBy'] ?? '',
-      isPublished: (e['isPublished'] ?? 1) == 1,
-    )).toList();
-  }
-
-  Future<void> refresh() async {
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(build);
-  }
-
-  Future<void> addMaterial(StudyMaterialModel material) async {
-    final current = state.valueOrNull ?? [];
-    state = AsyncValue.data([material, ...current]);
-    await SQLiteService().insert('StudyMaterials', {
-      'id': material.id,
-      'title': material.title,
-      'batch': material.batch,
-      'subject': material.subject,
-      'chapter': material.chapter,
-      'topic': material.topic,
-      'attachmentPaths': jsonEncode(material.attachmentPaths),
-      'description': material.description,
-      'createdAt': material.createdAt.millisecondsSinceEpoch,
-      'createdBy': material.createdBy,
-      'isPublished': material.isPublished ? 1 : 0,
-      'syncStatus': 0,
-      'lastModified': DateTime.now().millisecondsSinceEpoch,
-    });
-  }
-
-  Future<void> updateMaterial(StudyMaterialModel material) async {
-    final current = state.valueOrNull ?? [];
-    final index = current.indexWhere((m) => m.id == material.id);
-    if (index != -1) {
-      current[index] = material;
-      state = AsyncValue.data(List.from(current));
-    }
-    await SQLiteService().update('StudyMaterials', {
-      'title': material.title,
-      'batch': material.batch,
-      'subject': material.subject,
-      'chapter': material.chapter,
-      'topic': material.topic,
-      'attachmentPaths': jsonEncode(material.attachmentPaths),
-      'description': material.description,
-      'createdAt': material.createdAt.millisecondsSinceEpoch,
-      'createdBy': material.createdBy,
-      'isPublished': material.isPublished ? 1 : 0,
-      'syncStatus': 0,
-      'lastModified': DateTime.now().millisecondsSinceEpoch,
-    }, 'id', material.id);
-  }
-
-  Future<void> deleteMaterial(String id) async {
-    final current = state.valueOrNull ?? [];
-    current.removeWhere((m) => m.id == id);
-    state = AsyncValue.data(List.from(current));
-    await SQLiteService().deleteWithSyncTombstone('StudyMaterials', 'id', id);
-  }
-}
-
-final studyMaterialsProvider = AsyncNotifierProvider<StudyMaterialsNotifier, List<StudyMaterialModel>>(() {
-  return StudyMaterialsNotifier();
 });
 
 class ChaptersNotifier extends AsyncNotifier<List<ChapterModel>> {

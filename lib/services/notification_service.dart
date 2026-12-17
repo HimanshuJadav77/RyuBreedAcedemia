@@ -4,7 +4,10 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../core/security/app_logger.dart';
+import '../database/sqlite_service.dart';
 import '../firebase_options.dart';
+import '../providers/notifications_provider.dart';
+import '../sync/sync_manager.dart';
 
 /// Entry point for FCM messages delivered while the app is in the background
 /// or terminated. Notification payloads are displayed by the OS automatically;
@@ -21,8 +24,12 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     AppLogger.info(
       'Background FCM message received: ${message.messageId ?? 'unknown'}',
     );
-    if (message.notification != null) return;
+    if (message.notification != null) {
+      await AppNotificationService.instance.persistRemoteMessage(message);
+      return;
+    }
     await AppNotificationService.instance.initialize(requestPermissions: false);
+    await AppNotificationService.instance.persistRemoteMessage(message);
     await AppNotificationService.instance.showRemoteMessage(message);
   } catch (e) {
     AppLogger.warning('Background FCM notification notice', e);
@@ -102,6 +109,74 @@ class AppNotificationService {
       _initialized = true;
     } catch (e) {
       AppLogger.info('Local notification initialization notice: $e');
+    }
+  }
+
+  Future<void> persistRemoteMessage(
+    RemoteMessage message, {
+    String? instituteId,
+  }) async {
+    if (kIsWeb) return;
+    try {
+      SQLiteService.ensureFactoryInitialized();
+      final instId = (instituteId != null && instituteId.isNotEmpty)
+          ? instituteId
+          : (message.data['instituteId']?.toString().trim() ?? '');
+      final resolvedInstId = instId.isNotEmpty ? instId : 'global';
+      final title =
+          message.notification?.title ??
+          message.data['title']?.toString() ??
+          message.data['subject']?.toString() ??
+          'RyuBreed Admin Alert';
+      final body =
+          message.notification?.body ??
+          message.data['body']?.toString() ??
+          message.data['message']?.toString() ??
+          message.data['text']?.toString() ??
+          'You have a new notification from RyuBreed Academia.';
+      final rawId =
+          message.data['id']?.toString().trim() ??
+          message.messageId?.trim() ??
+          '';
+      final createdMs =
+          message.sentTime?.millisecondsSinceEpoch ??
+          DateTime.now().millisecondsSinceEpoch;
+      final notifId = rawId.isNotEmpty
+          ? rawId
+          : 'fcm_${createdMs}_${title.hashCode}_${body.hashCode}';
+
+      if (await NotificationsNotifier.isClearedLocally(
+        resolvedInstId == 'global' ? null : resolvedInstId,
+        notifId,
+      )) {
+        return;
+      }
+
+      final db = SQLiteService();
+      final existing = await db.queryAll(
+        'Notifications',
+        where: 'id = ?',
+        whereArgs: [notifId],
+      );
+      if (existing.isNotEmpty) return;
+
+      await db.insert('Notifications', {
+        'id': notifId,
+        'instituteId': resolvedInstId,
+        'title': title,
+        'message': body,
+        'type': message.data['type']?.toString() ?? 'custom',
+        'target': message.data['target']?.toString() ?? 'all',
+        'scheduledAt': createdMs,
+        'isRead': 0,
+        'createdAt': createdMs,
+        'readBy': '{}',
+        'syncStatus': 1,
+        'lastModified': createdMs,
+      });
+      SyncManager().notifyTableChanged('Notifications');
+    } catch (e) {
+      AppLogger.info('Unable to persist FCM notification locally: $e');
     }
   }
 

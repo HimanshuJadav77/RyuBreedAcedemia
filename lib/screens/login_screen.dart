@@ -13,6 +13,7 @@ import '../routes/app_routes.dart';
 import 'forgot_password_screen.dart';
 import '../core/security/app_logger.dart';
 import '../core/ui/app_dialogs.dart';
+import '../core/validation/validators.dart';
 import '../core/ui/gradient_button.dart';
 import '../core/subscription/subscription_service.dart';
 import '../core/subscription/subscription_provider.dart';
@@ -313,6 +314,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
     if (name.isEmpty || email.isEmpty || password.isEmpty) {
       setState(() => _errorMessage = 'Please fill in all mandatory fields.');
       return;
+    }
+
+    if (phone.isNotEmpty) {
+      final phoneErr = Validators.indianMobile(
+        phone,
+        isRequired: false,
+        fieldName: 'contact number',
+      );
+      if (phoneErr != null) {
+        setState(() => _errorMessage = phoneErr);
+        return;
+      }
     }
 
     if (password != confirmPass) {

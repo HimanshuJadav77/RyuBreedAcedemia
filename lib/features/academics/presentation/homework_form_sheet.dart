@@ -5,6 +5,7 @@ import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/app_pickers.dart';
 import '../../../core/ui/gradient_button.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
@@ -41,6 +42,7 @@ class _HomeworkFormSheetState extends ConsumerState<HomeworkFormSheet> {
 
   late final TextEditingController _titleController;
   late final TextEditingController _subjectController;
+  late final TextEditingController _descriptionController;
   String? _selectedBatch;
   DateTime _selectedDeadline = DateTime.now().add(const Duration(days: 2));
   bool _isSaving = false;
@@ -53,6 +55,7 @@ class _HomeworkFormSheetState extends ConsumerState<HomeworkFormSheet> {
     final hw = widget.homeworkToEdit;
     _titleController = TextEditingController(text: hw?.title ?? '');
     _subjectController = TextEditingController(text: hw?.subject ?? '');
+    _descriptionController = TextEditingController(text: hw?.description ?? '');
     _selectedBatch = hw?.batch.isNotEmpty == true ? hw!.batch : null;
 
     if (hw != null && hw.deadline.isNotEmpty) {
@@ -68,11 +71,12 @@ class _HomeworkFormSheetState extends ConsumerState<HomeworkFormSheet> {
   void dispose() {
     _titleController.dispose();
     _subjectController.dispose();
+    _descriptionController.dispose();
     super.dispose();
   }
 
   Future<void> _pickDeadline(BuildContext context) async {
-    final picked = await showDatePicker(
+    final picked = await AppPickers.showAppDatePicker(
       context: context,
       initialDate: _selectedDeadline,
       firstDate: DateTime.now().subtract(const Duration(days: 30)),
@@ -125,6 +129,7 @@ class _HomeworkFormSheetState extends ConsumerState<HomeworkFormSheet> {
           total: batchStudentCount > 0 ? batchStudentCount : existing.total,
           attachments: existing.attachments,
           isCompleted: existing.isCompleted,
+          description: _descriptionController.text.trim(),
         );
         await ref.read(homeworksProvider.notifier).updateHomework(updated);
       } else {
@@ -138,6 +143,7 @@ class _HomeworkFormSheetState extends ConsumerState<HomeworkFormSheet> {
           total: batchStudentCount,
           attachments: [],
           isCompleted: false,
+          description: _descriptionController.text.trim(),
         );
         await ref.read(homeworksProvider.notifier).addHomework(newHw);
       }
@@ -342,6 +348,20 @@ class _HomeworkFormSheetState extends ConsumerState<HomeworkFormSheet> {
                       ),
                     ],
                   ),
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              // Description Field
+              TextFormField(
+                controller: _descriptionController,
+                maxLines: 3,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  hintText: 'Instructions, chapters, or notes for students',
+                  alignLabelWithHint: true,
+                  prefixIcon: Icon(Icons.notes_outlined, size: 20),
                 ),
               ),
               const SizedBox(height: 24),

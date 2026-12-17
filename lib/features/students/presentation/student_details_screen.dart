@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
@@ -10,18 +11,27 @@ import '../../../core/subscription/subscription_model.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/attendance/attendance_summary.dart';
 import '../../../core/fees/fee_accounting.dart';
+import '../../../routes/app_routes.dart';
 import 'student_form_sheet.dart';
 
 /// Material 3 Student Profile and Details Screen.
 class StudentDetailsScreen extends ConsumerWidget {
   final StudentModel student;
 
-  const StudentDetailsScreen({super.key, required this.student});
+  const StudentDetailsScreen({
+    super.key,
+    required this.student,
+  });
 
-  static Future<void> push(BuildContext context, StudentModel student) {
+  static Future<void> push(
+    BuildContext context,
+    StudentModel student,
+  ) {
     return Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => StudentDetailsScreen(student: student)),
+      MaterialPageRoute(
+        builder: (_) => StudentDetailsScreen(student: student),
+      ),
     );
   }
 
@@ -361,7 +371,7 @@ class StudentDetailsScreen extends ConsumerWidget {
 
           const SizedBox(height: 16),
 
-          // Financial & Fee Status Card
+          // Financial & Fee Status Card (tap to navigate to Home page's Fees tab via bottom navigation)
           _buildInfoSection(
             context,
             title: 'Fee Summary',
@@ -370,6 +380,12 @@ class StudentDetailsScreen extends ConsumerWidget {
             borderColor: borderColor,
             textPrimary: textPrimary,
             textSecondary: textSecondary,
+            trailingLabel: 'View / Collect →',
+            onTap: () {
+              final router = GoRouter.maybeOf(context);
+              // Navigate to Fees tab (index 4) via AppShell's navigation
+              router?.go(AppRoutes.fees);
+            },
             items: [
               _InfoItem(
                 'Fee Status',
@@ -413,6 +429,11 @@ class StudentDetailsScreen extends ConsumerWidget {
                     ? AppColors.error
                     : AppColors.success,
               ),
+              if (feeSummary.nextDueDate != null)
+                _InfoItem(
+                  'Next Due Date',
+                  DateFormat('dd MMM yyyy').format(feeSummary.nextDueDate!),
+                ),
             ],
           ),
 
@@ -536,23 +557,20 @@ class StudentDetailsScreen extends ConsumerWidget {
     required Color textPrimary,
     required Color textSecondary,
     required List<_InfoItem> items,
+    VoidCallback? onTap,
+    String? trailingLabel,
   }) {
-    return Card(
-      color: surfaceColor,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: borderColor),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 18, color: AppColors.accent),
-                const SizedBox(width: 8),
-                Text(
+    final content = Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: AppColors.accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
                   title,
                   style: TextStyle(
                     fontSize: 14,
@@ -560,9 +578,19 @@ class StudentDetailsScreen extends ConsumerWidget {
                     color: textPrimary,
                   ),
                 ),
-              ],
-            ),
-            const Divider(height: 20),
+              ),
+              if (trailingLabel != null)
+                Text(
+                  trailingLabel,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.accent,
+                  ),
+                ),
+            ],
+          ),
+          const Divider(height: 20),
             ...items.map((item) {
               return Padding(
                 padding: const EdgeInsets.only(bottom: 8.0),
@@ -592,7 +620,21 @@ class StudentDetailsScreen extends ConsumerWidget {
             }),
           ],
         ),
+      );
+    return Card(
+      color: surfaceColor,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: borderColor),
       ),
+      child: onTap != null
+          ? InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTap,
+              child: content,
+            )
+          : content,
     );
   }
 

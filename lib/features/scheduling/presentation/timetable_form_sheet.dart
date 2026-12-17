@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/ui/app_pickers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
@@ -124,7 +125,7 @@ class _TimetableFormSheetState extends ConsumerState<TimetableFormSheet> {
       initial = TimeOfDay(hour: hour, minute: minute);
     } catch (_) {}
 
-    final picked = await showTimePicker(
+    final picked = await AppPickers.showAppTimePicker(
       context: context,
       initialTime: initial,
     );

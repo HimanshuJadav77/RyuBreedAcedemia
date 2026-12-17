@@ -9,6 +9,7 @@ import '../database/sqlite_service.dart';
 import '../core/subscription/subscription_service.dart';
 import '../core/subscription/subscription_model.dart';
 import '../core/security/app_logger.dart';
+import '../providers/notifications_provider.dart';
 
 enum SyncStatus { success, partial, alreadyUpToDate, offline, error }
 
@@ -943,6 +944,14 @@ class SyncManager {
                 continue;
               }
 
+              if (table == 'Notifications' &&
+                  await NotificationsNotifier.isClearedLocally(
+                    instituteId,
+                    doc.id,
+                  )) {
+                continue;
+              }
+
               // Ensure doc ID is present in data map
               data[pk] = doc.id;
               data['instituteId'] = instituteId;
@@ -1445,6 +1454,8 @@ class SyncManager {
     });
   }
 
+  void notifyTableChanged(String tableName) => _scheduleRemoteTablesEmit(tableName);
+
   void _scheduleRemoteTablesEmit(String tableName) {
     _pendingChangedTables.add(tableName);
     _realtimeEmitTimer?.cancel();
@@ -1518,6 +1529,22 @@ class SyncManager {
               if (raw == null || raw.isEmpty) {
                 AppLogger.warning('Real-time sync skipped empty/malformed doc ${doc.id} in $collection');
                 return;
+              }
+              if (table == 'Notifications') {
+                final pendingDel = await _dbService
+                    .queryAll(
+                      'DeletedRecords',
+                      where: 'tableName = ? AND recordId = ? AND instituteId = ?',
+                      whereArgs: [table, doc.id, instituteId],
+                    )
+                    .catchError((_) => <Map<String, dynamic>>[]);
+                if (pendingDel.isNotEmpty ||
+                    await NotificationsNotifier.isClearedLocally(
+                      instituteId,
+                      doc.id,
+                    )) {
+                  return;
+                }
               }
               final data = _sanitizeRemoteData(raw);
               data[pk] = data[pk] ?? doc.id;

@@ -44,12 +44,15 @@ bool isValidHttpUrl(String? raw) {
 class AppConfigData {
   final String minimumSupportedAppVersion;
   final String latestRecommendedAppVersion;
+  final bool forceUpdate;
   final bool maintenanceMode;
   final String maintenanceMessage;
   final String supportEmail;
   final String supportPhone;
+  final String supportWhatsapp;
   final String helpUrl;
   final int defaultDailyBackupLimit;
+  final int backupRetentionDays;
   final List<String> essentialMaintenanceRoutes;
   final DateTime fetchedAt;
   final bool fromCache;
@@ -57,12 +60,15 @@ class AppConfigData {
   const AppConfigData({
     this.minimumSupportedAppVersion = '1.0.0',
     this.latestRecommendedAppVersion = '1.0.0',
+    this.forceUpdate = false,
     this.maintenanceMode = false,
     this.maintenanceMessage = '',
     this.supportEmail = '',
     this.supportPhone = '',
+    this.supportWhatsapp = '',
     this.helpUrl = '',
     this.defaultDailyBackupLimit = 2,
+    this.backupRetentionDays = 90,
     this.essentialMaintenanceRoutes = const ['/profile', '/subscription', '/settings'],
     required this.fetchedAt,
     this.fromCache = false,
@@ -88,17 +94,24 @@ class AppConfigData {
     final minVer = json['minimumSupportedAppVersion']?.toString().trim() ?? '1.0.0';
     final latestVer = json['latestRecommendedAppVersion']?.toString().trim() ?? '1.0.0';
 
+    final helpRaw = (json['helpUrl'] ?? json['updateUrl'])?.toString();
+
     return AppConfigData(
       minimumSupportedAppVersion: parseSemverParts(minVer) != null ? minVer : '1.0.0',
       latestRecommendedAppVersion: parseSemverParts(latestVer) != null ? latestVer : '1.0.0',
+      forceUpdate: json['forceUpdate'] == true,
       maintenanceMode: json['maintenanceMode'] == true,
       maintenanceMessage: sanitizePlainText(json['maintenanceMessage']?.toString()),
       supportEmail: sanitizePlainText(json['supportEmail']?.toString()),
       supportPhone: sanitizePlainText(json['supportPhone']?.toString()),
-      helpUrl: isValidHttpUrl(json['helpUrl']?.toString()) ? json['helpUrl'].toString().trim() : '',
+      supportWhatsapp: sanitizePlainText(json['supportWhatsapp']?.toString()),
+      helpUrl: isValidHttpUrl(helpRaw) ? helpRaw!.trim() : '',
       defaultDailyBackupLimit: (json['defaultDailyBackupLimit'] is num)
           ? (json['defaultDailyBackupLimit'] as num).toInt().clamp(0, 100)
           : 2,
+      backupRetentionDays: (json['backupRetentionDays'] is num)
+          ? (json['backupRetentionDays'] as num).toInt().clamp(7, 3650)
+          : 90,
       essentialMaintenanceRoutes:
           routes.isNotEmpty ? routes : const ['/profile', '/subscription', '/settings'],
       fetchedAt: fetchedAtOverride ??
@@ -111,12 +124,15 @@ class AppConfigData {
   Map<String, dynamic> toJson() => {
         'minimumSupportedAppVersion': minimumSupportedAppVersion,
         'latestRecommendedAppVersion': latestRecommendedAppVersion,
+        'forceUpdate': forceUpdate,
         'maintenanceMode': maintenanceMode,
         'maintenanceMessage': maintenanceMessage,
         'supportEmail': supportEmail,
         'supportPhone': supportPhone,
+        'supportWhatsapp': supportWhatsapp,
         'helpUrl': helpUrl,
         'defaultDailyBackupLimit': defaultDailyBackupLimit,
+        'backupRetentionDays': backupRetentionDays,
         'essentialMaintenanceRoutes': essentialMaintenanceRoutes,
         'fetchedAt': fetchedAt.toIso8601String(),
       };
@@ -136,12 +152,15 @@ class AppConfigData {
     return AppConfigData(
       minimumSupportedAppVersion: minimumSupportedAppVersion,
       latestRecommendedAppVersion: latestRecommendedAppVersion,
+      forceUpdate: forceUpdate,
       maintenanceMode: maintenanceMode ?? this.maintenanceMode,
       maintenanceMessage: maintenanceMessage,
       supportEmail: supportEmail,
       supportPhone: supportPhone,
+      supportWhatsapp: supportWhatsapp,
       helpUrl: helpUrl,
       defaultDailyBackupLimit: defaultDailyBackupLimit,
+      backupRetentionDays: backupRetentionDays,
       essentialMaintenanceRoutes: essentialMaintenanceRoutes,
       fetchedAt: fetchedAt,
       fromCache: fromCache ?? this.fromCache,
@@ -243,12 +262,14 @@ class AppRuntimeConfigState {
   final AppConfigData config;
   final List<AppAnnouncement> announcements;
   final Set<String> dismissedAnnouncementIds;
+  final Set<String> readAnnouncementIds;
   final bool isLoading;
 
   const AppRuntimeConfigState({
     required this.config,
     this.announcements = const [],
     this.dismissedAnnouncementIds = const {},
+    this.readAnnouncementIds = const {},
     this.isLoading = false,
   });
 
@@ -267,6 +288,12 @@ class AppRuntimeConfigState {
       result.add(item);
     }
     return result;
+  }
+
+  int unreadAnnouncementCount(String? instituteId, {DateTime? now}) {
+    return visibleAnnouncements(instituteId, now: now)
+        .where((item) => !readAnnouncementIds.contains(item.id))
+        .length;
   }
 
   static String encodeCachePayload(AppConfigData config, List<AppAnnouncement> announcements) {

@@ -444,36 +444,15 @@ void main() {
       expect(await container.read(testsProvider.future), isEmpty);
     });
 
-    test('6. StudyMaterials, Chapters & LessonPlans: Curriculum provider workflows', () async {
+    test('6. Chapters & LessonPlans: Curriculum provider workflows', () async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
       await seedPrerequisites(container);
 
       // Verify initial state through UI data paths
-      expect(await container.read(studyMaterialsProvider.future), isEmpty);
       expect(await container.read(chaptersProvider.future), isEmpty);
       expect(await container.read(lessonPlansProvider.future), isEmpty);
-
-      // --- STUDY MATERIAL ---
-      final material = StudyMaterialModel(
-        id: 'mat_ws1_1001',
-        title: 'Thermodynamics Notes PDF',
-        batch: 'Grade 10 Science',
-        subject: 'Physics',
-        chapter: 'Chapter 4',
-        topic: 'Heat Transfer',
-        attachmentPaths: ['thermo_notes.pdf'],
-        description: 'Comprehensive study notes with diagrams',
-        createdAt: DateTime(2026, 2, 1),
-        createdBy: 'Dr. Sarah Connor',
-        isPublished: true,
-      );
-      await container.read(studyMaterialsProvider.notifier).addMaterial(material);
-
-      final materials = await container.read(studyMaterialsProvider.future);
-      expect(materials.length, 1);
-      expect(materials.first.title, 'Thermodynamics Notes PDF');
 
       // --- CHAPTER ---
       final chapter = ChapterModel(

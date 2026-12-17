@@ -5,6 +5,7 @@ import '../../../providers/app_providers.dart';
 import '../../../state/app_state.dart';
 import '../../../theme/app_theme.dart';
 import '../../../core/ui/app_dialogs.dart';
+import '../../../core/ui/app_pickers.dart';
 import '../../../core/ui/gradient_button.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_guard_modal.dart';
@@ -44,6 +45,7 @@ class _TestFormSheetState extends ConsumerState<TestFormSheet> {
   late final TextEditingController _totalMarksController;
   late final TextEditingController _avgScoreController;
   late final TextEditingController _topPerformerController;
+  late final TextEditingController _descriptionController;
 
   String? _selectedBatch;
   String _selectedStatus = 'Scheduled';
@@ -61,8 +63,13 @@ class _TestFormSheetState extends ConsumerState<TestFormSheet> {
     _totalMarksController = TextEditingController(text: (t?.totalMarks ?? 100).toString());
     _avgScoreController = TextEditingController(text: t != null && t.avgScore > 0 ? t.avgScore.toStringAsFixed(1) : '');
     _topPerformerController = TextEditingController(text: t?.topPerformer ?? '');
+    _descriptionController = TextEditingController(text: t?.description ?? '');
     _selectedBatch = t?.batch.isNotEmpty == true ? t!.batch : null;
-    _selectedStatus = t?.status.isNotEmpty == true ? t!.status : 'Scheduled';
+    _selectedStatus = _normalizeTestStatus(t?.status);
+    // Defensive: ensure _selectedStatus matches exactly one dropdown item value
+    if (_selectedStatus != 'Scheduled' && _selectedStatus != 'Completed') {
+      _selectedStatus = 'Scheduled';
+    }
 
     if (t != null && t.date.isNotEmpty) {
       try {
@@ -73,6 +80,14 @@ class _TestFormSheetState extends ConsumerState<TestFormSheet> {
     }
   }
 
+  static String _normalizeTestStatus(String? raw) {
+    final normalized = (raw ?? '').trim().toLowerCase();
+    if (normalized == 'completed' || normalized == 'done' || normalized == 'graded') {
+      return 'Completed';
+    }
+    return 'Scheduled';
+  }
+
   @override
   void dispose() {
     _titleController.dispose();
@@ -80,11 +95,12 @@ class _TestFormSheetState extends ConsumerState<TestFormSheet> {
     _totalMarksController.dispose();
     _avgScoreController.dispose();
     _topPerformerController.dispose();
+    _descriptionController.dispose();
     super.dispose();
   }
 
   Future<void> _pickDate(BuildContext context) async {
-    final picked = await showDatePicker(
+    final picked = await AppPickers.showAppDatePicker(
       context: context,
       initialDate: _selectedDate,
       firstDate: DateTime.now().subtract(const Duration(days: 365)),
@@ -136,6 +152,7 @@ class _TestFormSheetState extends ConsumerState<TestFormSheet> {
           avgScore: avgScore,
           topPerformer: topPerformer,
           status: _selectedStatus,
+          description: _descriptionController.text.trim(),
         );
         await ref.read(testsProvider.notifier).updateTest(updated);
       } else {
@@ -149,6 +166,7 @@ class _TestFormSheetState extends ConsumerState<TestFormSheet> {
           avgScore: avgScore,
           topPerformer: topPerformer,
           status: _selectedStatus,
+          description: _descriptionController.text.trim(),
         );
         await ref.read(testsProvider.notifier).addTest(newTest);
       }
@@ -429,6 +447,20 @@ class _TestFormSheetState extends ConsumerState<TestFormSheet> {
                       ),
                     ],
                   ),
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              // Description Field
+              TextFormField(
+                controller: _descriptionController,
+                maxLines: 3,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  hintText: 'Syllabus, topics covered, or exam instructions',
+                  alignLabelWithHint: true,
+                  prefixIcon: Icon(Icons.notes_outlined, size: 20),
                 ),
               ),
               const SizedBox(height: 24),

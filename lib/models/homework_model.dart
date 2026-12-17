@@ -9,6 +9,7 @@ class HomeworkModel {
   final int total;
   final List<String> attachments;
   final bool isCompleted;
+  final String description;
 
   HomeworkModel({
     required this.id,
@@ -20,6 +21,7 @@ class HomeworkModel {
     required this.total,
     required this.attachments,
     this.isCompleted = false,
+    this.description = '',
   });
 
   HomeworkModel copyWith({
@@ -32,6 +34,7 @@ class HomeworkModel {
     int? total,
     List<String>? attachments,
     bool? isCompleted,
+    String? description,
   }) {
     return HomeworkModel(
       id: id ?? this.id,
@@ -43,6 +46,7 @@ class HomeworkModel {
       total: total ?? this.total,
       attachments: attachments ?? this.attachments,
       isCompleted: isCompleted ?? this.isCompleted,
+      description: description ?? this.description,
     );
   }
 }

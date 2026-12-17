@@ -16,6 +16,7 @@ import 'student_details_screen.dart';
 import 'multi_student_form_sheet.dart';
 import 'student_excel_import_sheet.dart';
 import '../services/student_excel_service.dart';
+import '../../../core/fees/fee_accounting.dart';
 import '../../../core/subscription/subscription_model.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_feature_guard.dart';
@@ -131,6 +132,10 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
 
     final studentsAsync = ref.watch(studentsProvider);
     final batchesAsync = ref.watch(batchesProvider);
+    final feeStructures =
+        ref.watch(feeStructuresProvider).valueOrNull ?? const <FeeStructureModel>[];
+    final feePayments =
+        ref.watch(feePaymentsProvider).valueOrNull ?? const <FeePaymentModel>[];
 
     final availableBatches = (batchesAsync.value ?? [])
         .map((b) => b.name)
@@ -434,6 +439,14 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                     itemCount: filtered.length,
                     itemBuilder: (context, index) {
                       final s = filtered[index];
+                      final feeSummary = FeeAccounting.calculate(
+                        student: s,
+                        feeStructure: FeeAccounting.resolveFeeStructure(
+                          s,
+                          feeStructures,
+                        ),
+                        payments: feePayments,
+                      );
                       return Card(
                         margin: const EdgeInsets.only(bottom: 8),
                         color: surfaceColor,
@@ -522,15 +535,21 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                                   ),
                                 ),
                                 Text(
-                                  s.feeDue > 0
-                                      ? '• Due: ₹${s.feeDue.toInt()}'
-                                      : '• Paid',
+                                  '• Paid ₹${feeSummary.totalReceived.toInt()}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.success,
+                                  ),
+                                ),
+                                Text(
+                                  '• Due ₹${feeSummary.outstanding.toInt()}',
                                   style: TextStyle(
                                     fontSize: 11,
-                                    fontWeight: FontWeight.w500,
-                                    color: s.feeDue > 0
+                                    fontWeight: FontWeight.w600,
+                                    color: feeSummary.outstandingPaise > 0
                                         ? AppColors.error
-                                        : AppColors.success,
+                                        : textSecondary,
                                   ),
                                 ),
                               ],

@@ -2,6 +2,7 @@ import 'dart:ui' show PointerDeviceKind, PlatformDispatcher;
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:responsive_framework/responsive_framework.dart';
@@ -34,6 +35,12 @@ import 'core/security/app_logger.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb) {
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+    ]);
+  }
   SQLiteService.ensureFactoryInitialized();
 
   // Load persisted theme before app starts
@@ -41,7 +48,9 @@ Future<void> main() async {
   await appState.loadTheme();
 
   try {
-    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
     if (!kIsWeb) {
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
     }
@@ -51,15 +60,18 @@ Future<void> main() async {
 
   // Run SQLite integrity check asynchronously after startup so first frame renders immediately.
   unawaited(
-    SQLiteService().checkIntegrity().then((isDbHealthy) {
-      if (!isDbHealthy) {
-        AppLogger.error(
-          'ALERT: SQLite database integrity check failed on startup. Corruption detected.',
-        );
-      }
-    }).catchError((Object e) {
-      AppLogger.error('SQLite integrity check notice on startup: $e');
-    }),
+    SQLiteService()
+        .checkIntegrity()
+        .then((isDbHealthy) {
+          if (!isDbHealthy) {
+            AppLogger.error(
+              'ALERT: SQLite database integrity check failed on startup. Corruption detected.',
+            );
+          }
+        })
+        .catchError((Object e) {
+          AppLogger.error('SQLite integrity check notice on startup: $e');
+        }),
   );
 
   // SQLite is our sole offline database; disable Firestore's redundant disk cache
@@ -79,9 +91,7 @@ Future<void> main() async {
 
   runApp(
     ProviderScope(
-      overrides: [
-        appStateProvider.overrideWith((ref) => appState),
-      ],
+      overrides: [appStateProvider.overrideWith((ref) => appState)],
       child: const RyuBreedAcademiaApp(),
     ),
   );
@@ -252,10 +262,7 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
         ),
         GoRoute(
           path: AppRoutes.notices,
-          pageBuilder: (context, state) => NoTransitionPage(
-            key: state.pageKey,
-            child: AppShell(state: appState, initialIndex: 6),
-          ),
+          redirect: (context, state) => AppRoutes.dashboard,
         ),
         GoRoute(
           path: AppRoutes.notifications,
@@ -354,35 +361,37 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
           ref.read(subscriptionProvider.notifier).refresh();
           unawaited(FirebaseService.instance.initFcmToken(user.uid));
           unawaited(
-            ref.read(appConfigProvider.notifier).refresh(
-                  instituteId: user.uid,
-                  forceRefresh: true,
-                ),
+            ref
+                .read(appConfigProvider.notifier)
+                .refresh(instituteId: user.uid, forceRefresh: true),
           );
 
           // If displayName was empty, enrich institute name asynchronously without blocking startup.
           if (user.displayName == null || user.displayName!.trim().isEmpty) {
             final uid = user.uid;
             unawaited(
-              FirebaseService.instance.getInstituteProfile(uid).then((profile) {
-                if (!mounted || profile == null) return;
-                final cloudName = profile['name']?.toString().trim();
-                final cloudEmail = profile['email']?.toString().trim();
-                if ((cloudName != null && cloudName.isNotEmpty) ||
-                    (cloudEmail != null && cloudEmail.isNotEmpty)) {
-                  appState.loginInstitute(
-                    id: uid,
-                    name: (cloudName != null && cloudName.isNotEmpty)
-                        ? cloudName
-                        : name,
-                    email: (cloudEmail != null && cloudEmail.isNotEmpty)
-                        ? cloudEmail
-                        : email,
-                    plan: userPlan,
-                    licenseKey: licenseKey,
-                  );
-                }
-              }).catchError((_) {}),
+              FirebaseService.instance
+                  .getInstituteProfile(uid)
+                  .then((profile) {
+                    if (!mounted || profile == null) return;
+                    final cloudName = profile['name']?.toString().trim();
+                    final cloudEmail = profile['email']?.toString().trim();
+                    if ((cloudName != null && cloudName.isNotEmpty) ||
+                        (cloudEmail != null && cloudEmail.isNotEmpty)) {
+                      appState.loginInstitute(
+                        id: uid,
+                        name: (cloudName != null && cloudName.isNotEmpty)
+                            ? cloudName
+                            : name,
+                        email: (cloudEmail != null && cloudEmail.isNotEmpty)
+                            ? cloudEmail
+                            : email,
+                        plan: userPlan,
+                        licenseKey: licenseKey,
+                      );
+                    }
+                  })
+                  .catchError((_) {}),
             );
           }
         }
@@ -435,12 +444,14 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
         }
       } catch (_) {}
       final hasFirebase = Firebase.apps.isNotEmpty;
-      final isMockUser = !kReleaseMode && appState.instituteId.startsWith('mock-');
+      final isMockUser =
+          !kReleaseMode && appState.instituteId.startsWith('mock-');
       final isVerified =
           !hasFirebase || (user != null && user.emailVerified) || isMockUser;
 
       // UNVERIFIED USER or 2FA NOT VERIFIED (when 2FA enabled): Strictly restrict to verifyEmail screen
-      if (!isVerified || (appState.twoFactorEnabled && !appState.isTwoFactorVerified)) {
+      if (!isVerified ||
+          (appState.twoFactorEnabled && !appState.isTwoFactorVerified)) {
         if (location != AppRoutes.verifyEmail) {
           return AppRoutes.verifyEmail;
         }
@@ -456,9 +467,7 @@ class _RyuBreedAcademiaAppState extends ConsumerState<RyuBreedAcademiaApp> {
 
       // Router-level screen entitlement guard for deep links
       final screenKey = AppScreenKey.fromRoute(location);
-      if (screenKey != null &&
-          screenKey != AppScreenKey.dashboard &&
-          screenKey != AppScreenKey.settings) {
+      if (screenKey != null) {
         final sub = SubscriptionService.instance.current;
         if (sub.instituteId == appState.instituteId &&
             sub.screenAccess(screenKey) == AccessMode.locked) {

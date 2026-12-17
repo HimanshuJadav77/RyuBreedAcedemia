@@ -8,12 +8,11 @@ import '../../../core/ui/error_view.dart';
 import '../../../core/ui/gradient_button.dart';
 import 'homework_form_sheet.dart';
 import 'test_form_sheet.dart';
-import 'study_material_form_sheet.dart';
 import '../../../core/subscription/subscription_feature_guard.dart';
 import '../../../core/subscription/subscription_model.dart';
 
 /// Clean Material 3 Academics Screen.
-/// Inspired by Google Classroom simplicity: Classwork-oriented tabs for Homework, Tests, and Study Materials.
+/// Inspired by Google Classroom simplicity: Classwork-oriented tabs for Homework and Tests.
 class AcademicsScreen extends ConsumerStatefulWidget {
   const AcademicsScreen({super.key});
 
@@ -30,7 +29,7 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 2, vsync: this);
     _searchController.addListener(() {
       setState(() => _searchQuery = _searchController.text.trim().toLowerCase());
     });
@@ -108,24 +107,6 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                     Navigator.pop(ctx);
                     SubscriptionFeatureGuard.protect(context, ref, FeatureKey.tests, () {
                       TestFormSheet.show(context);
-                    });
-                  },
-                ),
-                ListTile(
-                  leading: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppColors.accent.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(Icons.menu_book_outlined, color: AppColors.accent),
-                  ),
-                  title: Text('Study Material', style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600)),
-                  subtitle: Text('Upload notes, chapter summaries, and references', style: TextStyle(color: textSecondary, fontSize: 12)),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    SubscriptionFeatureGuard.protect(context, ref, FeatureKey.studyMaterials, () {
-                      StudyMaterialFormSheet.show(context);
                     });
                   },
                 ),
@@ -295,7 +276,6 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                   tabs: const [
                     Tab(icon: Icon(Icons.assignment_outlined, size: 20), text: 'Homework'),
                     Tab(icon: Icon(Icons.quiz_outlined, size: 20), text: 'Tests'),
-                    Tab(icon: Icon(Icons.menu_book_outlined, size: 20), text: 'Materials'),
                   ],
                 ),
               ],
@@ -310,7 +290,6 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
               children: [
                 _buildHomeworkTab(isDark, borderColor, textPrimary, textSecondary),
                 _buildTestsTab(isDark, borderColor, textPrimary, textSecondary),
-                _buildMaterialsTab(isDark, borderColor, textPrimary, textSecondary),
               ],
             ),
           ),
@@ -398,34 +377,48 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                 ),
                 subtitle: Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: AppColors.accent.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(4),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.accent.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              hw.batch,
+                              style: const TextStyle(fontSize: 11, color: AppColors.accent, fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                          Text(
+                            hw.subject,
+                            style: TextStyle(fontSize: 12, color: textSecondary),
+                          ),
+                          Text(
+                            '• Due: ${hw.deadline}',
+                            style: TextStyle(fontSize: 12, color: textSecondary),
+                          ),
+                          Text(
+                            '• ${hw.submitted}/${hw.total} submitted',
+                            style: TextStyle(fontSize: 12, color: textSecondary),
+                          ),
+                        ],
+                      ),
+                      if (hw.description.trim().isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          hw.description.trim(),
+                          style: TextStyle(fontSize: 12, color: textSecondary, height: 1.35),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        child: Text(
-                          hw.batch,
-                          style: const TextStyle(fontSize: 11, color: AppColors.accent, fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                      Text(
-                        hw.subject,
-                        style: TextStyle(fontSize: 12, color: textSecondary),
-                      ),
-                      Text(
-                        '• Due: ${hw.deadline}',
-                        style: TextStyle(fontSize: 12, color: textSecondary),
-                      ),
-                      Text(
-                        '• ${hw.submitted}/${hw.total} submitted',
-                        style: TextStyle(fontSize: 12, color: textSecondary),
-                      ),
+                      ],
                     ],
                   ),
                 ),
@@ -585,6 +578,15 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                           Text('• Total: ${test.totalMarks} Marks', style: TextStyle(fontSize: 12, color: textSecondary)),
                         ],
                       ),
+                      if (test.description.trim().isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          test.description.trim(),
+                          style: TextStyle(fontSize: 12, color: textSecondary, height: 1.35),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                       if (test.avgScore > 0 || test.topPerformer.isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Row(
@@ -662,157 +664,6 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                           ),
                         ),
                       ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  // --- STUDY MATERIALS TAB ---
-  Widget _buildMaterialsTab(bool isDark, Color borderColor, Color textPrimary, Color textSecondary) {
-    final materialsAsync = ref.watch(studyMaterialsProvider);
-
-    return materialsAsync.when(
-      loading: () => const LoadingView(message: 'Loading study materials...'),
-      error: (err, _) => ErrorView(
-        message: 'Failed to load study materials: $err',
-        onRetry: () => ref.read(studyMaterialsProvider.notifier).refresh(),
-      ),
-      data: (materialsList) {
-        final filtered = materialsList.where((m) {
-          final matchesBatch = _selectedBatchFilter == null || m.batch == _selectedBatchFilter;
-          final matchesSearch = _searchQuery.isEmpty ||
-              m.title.toLowerCase().contains(_searchQuery) ||
-              m.subject.toLowerCase().contains(_searchQuery) ||
-              m.chapter.toLowerCase().contains(_searchQuery) ||
-              m.batch.toLowerCase().contains(_searchQuery);
-          return matchesBatch && matchesSearch;
-        }).toList();
-
-        if (filtered.isEmpty) {
-          return EmptyView(
-            title: 'No Study Materials',
-            subtitle: _searchQuery.isNotEmpty
-                ? 'No materials match "$_searchQuery"'
-                : 'Notes, chapter summaries, and references will appear here.',
-            icon: Icons.menu_book_outlined,
-          );
-        }
-
-        return ListView.separated(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            12,
-            16,
-            80 + MediaQuery.paddingOf(context).bottom,
-          ),
-          itemCount: filtered.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 8),
-          itemBuilder: (context, index) {
-            final mat = filtered[index];
-            final cardColor = isDark ? AppColors.darkSurface : Colors.white;
-
-            return Card(
-              color: cardColor,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: borderColor),
-              ),
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                leading: CircleAvatar(
-                  backgroundColor: AppColors.accent.withValues(alpha: 0.12),
-                  child: const Icon(
-                    Icons.menu_book_outlined,
-                    color: AppColors.accent,
-                    size: 20,
-                  ),
-                ),
-                title: Text(
-                  mat.title,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
-                    color: textPrimary,
-                  ),
-                ),
-                subtitle: Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: AppColors.accent.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              mat.batch,
-                              style: const TextStyle(fontSize: 11, color: AppColors.accent, fontWeight: FontWeight.w500),
-                            ),
-                          ),
-                          Text(mat.subject, style: TextStyle(fontSize: 12, color: textSecondary)),
-                          if (mat.chapter.isNotEmpty)
-                            Text('• ${mat.chapter}', style: TextStyle(fontSize: 12, color: textSecondary)),
-                        ],
-                      ),
-                      if (mat.description.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          mat.description,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: textSecondary),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                trailing: PopupMenuButton<String>(
-                  icon: Icon(Icons.more_vert, size: 20, color: textSecondary),
-                  onSelected: (val) {
-                    if (val == 'edit') {
-                      StudyMaterialFormSheet.show(context, materialToEdit: mat);
-                    } else if (val == 'delete') {
-                      _confirmDelete(
-                        context: context,
-                        title: mat.title,
-                        onConfirm: () => ref.read(studyMaterialsProvider.notifier).deleteMaterial(mat.id),
-                      );
-                    }
-                  },
-                  itemBuilder: (ctx) => [
-                    const PopupMenuItem(
-                      value: 'edit',
-                      child: Row(
-                        children: [
-                          Icon(Icons.edit_outlined, size: 18),
-                          SizedBox(width: 8),
-                          Text('Edit'),
-                        ],
-                      ),
-                    ),
-                    const PopupMenuItem(
-                      value: 'delete',
-                      child: Row(
-                        children: [
-                          Icon(Icons.delete_outline, size: 18, color: AppColors.error),
-                          SizedBox(width: 8),
-                          Text('Delete', style: TextStyle(color: AppColors.error)),
-                        ],
-                      ),
                     ),
                   ],
                 ),

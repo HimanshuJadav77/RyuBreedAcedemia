@@ -121,6 +121,10 @@ class FirebaseService {
           AppLogger.info(
             'Foreground FCM notification received: ${message.notification?.title ?? message.data['title']}',
           );
+          await AppNotificationService.instance.persistRemoteMessage(
+            message,
+            instituteId: instituteId,
+          );
           await AppNotificationService.instance.showRemoteMessage(message);
           if (message.data['type'] == 'subscription_alert') {
             await SubscriptionService.instance.fetchAndVerifyLicense(

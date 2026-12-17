@@ -6,6 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../core/config/app_config_model.dart';
+import '../../../core/config/app_config_provider.dart';
+import '../../../core/config/app_config_service.dart';
 import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_service.dart';
 import '../../../core/ui/app_dialogs.dart';
@@ -1067,6 +1071,76 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   },
                 ),
                 const SizedBox(height: 12),
+                // About / App Info (synced strictly from Admin App Configuration)
+                Consumer(
+                  builder: (context, ref, _) {
+                    final cfg = ref.watch(appConfigProvider).config;
+                    return Card(
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(color: borderColor),
+                      ),
+                      color: surfaceColor,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.info_outline_rounded, color: AppColors.accent, size: 20),
+                                const SizedBox(width: 10),
+                                const Expanded(
+                                  child: Text(
+                                    'About App',
+                                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Refresh App Config',
+                                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                                  onPressed: () => ref
+                                      .read(appConfigProvider.notifier)
+                                      .refresh(instituteId: state.instituteId, forceRefresh: true),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            _buildConfigRow('Installed Version', AppConfigService.installedAppVersion, textSecondary),
+                            _buildConfigRow('Latest Version', cfg.latestRecommendedAppVersion, textSecondary),
+                            _buildConfigRow('Minimum Supported', cfg.minimumSupportedAppVersion, textSecondary),
+                            if (cfg.supportEmail.isNotEmpty)
+                              _buildConfigRow('Support Email', cfg.supportEmail, textSecondary),
+                            if (cfg.supportPhone.isNotEmpty)
+                              _buildConfigRow('Support Phone', cfg.supportPhone, textSecondary),
+                            if (cfg.supportWhatsapp.isNotEmpty)
+                              _buildConfigRow('Support WhatsApp', cfg.supportWhatsapp, textSecondary),
+                            if (cfg.maintenanceMode && cfg.maintenanceMessage.isNotEmpty)
+                              _buildConfigRow('Maintenance Notice', cfg.maintenanceMessage, AppColors.warning),
+                            if (cfg.helpUrl.isNotEmpty && isValidHttpUrl(cfg.helpUrl)) ...[
+                              const SizedBox(height: 8),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                  onPressed: () async {
+                                    final uri = Uri.tryParse(cfg.helpUrl);
+                                    if (uri != null && await canLaunchUrl(uri)) {
+                                      await launchUrl(uri, mode: LaunchMode.externalApplication);
+                                    }
+                                  },
+                                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                                  label: const Text('Update / Help Link'),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
                 Card(
                   elevation: 0,
                   shape: RoundedRectangleBorder(
@@ -1100,22 +1174,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
         // App Version Footer
         Center(
-          child: Column(
-            children: [
-              Text(
-                'RyuBreed Academia v1.0.0',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: textSecondary,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Institute Management Platform',
-                style: TextStyle(fontSize: 11, color: textSecondary),
-              ),
-            ],
+          child: Text(
+            'RyuBreed Academia v${AppConfigService.installedAppVersion}',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: textSecondary,
+            ),
           ),
         ),
       ],
@@ -1148,6 +1213,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ],
       ),
       body: listContent,
+    );
+  }
+
+  Widget _buildConfigRow(String label, String value, Color valueColor) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 130,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(fontSize: 12, color: valueColor),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

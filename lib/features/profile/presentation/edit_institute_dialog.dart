@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart' show Firebase;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../core/ui/app_dialogs.dart';
 import '../../../core/ui/gradient_button.dart';
 import '../../../core/validation/validators.dart';
@@ -69,11 +70,17 @@ Future<void> showEditInstituteProfileDialog(
                 TextFormField(
                   controller: phoneCtrl,
                   keyboardType: TextInputType.phone,
+                  maxLength: 10,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(10),
+                  ],
                   decoration: const InputDecoration(
                     labelText: 'Contact Phone (Optional)',
+                    counterText: '',
                     prefixIcon: Icon(Icons.phone_outlined),
                   ),
-                  validator: (val) => Validators.phone(
+                  validator: (val) => Validators.indianMobile(
                     val,
                     isRequired: false,
                     fieldName: 'contact phone',

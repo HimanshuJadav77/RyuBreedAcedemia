@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/ui/app_pickers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../providers/app_providers.dart';
@@ -64,7 +65,7 @@ class _HolidayFormSheetState extends ConsumerState<HolidayFormSheet> {
       initial = DateTime.parse(_dateController.text);
     } catch (_) {}
 
-    final picked = await showDatePicker(
+    final picked = await AppPickers.showAppDatePicker(
       context: context,
       initialDate: initial,
       firstDate: DateTime(2020),

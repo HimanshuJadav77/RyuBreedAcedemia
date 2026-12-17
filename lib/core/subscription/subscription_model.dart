@@ -56,6 +56,9 @@ enum AppScreenKey {
 
   static AppScreenKey? fromRoute(String routePath) {
     final normalized = routePath.trim().toLowerCase();
+    if (normalized == '/' || normalized == '/dashboard' || normalized == 'dashboard') {
+      return AppScreenKey.dashboard;
+    }
     for (final s in AppScreenKey.values) {
       if (normalized == '/${s.name}' || normalized == s.name) {
         return s;

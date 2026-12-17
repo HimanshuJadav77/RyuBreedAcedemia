@@ -18,6 +18,8 @@ import '../../sync/sync_manager.dart';
 import '../../routes/app_routes.dart';
 import '../../core/subscription/subscription_provider.dart';
 import '../../core/subscription/subscription_service.dart';
+import '../../core/subscription/subscription_model.dart';
+import '../../core/subscription/subscription_guard_modal.dart';
 import '../../core/config/app_config_provider.dart';
 import '../../core/config/app_config_service.dart';
 import '../../core/config/app_config_widgets.dart';
@@ -48,10 +50,12 @@ class _AppShellState extends ConsumerState<AppShell>
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _lastResumeSubRefreshMs = 0;
   static String? _lastStartupSyncedInstituteId;
+  static const bool _noticesEnabled = false;
 
   // 0: Home (Dashboard), 1: Students, 2: Batches, 3: Attendance, 4: Fees
   // 5+: Drawer modules (Academics, Notices, Reports, Staff, Scheduling, Settings)
-  late int _selectedNavIndex = widget.initialIndex;
+  late int _selectedNavIndex =
+      (!_noticesEnabled && widget.initialIndex == 6) ? 0 : widget.initialIndex;
   PageController? _pageController;
   bool _isProgrammaticPageChange = false;
   int _programmaticTransitionToken = 0;
@@ -69,7 +73,9 @@ class _AppShellState extends ConsumerState<AppShell>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialIndex != widget.initialIndex &&
         _selectedNavIndex != widget.initialIndex) {
-      _selectedNavIndex = widget.initialIndex;
+      final nextIndex =
+          (!_noticesEnabled && widget.initialIndex == 6) ? 0 : widget.initialIndex;
+      _selectedNavIndex = nextIndex;
       if (_selectedNavIndex < 5) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
@@ -161,7 +167,9 @@ class _AppShellState extends ConsumerState<AppShell>
     _lastStartupSyncedInstituteId = instituteId;
 
     // If a valid, non-expired local license cache exists (before its original
-    // validUntil expiry), use it locally without blocking Home with a popup.
+    // validUntil expiry), apply it immediately so Home renders without blocking,
+    // then refresh silently in the background so admin screen/feature restrictions
+    // take effect right away.
     try {
       final cached = await SubscriptionService.instance.loadCachedSubscription(
         instituteId,
@@ -176,6 +184,23 @@ class _AppShellState extends ConsumerState<AppShell>
           );
         }
         ref.read(subscriptionProvider.notifier).refresh();
+        ref
+            .read(subscriptionProvider.notifier)
+            .loadSubscription(instituteId, forceRefresh: true)
+            .then((_) {
+              if (!mounted) return;
+              final sub = ref.read(subscriptionProvider);
+              widget.state.setPlan(sub.isValid ? sub.plan : PlanTier.free);
+              if (sub.isValid &&
+                  sub.licenseKey != null &&
+                  sub.licenseKey!.isNotEmpty) {
+                widget.state.activateSmartLicense(
+                  sub.effectivePlanId,
+                  sub.licenseKey!,
+                );
+              }
+            })
+            .catchError((_) {});
         return;
       }
     } catch (_) {}
@@ -302,8 +327,58 @@ class _AppShellState extends ConsumerState<AppShell>
     } catch (_) {}
   }
 
+  AppScreenKey? _screenKeyForNavIndex(int index) {
+    switch (index) {
+      case 0:
+        return AppScreenKey.dashboard;
+      case 1:
+        return AppScreenKey.students;
+      case 2:
+        return AppScreenKey.batches;
+      case 3:
+        return AppScreenKey.attendance;
+      case 4:
+        return AppScreenKey.fees;
+      case 5:
+        return AppScreenKey.academics;
+      case 6:
+        return AppScreenKey.notices;
+      case 7:
+        return AppScreenKey.reports;
+      case 8:
+        return AppScreenKey.staff;
+      case 9:
+        return AppScreenKey.scheduling;
+      case 10:
+        return AppScreenKey.settings;
+      default:
+        return null;
+    }
+  }
+
+  bool _isNavIndexLocked(int index, SubscriptionModel sub) {
+    final screenKey = _screenKeyForNavIndex(index);
+    if (screenKey == null) return false;
+    if (sub.instituteId.isNotEmpty &&
+        widget.state.instituteId.isNotEmpty &&
+        sub.instituteId != widget.state.instituteId) {
+      return false;
+    }
+    return sub.screenAccess(screenKey) == AccessMode.locked;
+  }
+
   void _navigateToIndex(int index) {
-    if (_selectedNavIndex == index) return;
+    final targetIndex = (!_noticesEnabled && index == 6) ? 0 : index;
+    final sub = ref.read(subscriptionProvider);
+    if (_isNavIndexLocked(targetIndex, sub)) {
+      final screenKey = _screenKeyForNavIndex(targetIndex);
+      if (screenKey != null && mounted) {
+        SubscriptionGuardModal.showForScreen(context, screenKey);
+      }
+      return;
+    }
+    if (_selectedNavIndex == targetIndex) return;
+    index = targetIndex;
 
     final wasInBottomTabs = _selectedNavIndex < 5;
     final currentPage = _pageController?.hasClients == true
@@ -388,15 +463,28 @@ class _AppShellState extends ConsumerState<AppShell>
           physics: _pagePhysics,
           onPageChanged: (page) {
             if (_isProgrammaticPageChange) return;
+            final sub = ref.read(subscriptionProvider);
+            if (_isNavIndexLocked(page, sub)) {
+              final screenKey = _screenKeyForNavIndex(page);
+              _jumpOrRecreatePageController(_selectedNavIndex);
+              if (screenKey != null && mounted) {
+                SubscriptionGuardModal.showForScreen(context, screenKey);
+              }
+              return;
+            }
             if (_selectedNavIndex < 5 && _selectedNavIndex != page) {
               setState(() => _selectedNavIndex = page);
               _syncRouterToIndex(page);
             }
           },
           itemBuilder: (context, index) {
+            final sub = ref.watch(subscriptionProvider);
+            final child = _isNavIndexLocked(index, sub)
+                ? _buildLockedScreenGate(_screenKeyForNavIndex(index)!)
+                : buildScreenContent(index, _navigateToIndex);
             return _KeepAlivePage(
               key: ValueKey<String>('bottom_nav_page_$index'),
-              child: buildScreenContent(index, _navigateToIndex),
+              child: child,
             );
           },
         ),
@@ -622,11 +710,32 @@ class _AppShellState extends ConsumerState<AppShell>
           ),
         Padding(
           padding: const EdgeInsets.only(right: 8),
-          child: IconButton(
-            icon: const Icon(Icons.notifications_outlined,
-                size: 20, color: AppColors.lightTextSecondary),
-            tooltip: 'Notifications',
-            onPressed: () => context.go(AppRoutes.notifications),
+          child: Consumer(
+            builder: (context, ref, _) {
+              final runtimeCfg = ref.watch(appConfigProvider);
+              final localNotifications =
+                  ref.watch(notificationsProvider).valueOrNull ?? const [];
+              final instId = state.instituteId.isNotEmpty ? state.instituteId : null;
+              final unreadAnnouncements = runtimeCfg.unreadAnnouncementCount(instId);
+              final unreadLocal = localNotifications.where((n) => !n.isRead).length;
+              final unreadCount = unreadAnnouncements + unreadLocal;
+              return IconButton(
+                icon: Badge(
+                  isLabelVisible: unreadCount > 0,
+                  label: Text(
+                    unreadCount > 99 ? '99+' : '$unreadCount',
+                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+                  ),
+                  child: const Icon(
+                    Icons.notifications_outlined,
+                    size: 20,
+                    color: AppColors.lightTextSecondary,
+                  ),
+                ),
+                tooltip: 'Notifications',
+                onPressed: () => context.go(AppRoutes.notifications),
+              );
+            },
           ),
         ),
       ],
@@ -804,26 +913,30 @@ class _AppShellState extends ConsumerState<AppShell>
           selectedIcon: Icons.school,
           isSelected: _selectedNavIndex == 5,
           isDark: isDark,
+          isLocked: _isNavIndexLocked(5, ref.watch(subscriptionProvider)),
           parentBottomNavIndex: getParentBottomNavIndex(5),
           currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(5),
         ),
-        _DrawerNavTile(
-          label: 'Notices',
-          icon: Icons.campaign_outlined,
-          selectedIcon: Icons.campaign,
-          isSelected: _selectedNavIndex == 6,
-          isDark: isDark,
-          parentBottomNavIndex: getParentBottomNavIndex(6),
-          currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
-          onTap: () => selectDrawerTab(6),
-        ),
+        if (_noticesEnabled)
+          _DrawerNavTile(
+            label: 'Notices',
+            icon: Icons.campaign_outlined,
+            selectedIcon: Icons.campaign,
+            isSelected: _selectedNavIndex == 6,
+            isDark: isDark,
+            isLocked: _isNavIndexLocked(6, ref.watch(subscriptionProvider)),
+            parentBottomNavIndex: getParentBottomNavIndex(6),
+            currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
+            onTap: () => selectDrawerTab(6),
+          ),
         _DrawerNavTile(
           label: 'Reports',
           icon: Icons.bar_chart_outlined,
           selectedIcon: Icons.bar_chart,
           isSelected: _selectedNavIndex == 7,
           isDark: isDark,
+          isLocked: _isNavIndexLocked(7, ref.watch(subscriptionProvider)),
           parentBottomNavIndex: getParentBottomNavIndex(7),
           currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(7),
@@ -842,6 +955,7 @@ class _AppShellState extends ConsumerState<AppShell>
           selectedIcon: Icons.badge,
           isSelected: _selectedNavIndex == 8,
           isDark: isDark,
+          isLocked: _isNavIndexLocked(8, ref.watch(subscriptionProvider)),
           parentBottomNavIndex: getParentBottomNavIndex(8),
           currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(8),
@@ -852,6 +966,7 @@ class _AppShellState extends ConsumerState<AppShell>
           selectedIcon: Icons.calendar_month,
           isSelected: _selectedNavIndex == 9,
           isDark: isDark,
+          isLocked: _isNavIndexLocked(9, ref.watch(subscriptionProvider)),
           parentBottomNavIndex: getParentBottomNavIndex(9),
           currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(9),
@@ -870,6 +985,7 @@ class _AppShellState extends ConsumerState<AppShell>
           selectedIcon: Icons.settings,
           isSelected: _selectedNavIndex == 10,
           isDark: isDark,
+          isLocked: _isNavIndexLocked(10, ref.watch(subscriptionProvider)),
           parentBottomNavIndex: getParentBottomNavIndex(10),
           currentBottomNavIndex: _selectedNavIndex < 5 ? _selectedNavIndex : null,
           onTap: () => selectDrawerTab(10),
@@ -915,7 +1031,80 @@ class _AppShellState extends ConsumerState<AppShell>
     return _buildAnimatedBodyContent();
   }
 
+  Widget _buildLockedScreenGate(AppScreenKey screenKey) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final textSecondary =
+        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(
+                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.lock_outline_rounded,
+                    size: 44,
+                    color: AppColors.warning,
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    '${screenKey.label} Restricted',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Access to ${screenKey.label} is currently restricted by your administrator or subscription plan.',
+                    style: TextStyle(fontSize: 13, color: textSecondary),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 18),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      if (_selectedNavIndex != 0 &&
+                          !_isNavIndexLocked(0, ref.read(subscriptionProvider)))
+                        OutlinedButton(
+                          onPressed: () => _navigateToIndex(0),
+                          child: const Text('Dashboard'),
+                        ),
+                      ElevatedButton(
+                        onPressed: () => context.push(AppRoutes.subscription),
+                        child: const Text('View Plan'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildBodyContent() {
+    final sub = ref.watch(subscriptionProvider);
+    if (_isNavIndexLocked(_selectedNavIndex, sub)) {
+      return _buildLockedScreenGate(_screenKeyForNavIndex(_selectedNavIndex)!);
+    }
     return buildScreenContent(_selectedNavIndex, _navigateToIndex);
   }
 
@@ -960,6 +1149,7 @@ class _DrawerNavTile extends StatelessWidget {
   final VoidCallback onTap;
   final int? parentBottomNavIndex; // Related bottom-nav index (0-4) for context highlighting
   final int? currentBottomNavIndex; // Current bottom-nav index (0-4) if applicable
+  final bool isLocked;
 
   const _DrawerNavTile({
     required this.label,
@@ -970,6 +1160,7 @@ class _DrawerNavTile extends StatelessWidget {
     required this.onTap,
     this.parentBottomNavIndex,
     this.currentBottomNavIndex,
+    this.isLocked = false,
   });
 
   @override
@@ -1059,7 +1250,16 @@ class _DrawerNavTile extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (isParentContextActive)
+                        if (isLocked)
+                          const Padding(
+                            padding: EdgeInsets.only(left: 8),
+                            child: Icon(
+                              Icons.lock_outline_rounded,
+                              size: 16,
+                              color: AppColors.warning,
+                            ),
+                          )
+                        else if (isParentContextActive)
                           Padding(
                             padding: const EdgeInsets.only(left: 8),
                             child: Icon(

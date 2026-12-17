@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
@@ -637,8 +638,14 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
                     TextFormField(
                       controller: entry.phoneController,
                       keyboardType: TextInputType.phone,
+                      maxLength: 10,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(10),
+                      ],
                       decoration: const InputDecoration(
                         labelText: 'Student Phone (Optional)',
+                        counterText: '',
                         prefixIcon: Icon(Icons.phone_outlined, size: 20),
                         isDense: true,
                       ),
@@ -674,8 +681,14 @@ class _MultiStudentFormSheetState extends ConsumerState<MultiStudentFormSheet> {
                           child: TextFormField(
                             controller: entry.parentPhoneController,
                             keyboardType: TextInputType.phone,
+                            maxLength: 10,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                              LengthLimitingTextInputFormatter(10),
+                            ],
                             decoration: const InputDecoration(
                               labelText: 'Parent Phone (WhatsApp)',
+                              counterText: '',
                               prefixIcon: Icon(Icons.chat_bubble_outline, size: 20),
                               isDense: true,
                             ),

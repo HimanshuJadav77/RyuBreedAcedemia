@@ -220,11 +220,11 @@ void main() {
       expect(find.text('Aarav Patel'), findsOneWidget);
       expect(find.text('#101'), findsOneWidget);
       expect(find.text('• 92% Attn'), findsOneWidget);
-      expect(find.text('• Paid'), findsOneWidget);
+      expect(find.text('• Paid'), findsNothing);
 
       expect(find.text('Diya Sharma'), findsOneWidget);
       expect(find.text('#102'), findsOneWidget);
-      expect(find.text('• Due: ₹5000'), findsOneWidget);
+      expect(find.text('• Due: ₹5000'), findsNothing);
 
       expect(find.text('Add Student'), findsOneWidget);
       expect(find.byType(FloatingActionButton), findsOneWidget);

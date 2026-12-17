@@ -21,6 +21,44 @@ class AppConfigService {
   String _dismissedKey(String? instituteId) =>
       'dismissed_announcements_v1_${(instituteId != null && instituteId.isNotEmpty) ? instituteId : 'global'}';
 
+  String _readKey(String? instituteId) =>
+      'read_announcements_v1_${(instituteId != null && instituteId.isNotEmpty) ? instituteId : 'global'}';
+
+  Future<Set<String>> loadReadIds(String? instituteId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList(_readKey(instituteId)) ?? const [];
+      return list.toSet();
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> markAnnouncementAsRead(String? instituteId, String announcementId) async {
+    if (announcementId.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final current = (prefs.getStringList(_readKey(instituteId)) ?? const []).toSet();
+      current.add(announcementId);
+      await prefs.setStringList(_readKey(instituteId), current.toList());
+    } catch (e) {
+      AppLogger.info('AppConfigService.markAnnouncementAsRead notice: $e');
+    }
+  }
+
+  Future<void> markAllAnnouncementsAsRead(String? instituteId, Iterable<String> announcementIds) async {
+    final ids = announcementIds.where((id) => id.isNotEmpty).toList();
+    if (ids.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final current = (prefs.getStringList(_readKey(instituteId)) ?? const []).toSet();
+      current.addAll(ids);
+      await prefs.setStringList(_readKey(instituteId), current.toList());
+    } catch (e) {
+      AppLogger.info('AppConfigService.markAllAnnouncementsAsRead notice: $e');
+    }
+  }
+
   Future<Set<String>> loadDismissedIds(String? instituteId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -43,8 +81,22 @@ class AppConfigService {
     }
   }
 
+  Future<void> dismissAllAnnouncements(String? instituteId, Iterable<String> announcementIds) async {
+    final ids = announcementIds.where((id) => id.isNotEmpty).toList();
+    if (ids.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final current = (prefs.getStringList(_dismissedKey(instituteId)) ?? const []).toSet();
+      current.addAll(ids);
+      await prefs.setStringList(_dismissedKey(instituteId), current.toList());
+    } catch (e) {
+      AppLogger.info('AppConfigService.dismissAllAnnouncements notice: $e');
+    }
+  }
+
   Future<AppRuntimeConfigState> loadCached({String? instituteId}) async {
     final dismissed = await loadDismissedIds(instituteId);
+    final readIds = await loadReadIds(instituteId);
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_cacheKey(instituteId));
@@ -52,6 +104,7 @@ class AppConfigService {
         return AppRuntimeConfigState(
           config: AppConfigData.defaults(fromCache: true),
           dismissedAnnouncementIds: dismissed,
+          readAnnouncementIds: readIds,
         );
       }
       final decoded = jsonDecode(raw);
@@ -59,6 +112,7 @@ class AppConfigService {
         return AppRuntimeConfigState(
           config: AppConfigData.defaults(fromCache: true),
           dismissedAnnouncementIds: dismissed,
+          readAnnouncementIds: readIds,
         );
       }
 
@@ -80,12 +134,14 @@ class AppConfigService {
         config: cfg,
         announcements: anns,
         dismissedAnnouncementIds: dismissed,
+        readAnnouncementIds: readIds,
       );
     } catch (e) {
       AppLogger.info('AppConfigService.loadCached notice: $e');
       return AppRuntimeConfigState(
         config: AppConfigData.defaults(fromCache: true),
         dismissedAnnouncementIds: dismissed,
+        readAnnouncementIds: readIds,
       );
     }
   }
@@ -117,6 +173,7 @@ class AppConfigService {
     _lastFetchAttempt = now;
 
     final dismissed = await loadDismissedIds(instituteId);
+    final readIds = await loadReadIds(instituteId);
     final resp = await _apiClient.fetchPublicAppConfig(instituteId: instituteId);
 
     // Offline / unavailable / malformed response: never treat failure as maintenanceMode = true.
@@ -128,6 +185,7 @@ class AppConfigService {
         ),
         announcements: cached.announcements,
         dismissedAnnouncementIds: dismissed,
+        readAnnouncementIds: readIds,
       );
     }
 
@@ -152,6 +210,7 @@ class AppConfigService {
       config: cfg,
       announcements: anns,
       dismissedAnnouncementIds: dismissed,
+      readAnnouncementIds: readIds,
     );
   }
 }

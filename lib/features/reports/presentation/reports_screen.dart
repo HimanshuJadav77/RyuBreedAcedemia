@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
@@ -12,6 +13,7 @@ import '../../../core/ui/gradient_button.dart';
 import '../../../services/pdf_service.dart';
 import '../../../core/subscription/subscription_model.dart';
 import '../../../core/subscription/subscription_feature_guard.dart';
+import '../../../core/fees/fee_accounting.dart';
 
 /// Clean Material 3 Reports & Analytics Screen.
 /// Google Classroom simplicity: Structured KPIs, batch utilization analysis, instant PDF/CSV export.
@@ -25,6 +27,7 @@ class ReportsScreen extends ConsumerStatefulWidget {
 class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   StudentModel? _selectedStudentForReport;
+  String _selectedPaymentMonth = 'All';
   bool _isExporting = false;
 
   @override
@@ -193,13 +196,26 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
               error: (err, _) => Center(child: Text('Error loading data: $err')),
               data: (students) {
                 final batches = batchesAsync.value ?? [];
+                final feeStructures = ref.watch(feeStructuresProvider).valueOrNull ?? const <FeeStructureModel>[];
+                final feePayments = ref.watch(feePaymentsProvider).valueOrNull ?? const <FeePaymentModel>[];
 
-                // Computed metrics
+                // Computed metrics via deterministic FeeAccounting
                 final activeStudents = students.where((s) => s.isActive).toList();
                 final totalStudents = activeStudents.length;
                 final totalBatches = batches.length;
-                final totalFeePaid = students.fold<double>(0.0, (acc, s) => acc + s.feePaid);
-                final totalFeeDue = students.fold<double>(0.0, (acc, s) => acc + s.feeDue);
+                double totalFees = 0.0;
+                double totalFeePaid = 0.0;
+                double totalFeeDue = 0.0;
+                for (final s in students) {
+                  final acct = FeeAccounting.calculate(
+                    student: s,
+                    feeStructure: FeeAccounting.resolveFeeStructure(s, feeStructures),
+                    payments: feePayments,
+                  );
+                  totalFees += acct.totalPayable > 0 ? acct.totalPayable : (acct.totalReceived + acct.outstanding);
+                  totalFeePaid += acct.totalReceived;
+                  totalFeeDue += acct.outstanding;
+                }
                 final avgAttendance = totalStudents > 0
                     ? activeStudents.fold<double>(0.0, (acc, s) => acc + s.attendancePct) / totalStudents
                     : 100.0;
@@ -218,12 +234,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                       textSecondary: textSecondary,
                       totalStudents: totalStudents,
                       totalBatches: totalBatches,
+                      totalFees: totalFees,
                       totalFeePaid: totalFeePaid,
                       totalFeeDue: totalFeeDue,
                       avgAttendance: avgAttendance,
                       presentToday: presentToday,
                       absentToday: absentToday,
                       totalCapacity: totalCapacity,
+                      activeStudents: activeStudents,
+                      feeStructures: feeStructures,
+                      feePayments: feePayments,
                     ),
 
                     // Tab 2: Batches Analysis
@@ -269,15 +289,19 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     required Color textSecondary,
     required int totalStudents,
     required int totalBatches,
+    required double totalFees,
     required double totalFeePaid,
     required double totalFeeDue,
     required double avgAttendance,
     required int presentToday,
     required int absentToday,
     required int totalCapacity,
+    required List<StudentModel> activeStudents,
+    required List<FeeStructureModel> feeStructures,
+    required List<FeePaymentModel> feePayments,
   }) {
     final cardColor = isDark ? AppColors.darkSurface : Colors.white;
-    final totalFeeBilled = totalFeePaid + totalFeeDue;
+    final totalFeeBilled = totalFees > 0 ? totalFees : (totalFeePaid + totalFeeDue);
     final collectionRate = totalFeeBilled > 0 ? (totalFeePaid / totalFeeBilled) * 100 : 100.0;
     final capacityRate = totalCapacity > 0 ? (totalStudents / totalCapacity) * 100 : 0.0;
 
@@ -414,21 +438,28 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                     children: [
                       Expanded(
                         child: _buildMetricItem(
-                          label: 'Collected to Date',
+                          label: 'Total Fees',
+                          value: '₹${totalFeeBilled.toStringAsFixed(0)}',
+                          color: textPrimary,
+                        ),
+                      ),
+                      Expanded(
+                        child: _buildMetricItem(
+                          label: 'Paid',
                           value: '₹${totalFeePaid.toStringAsFixed(0)}',
                           color: const Color(0xFF16A34A),
                         ),
                       ),
                       Expanded(
                         child: _buildMetricItem(
-                          label: 'Outstanding Dues',
+                          label: 'Dues',
                           value: '₹${totalFeeDue.toStringAsFixed(0)}',
                           color: totalFeeDue > 0 ? AppColors.error : const Color(0xFF16A34A),
                         ),
                       ),
                       Expanded(
                         child: _buildMetricItem(
-                          label: 'Recovery Rate',
+                          label: 'Rate',
                           value: '${collectionRate.toStringAsFixed(0)}%',
                           color: AppColors.accent,
                         ),
@@ -543,6 +574,291 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 ],
               ),
             ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // Paid Months Breakdown & Monthly Payment Details Card
+          Builder(
+            builder: (context) {
+              final successfulPayments = feePayments
+                  .where((p) => p.status == FeePaymentStatus.success)
+                  .toList()
+                ..sort((a, b) => b.paymentDate.compareTo(a.paymentDate));
+              final monthSet = <String>{
+                FeePaymentMonths.toYearMonth(DateTime.now()),
+              };
+              for (final p in successfulPayments) {
+                monthSet.addAll(FeePaymentMonths.extractMonths(p));
+              }
+              final monthOptions = ['All', ...(monthSet.toList()..sort((a, b) => b.compareTo(a)))];
+              final selectedMonth = monthOptions.contains(_selectedPaymentMonth)
+                  ? _selectedPaymentMonth
+                  : 'All';
+
+              final matchingPayments = selectedMonth == 'All'
+                  ? successfulPayments
+                  : successfulPayments
+                      .where((p) => FeePaymentMonths.extractMonths(p).contains(selectedMonth))
+                      .toList();
+
+              final studentById = {for (final s in activeStudents) s.id: s};
+
+              final studentsForBreakdown = selectedMonth == 'All'
+                  ? activeStudents
+                  : activeStudents.where((s) {
+                      return FeePaymentMonths.paidMonthsForStudent(s.id, feePayments)
+                          .contains(selectedMonth);
+                    }).toList();
+
+              final selectedMonthTotal = matchingPayments.fold<double>(
+                0.0,
+                (sum, p) => sum + p.amount,
+              );
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Card(
+                    elevation: 0,
+                    color: isDark ? AppColors.darkSurface : Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: borderColor),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.calendar_month_outlined, size: 18, color: AppColors.accent),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Paid Months Breakdown',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: textPrimary),
+                                ),
+                              ),
+                              DropdownButton<String>(
+                                value: selectedMonth,
+                                underline: const SizedBox.shrink(),
+                                isDense: true,
+                                items: monthOptions.map((m) {
+                                  return DropdownMenuItem<String>(
+                                    value: m,
+                                    child: Text(
+                                      m == 'All'
+                                          ? 'All Months'
+                                          : FeePaymentMonths.formatMonthLabel(m),
+                                      style: TextStyle(fontSize: 12, color: textPrimary),
+                                    ),
+                                  );
+                                }).toList(),
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    setState(() => _selectedPaymentMonth = val);
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          if (studentsForBreakdown.isEmpty)
+                            Text(
+                              selectedMonth == 'All'
+                                  ? 'No active students.'
+                                  : 'No students have paid for ${FeePaymentMonths.formatMonthLabel(selectedMonth)}.',
+                              style: TextStyle(fontSize: 12, color: textSecondary),
+                            )
+                          else
+                            ...studentsForBreakdown.take(25).map((s) {
+                              final allPaidMonths = FeePaymentMonths.paidMonthsForStudent(s.id, feePayments);
+                              final displayMonths = selectedMonth == 'All'
+                                  ? allPaidMonths
+                                  : allPaidMonths
+                                      .where((m) => m == selectedMonth)
+                                      .toList();
+                              final acct = FeeAccounting.calculate(
+                                student: s,
+                                feeStructure: FeeAccounting.resolveFeeStructure(s, feeStructures),
+                                payments: feePayments,
+                              );
+                              final studentTotal = acct.totalPayable > 0
+                                  ? acct.totalPayable
+                                  : (acct.totalReceived + acct.outstanding);
+                              final monthsLabel = displayMonths.isEmpty
+                                  ? 'No months paid yet'
+                                  : displayMonths.map(FeePaymentMonths.formatMonthLabel).join(', ');
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${s.name} (${s.batch})',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: textPrimary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            monthsLabel,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: displayMonths.isEmpty ? textSecondary : const Color(0xFF0D9488),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      children: [
+                                        Text(
+                                          'Total ₹${studentTotal.toInt()}',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: textPrimary,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Paid ₹${acct.totalReceived.toInt()}',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFF16A34A),
+                                          ),
+                                        ),
+                                        Text(
+                                          'Due ₹${acct.outstanding.toInt()}',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: acct.outstanding > 0 ? AppColors.error : textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Card(
+                    elevation: 0,
+                    color: isDark ? AppColors.darkSurface : Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: borderColor),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.receipt_long_outlined, size: 18, color: AppColors.accent),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  selectedMonth == 'All'
+                                      ? 'Monthly Payment Details'
+                                      : 'Monthly Payment Details (${FeePaymentMonths.formatMonthLabel(selectedMonth)})',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: textPrimary),
+                                ),
+                              ),
+                              Text(
+                                '₹${selectedMonthTotal.toInt()}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF16A34A),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          if (matchingPayments.isEmpty)
+                            Text(
+                              selectedMonth == 'All'
+                                  ? 'No fee payments recorded yet.'
+                                  : 'No payments recorded for ${FeePaymentMonths.formatMonthLabel(selectedMonth)}.',
+                              style: TextStyle(fontSize: 12, color: textSecondary),
+                            )
+                          else
+                            ...matchingPayments.take(25).map((p) {
+                              final stu = studentById[p.studentId];
+                              final stuLabel = stu != null
+                                  ? '${stu.name} (${stu.batch})'
+                                  : 'Student ${p.studentId}';
+                              final months = FeePaymentMonths.extractMonths(p)
+                                  .map(FeePaymentMonths.formatMonthLabel)
+                                  .join(', ');
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            stuLabel,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: textPrimary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${DateFormat("dd MMM yyyy").format(p.paymentDate)} • ${p.paymentMethod} • Paid Months: $months',
+                                            style: TextStyle(fontSize: 11, color: textSecondary),
+                                          ),
+                                          if (p.receiptNo.isNotEmpty)
+                                            Text(
+                                              'Receipt: ${p.receiptNo}',
+                                              style: TextStyle(fontSize: 10, color: textSecondary),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '₹${p.amount.toInt()}',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF16A34A),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),

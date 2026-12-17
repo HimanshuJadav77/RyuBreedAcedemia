@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
 import '../../../state/app_state.dart';
@@ -9,16 +10,14 @@ import '../../../core/ui/empty_view.dart';
 import '../../../core/ui/loading_view.dart';
 import '../../../core/ui/error_view.dart';
 import '../../../core/ui/gradient_button.dart';
-import '../../../services/pdf_service.dart';
+import '../../../core/ui/app_pickers.dart';
 import 'payment_collection_sheet.dart';
 import '../../../core/fees/fee_accounting.dart';
-import '../../../core/subscription/subscription_provider.dart';
 import '../../../core/subscription/subscription_feature_guard.dart';
-import '../../../core/subscription/subscription_guard_modal.dart';
 import '../../../core/subscription/subscription_model.dart';
 
 /// Clean Material 3 Fees Management Screen.
-/// Inspired by Google Classroom simplicity: Outstanding dues list, payment ledger, and instant PDF receipts.
+/// Compact batch-filtered student list with payment history on dedicated action.
 class FeesScreen extends ConsumerStatefulWidget {
   const FeesScreen({super.key});
 
@@ -26,63 +25,14 @@ class FeesScreen extends ConsumerStatefulWidget {
   ConsumerState<FeesScreen> createState() => _FeesScreenState();
 }
 
-class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-  final TextEditingController _duesSearchController = TextEditingController();
-  final TextEditingController _historySearchController = TextEditingController();
-  bool _onlyWithDuesFilter = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-  }
+class _FeesScreenState extends ConsumerState<FeesScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  String _selectedBatchFilter = 'All';
 
   @override
   void dispose() {
-    _tabController.dispose();
-    _duesSearchController.dispose();
-    _historySearchController.dispose();
+    _searchController.dispose();
     super.dispose();
-  }
-
-  void _shareReceipt(FeePaymentModel payment, StudentModel? student) {
-    final sub = ref.read(subscriptionProvider);
-    if (!sub.canAccess(FeatureKey.pdfReceipts)) {
-      SubscriptionGuardModal.show(
-        context,
-        FeatureKey.pdfReceipts,
-        customMessage: 'Custom PDF receipt generation is not enabled on your current plan.',
-      );
-      return;
-    }
-    final appState = ref.read(appStateProvider);
-    final mockOrRealStudent = student ?? StudentModel(
-      id: payment.studentId,
-      studentId: payment.studentId,
-      name: payment.studentName,
-      batch: payment.batch,
-      rollNo: '-',
-      phone: '',
-      parentName: '',
-      parentPhone: '',
-      attendancePct: 100.0,
-      feeDue: 0.0,
-      feePaid: payment.amount,
-      status: 'Active',
-      admissionDate: payment.paymentDate,
-      attendanceToday: 'Present',
-      avatarUrl: '👨‍🎓',
-      recentRank: '-',
-    );
-
-    PdfService.instance.printOrShareReceipt(
-      instituteName: appState.instituteName.isNotEmpty ? appState.instituteName : 'RyuBreed Academia',
-      receiptNo: payment.receiptNo,
-      student: mockOrRealStudent,
-      amountPaidNow: payment.amount,
-      paymentMode: payment.paymentMethod,
-    );
   }
 
   void _openCollectPayment(BuildContext context, StudentModel s) {
@@ -91,6 +41,18 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
       ref,
       AppScreenKey.fees,
       () => PaymentCollectionSheet.show(context, preselectedStudent: s),
+    );
+  }
+
+  Future<void> _openPaymentHistory(BuildContext context) async {
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      constraints: const BoxConstraints(maxWidth: 640),
+      builder: (ctx) => _PaymentHistorySheet(
+        onClose: () {},
+      ),
     );
   }
 
@@ -123,107 +85,277 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
       body: Column(
         children: [
-          // Top Financial Overview Card
+          // Compact Financial Overview Card
           Container(
-                    color: surfaceColor,
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                    child: Column(
-                      children: [
-                        // Row 1: 3 Financial Metrics
-                        Row(
-                          children: [
-                            _buildOverviewMetric(
-                              label: 'Total Collected',
-                              amount: studentsAsync.maybeWhen(
-                                data: (students) => students.fold<double>(
-                                  0.0,
-                                  (sum, s) => sum + (summariesByStudentId[s.id]?.totalReceived ?? s.feePaid),
-                                ),
-                                orElse: () => 0.0,
-                              ),
-                              color: const Color(0xFF16A34A),
-                              isDark: isDark,
-                            ),
-                            const SizedBox(width: 8),
-                            _buildOverviewMetric(
-                              label: 'Outstanding Dues',
-                              amount: studentsAsync.maybeWhen(
-                                data: (students) => students.fold<double>(
-                                  0.0,
-                                  (sum, s) => sum + (summariesByStudentId[s.id]?.outstanding ?? s.feeDue),
-                                ),
-                                orElse: () => 0.0,
-                              ),
-                              color: AppColors.warning,
-                              isDark: isDark,
-                            ),
-                            const SizedBox(width: 8),
-                            _buildOverviewCount(
-                              label: 'Students Due',
-                              count: studentsAsync.maybeWhen(
-                                data: (students) => students
-                                    .where((s) => (summariesByStudentId[s.id]?.outstandingPaise ?? 0) > 0)
-                                    .length,
-                                orElse: () => 0,
-                              ),
-                              color: AppColors.accent,
-                              isDark: isDark,
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  Divider(height: 1, thickness: 1, color: borderColor),
-
-                  // Material 3 Tabs Bar
-                  Container(
-                    color: surfaceColor,
-                    child: TabBar(
-                      controller: _tabController,
-                      indicatorColor: AppColors.accent,
-                      labelColor: AppColors.accent,
-                      unselectedLabelColor: textSecondary,
-                      labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                      unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13),
-                      tabs: const [
-                        Tab(
-                          icon: Icon(Icons.pending_actions_outlined, size: 18),
-                          text: 'Outstanding Dues',
-                        ),
-                        Tab(
-                          icon: Icon(Icons.receipt_long_outlined, size: 18),
-                          text: 'Payment History',
-                        ),
-                      ],
-                    ),
-                  ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabController,
+            color: surfaceColor,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            child: Row(
               children: [
-                // Tab 1: Outstanding Dues List
-                _buildDuesTab(
-                  studentsAsync: studentsAsync,
-                  surfaceColor: surfaceColor,
-                  borderColor: borderColor,
-                  textPrimary: textPrimary,
-                  textSecondary: textSecondary,
+                _buildCompactMetric(
+                  label: 'Total Collected',
+                  amount: studentsAsync.maybeWhen(
+                    data: (students) => students.fold<double>(
+                      0.0,
+                      (sum, s) => sum + (summariesByStudentId[s.id]?.totalReceived ?? s.feePaid),
+                    ),
+                    orElse: () => 0.0,
+                  ),
+                  color: const Color(0xFF16A34A),
                   isDark: isDark,
                 ),
-
-                // Tab 2: Payment History Ledger
-                _buildHistoryTab(
-                  paymentsAsync: paymentsAsync,
-                  studentsAsync: studentsAsync,
-                  surfaceColor: surfaceColor,
-                  borderColor: borderColor,
-                  textPrimary: textPrimary,
-                  textSecondary: textSecondary,
+                const SizedBox(width: 6),
+                _buildCompactMetric(
+                  label: 'Outstanding',
+                  amount: studentsAsync.maybeWhen(
+                    data: (students) => students.fold<double>(
+                      0.0,
+                      (sum, s) => sum + (summariesByStudentId[s.id]?.outstanding ?? s.feeDue),
+                    ),
+                    orElse: () => 0.0,
+                  ),
+                  color: AppColors.warning,
                   isDark: isDark,
+                ),
+                const SizedBox(width: 6),
+                _buildCompactMetric(
+                  label: 'Students Due',
+                  amount: studentsAsync.maybeWhen(
+                    data: (students) => students
+                        .where((s) => (summariesByStudentId[s.id]?.outstandingPaise ?? 0) > 0)
+                        .length.toDouble(),
+                    orElse: () => 0.0,
+                  ),
+                  color: AppColors.accent,
+                  isDark: isDark,
+                  isCount: true,
                 ),
               ],
+            ),
+          ),
+
+          Divider(height: 1, thickness: 1, color: borderColor),
+
+          // Batch Filter + Search Bar
+          Container(
+            color: surfaceColor,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            child: Row(
+              children: [
+                // Batch Filter Dropdown
+                Expanded(
+                  flex: 2,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _selectedBatchFilter,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: 'Batch',
+                      hintText: 'All Batches',
+                      prefixIcon: const Icon(Icons.filter_list_outlined, size: 18),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      isDense: true,
+                    ),
+                    items: [
+                      const DropdownMenuItem(value: 'All', child: Text('All Batches')),
+                      ..._getBatchNames(studentsAsync).map((b) => DropdownMenuItem(
+                        value: b,
+                        child: Text(b),
+                      )),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) setState(() => _selectedBatchFilter = val);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                // Search Field
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      hintText: 'Search name, roll, batch...',
+                      hintStyle: TextStyle(fontSize: 13, color: textSecondary),
+                      prefixIcon: const Icon(Icons.search, size: 18, color: AppColors.accent),
+                      suffixIcon: _searchController.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear, size: 16),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() {});
+                              },
+                            )
+                          : null,
+                      filled: true,
+                      fillColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(color: borderColor),
+                      ),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                // Payment History Button
+                IconButton(
+                  icon: const Icon(Icons.receipt_long_outlined, size: 20, color: AppColors.accent),
+                  tooltip: 'Payment History',
+                  onPressed: () => _openPaymentHistory(context),
+                ),
+              ],
+            ),
+          ),
+
+          // Students Dues List
+          Expanded(
+            child: studentsAsync.when(
+              loading: () => const LoadingView(message: 'Loading fee records...'),
+              error: (err, _) => ErrorView(
+                message: 'Failed to load fee dues: $err',
+                onRetry: () => ref.refresh(studentsProvider),
+              ),
+              data: (students) {
+                final structures = ref.watch(feeStructuresProvider).valueOrNull ?? const <FeeStructureModel>[];
+                final payments = ref.watch(feePaymentsProvider).valueOrNull ?? const <FeePaymentModel>[];
+                final query = _searchController.text.trim().toLowerCase();
+                final filtered = students.where((s) {
+                  final matchesBatch = _selectedBatchFilter == 'All' || s.batch == _selectedBatchFilter;
+                  if (!matchesBatch) return false;
+                  if (query.isEmpty) return true;
+                  return s.name.toLowerCase().contains(query) ||
+                      s.rollNo.toLowerCase().contains(query) ||
+                      s.batch.toLowerCase().contains(query);
+                }).toList();
+
+                return filtered.isEmpty
+                    ? Center(
+                        child: EmptyView(
+                          icon: Icons.check_circle_outline,
+                          title: 'No Matching Students',
+                          subtitle: 'All students in this filter have cleared their fee balances.',
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          10,
+                          16,
+                          24 + MediaQuery.paddingOf(context).bottom,
+                        ),
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 6),
+                        itemBuilder: (context, index) {
+                          final s = filtered[index];
+                          final summary = FeeAccounting.calculate(
+                            student: s,
+                            feeStructure: FeeAccounting.resolveFeeStructure(s, structures),
+                            payments: payments,
+                          );
+                          final badgeColor = _statusColor(summary.status, isDark);
+                          final badgeText = _statusLabel(summary.status);
+                          final initials = s.name.isNotEmpty
+                              ? s.name.trim().split(' ').map((p) => p.isNotEmpty ? p[0] : '').take(2).join().toUpperCase()
+                              : 'S';
+
+                          return Card(
+                            color: surfaceColor,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              side: BorderSide(color: borderColor),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 18,
+                                    backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF),
+                                    child: Text(
+                                      initials,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.accent,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          s.name,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: textPrimary,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        const SizedBox(height: 1),
+                                        Text(
+                                          'Roll #${s.rollNo} • ${s.batch}',
+                                          style: TextStyle(fontSize: 10, color: textSecondary),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Row(
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                              decoration: BoxDecoration(
+                                                color: badgeColor.withValues(alpha: 0.12),
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
+                                              child: Text(
+                                                badgeText,
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: badgeColor,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              'Paid: ₹${summary.totalReceived.toInt()}',
+                                              style: TextStyle(fontSize: 10, color: textSecondary),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            if (summary.outstanding > 0)
+                                              Text(
+                                                'Due: ₹${summary.outstanding.toInt()}',
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: AppColors.warning,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () => _openCollectPayment(context, s),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                      minimumSize: const Size(0, 32),
+                                    ),
+                                    child: const Text('Collect', style: TextStyle(fontSize: 12)),
+                                  ),
+                                ],
+                              ),
+                            )
+                          );
+                        },
+                      );
+              },
             ),
           ),
         ],
@@ -242,453 +374,47 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
     );
   }
 
-  Widget _buildDuesTab({
-    required AsyncValue<List<StudentModel>> studentsAsync,
-    required Color surfaceColor,
-    required Color borderColor,
-    required Color textPrimary,
-    required Color textSecondary,
-    required bool isDark,
-  }) {
-    return studentsAsync.when(
-      loading: () => const LoadingView(message: 'Loading student fee records...'),
-      error: (err, _) => ErrorView(
-        message: 'Failed to load fee dues: $err',
-        onRetry: () => ref.refresh(studentsProvider),
-      ),
-      data: (students) {
-        final structures = ref.watch(feeStructuresProvider).valueOrNull ?? const <FeeStructureModel>[];
-        final payments = ref.watch(feePaymentsProvider).valueOrNull ?? const <FeePaymentModel>[];
-        final query = _duesSearchController.text.trim().toLowerCase();
-        final filtered = students.where((s) {
-          final summary = FeeAccounting.calculate(
-            student: s,
-            feeStructure: FeeAccounting.resolveFeeStructure(s, structures),
-            payments: payments,
-          );
-          if (_onlyWithDuesFilter && summary.outstandingPaise <= 0) return false;
-          if (query.isEmpty) return true;
-          return s.name.toLowerCase().contains(query) ||
-              s.rollNo.toLowerCase().contains(query) ||
-              s.batch.toLowerCase().contains(query);
-        }).toList();
-
-        return Column(
-          children: [
-            // Search Bar & Filter Strip
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _duesSearchController,
-                      onChanged: (_) => setState(() {}),
-                      decoration: InputDecoration(
-                        hintText: 'Search student, roll, batch...',
-                        hintStyle: TextStyle(fontSize: 13, color: textSecondary),
-                        prefixIcon: const Icon(Icons.search, size: 20, color: AppColors.accent),
-                        suffixIcon: _duesSearchController.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.clear, size: 18),
-                                onPressed: () {
-                                  _duesSearchController.clear();
-                                  setState(() {});
-                                },
-                              )
-                            : null,
-                        filled: true,
-                        fillColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide(color: borderColor),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilterChip(
-                    selected: _onlyWithDuesFilter,
-                    label: const Text('Dues Only'),
-                    labelStyle: TextStyle(
-                      fontSize: 11,
-                      fontWeight: _onlyWithDuesFilter ? FontWeight.w700 : FontWeight.w500,
-                      color: _onlyWithDuesFilter ? AppColors.accent : textSecondary,
-                    ),
-                    selectedColor: AppColors.accent.withValues(alpha: 0.15),
-                    checkmarkColor: AppColors.accent,
-                    onSelected: (val) {
-                      setState(() => _onlyWithDuesFilter = val);
-                    },
-                  ),
-                ],
-              ),
-            ),
-
-            // Students Dues List
-            Expanded(
-              child: filtered.isEmpty
-                  ? Center(
-                      child: EmptyView(
-                        icon: Icons.check_circle_outline,
-                        title: _onlyWithDuesFilter ? 'No Outstanding Dues' : 'No Matching Students',
-                        subtitle: _onlyWithDuesFilter
-                            ? 'All students in this filter have cleared their fee balances.'
-                            : 'No students found matching "$query".',
-                        actionLabel: _onlyWithDuesFilter ? 'View All Students' : null,
-                        onAction: _onlyWithDuesFilter
-                            ? () => setState(() => _onlyWithDuesFilter = false)
-                            : null,
-                      ),
-                    )
-                  : ListView.separated(
-                      padding: EdgeInsets.fromLTRB(
-                        16,
-                        8,
-                        16,
-                        24 + MediaQuery.paddingOf(context).bottom,
-                      ),
-                      itemCount: filtered.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final s = filtered[index];
-                        final summary = FeeAccounting.calculate(
-                          student: s,
-                          feeStructure: FeeAccounting.resolveFeeStructure(s, structures),
-                          payments: payments,
-                        );
-                        final badgeColor = switch (summary.status) {
-                          FeeAccountStatus.paidInFull => const Color(0xFF16A34A),
-                          FeeAccountStatus.advancePaid => const Color(0xFF0D9488),
-                          FeeAccountStatus.partiallyPaid => AppColors.warning,
-                          FeeAccountStatus.unpaid => AppColors.error,
-                          FeeAccountStatus.unconfigured => textSecondary,
-                        };
-                        final badgeText = switch (summary.status) {
-                          FeeAccountStatus.paidInFull => 'Paid in Full',
-                          FeeAccountStatus.advancePaid =>
-                            'Advance: ₹${summary.advanceCredit.toInt()} (${summary.advancePaidMonths}m)',
-                          FeeAccountStatus.partiallyPaid =>
-                            'Due: ₹${summary.outstanding.toInt()} (${summary.fullyPaidMonths}/${summary.totalPayableMonths}m)',
-                          FeeAccountStatus.unpaid => 'Unpaid: ₹${summary.outstanding.toInt()}',
-                          FeeAccountStatus.unconfigured => 'No Fee Set',
-                        };
-                        final initials = s.name.isNotEmpty
-                            ? s.name.trim().split(' ').map((p) => p.isNotEmpty ? p[0] : '').take(2).join().toUpperCase()
-                            : 'S';
-
-                        return Card(
-                          color: surfaceColor,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            side: BorderSide(color: borderColor),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Row(
-                              children: [
-                                CircleAvatar(
-                                  radius: 20,
-                                  backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF),
-                                  child: Text(
-                                    initials,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.accent,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        s.name,
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: textPrimary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        'Roll #${s.rollNo} • ${s.batch}',
-                                        style: TextStyle(fontSize: 11, color: textSecondary),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Row(
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: badgeColor.withValues(alpha: 0.12),
-                                              borderRadius: BorderRadius.circular(4),
-                                            ),
-                                            child: Text(
-                                              badgeText,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w700,
-                                                color: badgeColor,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            'Paid: ₹${summary.totalReceived.toInt()}',
-                                            style: TextStyle(fontSize: 11, color: textSecondary),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                OutlinedButton(
-                                  onPressed: () => _openCollectPayment(context, s),
-                                  style: OutlinedButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                  ),
-                                  child: const Text('Collect'),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        );
-      },
-    );
+  List<String> _getBatchNames(AsyncValue<List<StudentModel>> studentsAsync) {
+    return (studentsAsync.valueOrNull ?? [])
+        .map((s) => s.batch)
+        .where((b) => b.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
   }
 
-  Widget _buildHistoryTab({
-    required AsyncValue<List<FeePaymentModel>> paymentsAsync,
-    required AsyncValue<List<StudentModel>> studentsAsync,
-    required Color surfaceColor,
-    required Color borderColor,
-    required Color textPrimary,
-    required Color textSecondary,
-    required bool isDark,
-  }) {
-    return paymentsAsync.when(
-      loading: () => const LoadingView(message: 'Loading transaction ledger...'),
-      error: (err, _) => ErrorView(
-        message: 'Failed to load payments: $err',
-        onRetry: () => ref.refresh(feePaymentsProvider),
-      ),
-      data: (payments) {
-        final query = _historySearchController.text.trim().toLowerCase();
-        final filtered = payments.where((p) {
-          if (query.isEmpty) return true;
-          return p.studentName.toLowerCase().contains(query) ||
-              p.receiptNo.toLowerCase().contains(query) ||
-              p.batch.toLowerCase().contains(query) ||
-              p.paymentMethod.toLowerCase().contains(query);
-        }).toList();
-
-        final allStudents = studentsAsync.value ?? [];
-
-        return Column(
-          children: [
-            // Search Bar
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-              child: TextField(
-                controller: _historySearchController,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  hintText: 'Search receipt #, student, method...',
-                  hintStyle: TextStyle(fontSize: 13, color: textSecondary),
-                  prefixIcon: const Icon(Icons.search, size: 20, color: AppColors.accent),
-                  suffixIcon: _historySearchController.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear, size: 18),
-                          onPressed: () {
-                            _historySearchController.clear();
-                            setState(() {});
-                          },
-                        )
-                      : null,
-                  filled: true,
-                  fillColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide(color: borderColor),
-                  ),
-                ),
-              ),
-            ),
-
-            // Payments List
-            Expanded(
-              child: filtered.isEmpty
-                  ? Center(
-                      child: EmptyView(
-                        icon: Icons.receipt_long_outlined,
-                        title: payments.isEmpty ? 'No Payments Recorded' : 'No Matching Payments',
-                        subtitle: payments.isEmpty
-                            ? 'Collect fees from students to populate the payment ledger.'
-                            : 'No payment record matching "$query".',
-                      ),
-                    )
-                  : ListView.separated(
-                      padding: EdgeInsets.fromLTRB(
-                        16,
-                        8,
-                        16,
-                        24 + MediaQuery.paddingOf(context).bottom,
-                      ),
-                      itemCount: filtered.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final p = filtered[index];
-                        final dateStr = DateFormat('dd MMM yyyy').format(p.paymentDate);
-
-                        StudentModel? matchedStudent;
-                        try {
-                          matchedStudent = allStudents.firstWhere((s) => s.id == p.studentId);
-                        } catch (_) {}
-
-                        return Card(
-                          color: surfaceColor,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            side: BorderSide(color: borderColor),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 40,
-                                  height: 40,
-                                  decoration: BoxDecoration(
-                                    color: isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: const Icon(
-                                    Icons.receipt_outlined,
-                                    color: AppColors.accent,
-                                    size: 20,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        p.studentName,
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: textPrimary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        '${p.receiptNo} • ${p.batch}',
-                                        style: TextStyle(fontSize: 11, color: textSecondary),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Row(
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                            decoration: BoxDecoration(
-                                              color: AppColors.accent.withValues(alpha: 0.1),
-                                              borderRadius: BorderRadius.circular(4),
-                                            ),
-                                            child: Text(
-                                              p.paymentMethod,
-                                              style: const TextStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w700,
-                                                color: AppColors.accent,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            dateStr,
-                                            style: TextStyle(fontSize: 11, color: textSecondary),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Text(
-                                      '₹${p.amount.toInt()}',
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFF16A34A),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.share_outlined, size: 18),
-                                      tooltip: 'Share Receipt',
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                      onPressed: () => _shareReceipt(p, matchedStudent),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildOverviewMetric({
+  Widget _buildCompactMetric({
     required String label,
     required double amount,
     required Color color,
     required bool isDark,
+    bool isCount = false,
   }) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: isDark ? 0.2 : 0.1),
+          color: color.withValues(alpha: isDark ? 0.18 : 0.08),
           borderRadius: BorderRadius.circular(8),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '₹${amount.toInt()}',
+              isCount ? amount.toInt().toString() : '₹${amount.toInt()}',
               style: TextStyle(
-                fontSize: 15,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
                 color: color,
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 1),
             Text(
               label,
               style: TextStyle(
-                fontSize: 10,
+                fontSize: 9,
                 fontWeight: FontWeight.w600,
                 color: color,
               ),
@@ -699,42 +425,476 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
     );
   }
 
-  Widget _buildOverviewCount({
-    required String label,
-    required int count,
-    required Color color,
-    required bool isDark,
-  }) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: isDark ? 0.2 : 0.1),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '$count',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: color,
+  static Color _statusColor(FeeAccountStatus status, bool isDark) {
+    switch (status) {
+      case FeeAccountStatus.paidInFull:
+        return const Color(0xFF16A34A);
+      case FeeAccountStatus.advancePaid:
+        return const Color(0xFF0D9488);
+      case FeeAccountStatus.partiallyPaid:
+        return AppColors.warning;
+      case FeeAccountStatus.unpaid:
+        return AppColors.error;
+      case FeeAccountStatus.unconfigured:
+        return isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    }
+  }
+
+  static String _statusLabel(FeeAccountStatus status) {
+    switch (status) {
+      case FeeAccountStatus.paidInFull:
+        return 'Paid';
+      case FeeAccountStatus.advancePaid:
+        return 'Advance';
+      case FeeAccountStatus.partiallyPaid:
+        return 'Partial';
+      case FeeAccountStatus.unpaid:
+        return 'Unpaid';
+      case FeeAccountStatus.unconfigured:
+        return 'No Fee';
+    }
+  }
+}
+
+/// Payment History Modal Bottom Sheet
+class _PaymentHistorySheet extends ConsumerStatefulWidget {
+  final VoidCallback onClose;
+
+  const _PaymentHistorySheet({required this.onClose});
+
+  @override
+  ConsumerState<_PaymentHistorySheet> createState() => _PaymentHistorySheetState();
+}
+
+class _PaymentHistorySheetState extends ConsumerState<_PaymentHistorySheet> {
+  final TextEditingController _searchController = TextEditingController();
+  String _selectedFilter = 'All'; // All, This Month, Last Month, Custom
+  DateTime? _customStart;
+  DateTime? _customEnd;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceColor = isDark ? AppColors.darkSurface : Colors.white;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+
+    final paymentsAsync = ref.watch(feePaymentsProvider);
+    final studentsAsync = ref.watch(studentsProvider);
+    final allStudents = studentsAsync.value ?? [];
+
+    return Container(
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: EdgeInsets.only(
+        top: 16,
+        left: 20,
+        right: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Drag handle
+          Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                color: color,
+          ),
+          const SizedBox(height: 16),
+
+          // Header
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Payment History',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: textPrimary,
+                ),
               ),
+              IconButton(
+                icon: const Icon(Icons.close, size: 20),
+                onPressed: () {
+                  Navigator.pop(context);
+                  widget.onClose();
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Search + Filter Chips
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _searchController,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: 'Search receipt, student, method...',
+                  hintStyle: TextStyle(fontSize: 13, color: textSecondary),
+                  prefixIcon: const Icon(Icons.search, size: 18, color: AppColors.accent),
+                  suffixIcon: _searchController.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear, size: 16),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() {});
+                          },
+                        )
+                      : null,
+                  filled: true,
+                  fillColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: borderColor),
+                  ),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _buildFilterChip('All', 'All', isDark, textPrimary, textSecondary),
+                    const SizedBox(width: 6),
+                    _buildFilterChip('This Month', 'This Month', isDark, textPrimary, textSecondary),
+                    const SizedBox(width: 6),
+                    _buildFilterChip('Last Month', 'Last Month', isDark, textPrimary, textSecondary),
+                    const SizedBox(width: 6),
+                    _buildFilterChip('Custom Range', 'Custom', isDark, textPrimary, textSecondary),
+                  ],
+                ),
+              ),
+              if (_selectedFilter == 'Custom') ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.calendar_today, size: 16),
+                        label: Text(
+                          _customStart != null
+                              ? DateFormat('dd MMM yyyy').format(_customStart!)
+                              : 'Start Date',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        onPressed: () async {
+                          final picked = await AppPickers.showAppDatePicker(
+                            context: context,
+                            initialDate: _customStart ?? DateTime.now(),
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime.now(),
+                          );
+                          if (picked != null) setState(() => _customStart = picked);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.calendar_today, size: 16),
+                        label: Text(
+                          _customEnd != null
+                              ? DateFormat('dd MMM yyyy').format(_customEnd!)
+                              : 'End Date',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        onPressed: () async {
+                          final picked = await AppPickers.showAppDatePicker(
+                            context: context,
+                            initialDate: _customEnd ?? DateTime.now(),
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime.now(),
+                          );
+                          if (picked != null) setState(() => _customEnd = picked);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Payments List
+          Flexible(
+            child: paymentsAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (err, _) => Center(child: Text('Error: $err')),
+              data: (payments) {
+                final query = _searchController.text.trim().toLowerCase();
+                final now = DateTime.now();
+                final thisMonthStart = DateTime(now.year, now.month, 1);
+                final lastMonthStart = DateTime(now.year, now.month - 1, 1);
+                final lastMonthEnd = DateTime(now.year, now.month, 0, 23, 59, 59);
+
+                final filtered = payments.where((p) {
+                  // Search filter
+                  if (query.isNotEmpty) {
+                    final student = allStudents.firstWhere(
+                      (s) => s.id == p.studentId,
+                      orElse: () => StudentModel(
+                        id: '',
+                        studentId: '',
+                        name: '',
+                        batch: '',
+                        rollNo: '',
+                        phone: '',
+                        parentName: '',
+                        parentPhone: '',
+                        attendancePct: 0,
+                        feeDue: 0,
+                        feePaid: 0,
+                        status: 'Active',
+                        admissionDate: DateTime.now(),
+                        attendanceToday: 'Present',
+                        avatarUrl: '',
+                        recentRank: '-',
+                      ),
+                    );
+                    if (!(p.studentName.toLowerCase().contains(query) ||
+                        p.receiptNo.toLowerCase().contains(query) ||
+                        p.batch.toLowerCase().contains(query) ||
+                        p.paymentMethod.toLowerCase().contains(query) ||
+                        student.name.toLowerCase().contains(query))) {
+                      return false;
+                    }
+                  }
+
+                  // Date filter
+                  final pDate = p.paymentDate;
+                  switch (_selectedFilter) {
+                    case 'This Month':
+                      return pDate.isAfter(thisMonthStart);
+                    case 'Last Month':
+                      return pDate.isAfter(lastMonthStart) && pDate.isBefore(lastMonthEnd);
+                    case 'Custom':
+                      if (_customStart != null && pDate.isBefore(_customStart!)) return false;
+                      if (_customEnd != null && pDate.isAfter(_customEnd!.add(const Duration(days: 1)))) return false;
+                      return true;
+                    default:
+                      return true;
+                  }
+                }).toList()
+                  ..sort((a, b) => b.paymentDate.compareTo(a.paymentDate));
+
+                return filtered.isEmpty
+                    ? Center(
+                        child: EmptyView(
+                          icon: Icons.receipt_long_outlined,
+                          title: payments.isEmpty ? 'No Payments Recorded' : 'No Matching Payments',
+                          subtitle: payments.isEmpty
+                              ? 'Collect fees to populate the payment ledger.'
+                              : 'No payment records match your filters.',
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: EdgeInsets.fromLTRB(
+                          0,
+                          0,
+                          0,
+                          24 + MediaQuery.paddingOf(context).bottom,
+                        ),
+                        shrinkWrap: true,
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 6),
+                        itemBuilder: (context, index) {
+                          final p = filtered[index];
+                          final dateStr = DateFormat('dd MMM yyyy').format(p.paymentDate);
+
+                          StudentModel? matchedStudent;
+                          try {
+                            matchedStudent = allStudents.firstWhere((s) => s.id == p.studentId);
+                          } catch (_) {}
+
+                          return Card(
+                            color: surfaceColor,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              side: BorderSide(color: borderColor),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: BoxDecoration(
+                                      color: isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Icon(
+                                      Icons.receipt_outlined,
+                                      color: AppColors.accent,
+                                      size: 18,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          p.studentName,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 1),
+                                        Text(
+                                          '${p.receiptNo} • ${p.batch}',
+                                          style: TextStyle(fontSize: 10, color: textSecondary),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Row(
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.accent.withValues(alpha: 0.1),
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
+                                              child: Text(
+                                                p.paymentMethod,
+                                                style: const TextStyle(
+                                                  fontSize: 9,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: AppColors.accent,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              dateStr,
+                                              style: TextStyle(fontSize: 10, color: textSecondary),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              'Month(s): ${FeePaymentMonths.extractMonths(p).map(FeePaymentMonths.formatMonthLabel).join(', ')}',
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w500,
+                                                color: Color(0xFF0D9488),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        '₹${p.amount.toInt()}',
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF16A34A),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.chat_outlined,
+                                          size: 18,
+                                          color: Color(0xFF16A34A),
+                                        ),
+                                        tooltip: 'Share to Parent WhatsApp',
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                        onPressed: () => _shareToParentWhatsApp(p, matchedStudent),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            )
+                          );
+                        },
+                      );
+              },
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
+  }
+
+  Widget _buildFilterChip(String label, String value, bool isDark, Color textPrimary, Color textSecondary) {
+    final isSelected = _selectedFilter == value;
+    return FilterChip(
+      selected: isSelected,
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+          color: isSelected ? AppColors.accent : textSecondary,
+        ),
+      ),
+      selectedColor: AppColors.accent.withValues(alpha: 0.14),
+      checkmarkColor: AppColors.accent,
+      onSelected: (checked) {
+        if (checked) setState(() => _selectedFilter = value);
+      },
+    );
+  }
+
+  void _shareToParentWhatsApp(FeePaymentModel payment, StudentModel? student) {
+    final appState = ref.read(appStateProvider);
+    final rawPhone = (student != null && student.parentPhone.trim().isNotEmpty)
+        ? student.parentPhone
+        : (student?.phone ?? '');
+    final cleaned = rawPhone.replaceAll(RegExp(r'\D'), '');
+    if (cleaned.length < 10) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No valid parent mobile number found.')),
+      );
+      return;
+    }
+    final waDigits = cleaned.length == 10 ? '91$cleaned' : cleaned;
+    final parentName = (student != null && student.parentName.trim().isNotEmpty)
+        ? student.parentName.trim()
+        : 'Parent';
+    final months = FeePaymentMonths.extractMonths(payment)
+        .map(FeePaymentMonths.formatMonthLabel)
+        .join(', ');
+    final institute = appState.instituteName.isNotEmpty ? appState.instituteName : 'RyuBreed Academia';
+    final msg =
+        'Dear $parentName,\n'
+        'Fee payment of ₹${payment.amount.toInt()} has been received for ${payment.studentName} (${payment.batch}).\n'
+        'Paid Month(s): $months\n'
+        'Mode: ${payment.paymentMethod}\n'
+        'Receipt: ${payment.receiptNo}\n'
+        'Date: ${DateFormat('dd MMM yyyy').format(payment.paymentDate)}\n\n'
+        'Thank you!\n$institute';
+    final uri = Uri.parse('https://wa.me/$waDigits?text=${Uri.encodeComponent(msg)}');
+    launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 }

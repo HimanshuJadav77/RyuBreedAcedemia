@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/app_providers.dart';
 import '../../../providers/app_state_provider.dart';
@@ -73,7 +74,19 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
     _selectedBatch = s != null && s.batch.isNotEmpty
         ? s.batch
         : (widget.initialBatch?.isNotEmpty == true ? widget.initialBatch : null);
-    _status = s?.status ?? 'Active';
+    _status = _normalizeStudentStatus(s?.status);
+    // Defensive: ensure _status matches exactly one dropdown item value
+    if (_status != 'Active' && _status != 'Inactive') {
+      _status = 'Active';
+    }
+  }
+
+  static String _normalizeStudentStatus(String? raw) {
+    final normalized = (raw ?? '').trim().toLowerCase();
+    if (normalized.isEmpty || normalized == 'active') {
+      return 'Active';
+    }
+    return 'Inactive';
   }
 
   @override
@@ -453,9 +466,15 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
               TextFormField(
                 controller: _phoneController,
                 keyboardType: TextInputType.phone,
+                maxLength: 10,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(10),
+                ],
                 decoration: InputDecoration(
                   labelText: 'Student Phone',
                   hintText: 'e.g. 9876543210',
+                  counterText: '',
                   prefixIcon: const Icon(Icons.phone_outlined, size: 20),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),
@@ -489,9 +508,15 @@ class _StudentFormSheetState extends ConsumerState<StudentFormSheet> {
               TextFormField(
                 controller: _parentPhoneController,
                 keyboardType: TextInputType.phone,
+                maxLength: 10,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(10),
+                ],
                 decoration: InputDecoration(
                   labelText: 'Parent Phone (for WhatsApp)',
                   hintText: 'e.g. 9876543211',
+                  counterText: '',
                   prefixIcon: const Icon(Icons.phone_android_outlined, size: 20),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),

@@ -964,7 +964,7 @@ class AppState extends ChangeNotifier {
           'submitted': hw.submitted,
           'total': hw.total,
           'isCompleted': hw.isCompleted ? 1 : 0,
-          'attachments': hw.attachments.join(','),
+          'attachments': jsonEncode(hw.attachments),
           'syncStatus': 0,
           'lastModified': DateTime.now().millisecondsSinceEpoch,
         })

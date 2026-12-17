@@ -273,6 +273,62 @@ class SubscriptionService {
         base.validUntil != null &&
         nowUtc.isBefore(base.validUntil!.toUtc());
 
+    // Apply global (system_config/features) and per-institute (restrictedFeatures)
+    // overrides even when falling back directly to Firestore.
+    Map<String, dynamic> globalFeatures = const {};
+    try {
+      final featSnap = await fs.doc('system_config/features').get();
+      final rawFeats = featSnap.data()?['features'];
+      if (rawFeats is Map) {
+        globalFeatures = Map<String, dynamic>.from(rawFeats);
+      }
+    } catch (_) {}
+
+    final rawInstRest = instData?['restrictedFeatures'];
+    final instRestrictions = rawInstRest is Map
+        ? Map<String, dynamic>.from(rawInstRest)
+        : const <String, dynamic>{};
+
+    final resolvedScreens = <AppScreenKey, AccessMode>{
+      ...(serverValid && matchedPlan != null
+          ? matchedPlan.screenPermissions
+          : const <AppScreenKey, AccessMode>{}),
+    };
+    final resolvedEntitlements = <String, EffectiveFeatureEntitlement>{};
+
+    for (final screen in AppScreenKey.values) {
+      final gEntry = globalFeatures[screen.name];
+      final globallyEnabled =
+          !(gEntry is Map && gEntry['enabled'] == false);
+      final rEntry = instRestrictions[screen.name];
+      final instituteRestricted = rEntry == false ||
+          (rEntry is Map &&
+              (rEntry['allowed'] == false || rEntry['restricted'] == true));
+
+      final planAccess = resolvedScreens[screen] ?? AccessMode.full;
+      final effective = (!globallyEnabled || instituteRestricted)
+          ? AccessMode.locked
+          : planAccess;
+
+      if (!globallyEnabled || instituteRestricted) {
+        resolvedScreens[screen] = AccessMode.locked;
+      }
+
+      resolvedEntitlements[screen.name] = EffectiveFeatureEntitlement(
+        featureId: screen.name,
+        planAllowed: planAccess,
+        globallyEnabled: globallyEnabled,
+        instituteRestricted: instituteRestricted,
+        effectiveAccess: effective,
+        allowedActions: effective == AccessMode.full
+            ? const ['view', 'create', 'edit', 'delete']
+            : (effective == AccessMode.readOnly ? const ['view'] : const []),
+        restrictionReason: !globallyEnabled
+            ? 'globally_disabled'
+            : (instituteRestricted ? 'restricted_by_admin' : null),
+      );
+    }
+
     return SubscriptionModel(
       instituteId: instituteId,
       licenseKey: base.licenseKey,
@@ -301,12 +357,11 @@ class SubscriptionService {
       quotas: serverValid && matchedPlan != null
           ? matchedPlan.quotas
           : (serverValid ? null : const PlanQuotas.zero()),
-      screenPermissions: serverValid && matchedPlan != null
-          ? matchedPlan.screenPermissions
-          : const {},
+      screenPermissions: resolvedScreens,
       featurePermissions: serverValid && matchedPlan != null
           ? matchedPlan.featurePermissions
           : const {},
+      effectiveEntitlements: resolvedEntitlements,
       features: matchedPlan?.features ?? const [],
     );
   }

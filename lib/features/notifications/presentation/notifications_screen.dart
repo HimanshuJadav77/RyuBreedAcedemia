@@ -1,16 +1,38 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../../core/config/app_config_model.dart';
 import '../../../core/config/app_config_provider.dart';
 import '../../../core/ui/empty_view.dart';
 import '../../../providers/app_state_provider.dart';
+import '../../../providers/notifications_provider.dart';
 import '../../../theme/app_theme.dart';
 import '../../../routes/app_routes.dart';
 
+class _NotificationDisplayItem {
+  final String id;
+  final String title;
+  final String message;
+  final String priority;
+  final String type;
+  final DateTime timestamp;
+  final bool isRead;
+  final bool isAnnouncement;
+
+  const _NotificationDisplayItem({
+    required this.id,
+    required this.title,
+    required this.message,
+    required this.priority,
+    required this.type,
+    required this.timestamp,
+    required this.isRead,
+    required this.isAnnouncement,
+  });
+}
+
 /// Clean Material 3 Notifications Screen.
-/// Displays app announcements from AppConfig/Worker with title, message,
-/// timestamp, priority/type badge, and a clean empty state.
+/// Displays both app announcements from AppConfig/Worker and local/Firestore/FCM
+/// notifications with read/clear actions persisted locally.
 class NotificationsScreen extends ConsumerWidget {
   const NotificationsScreen({super.key});
 
@@ -23,16 +45,93 @@ class NotificationsScreen extends ConsumerWidget {
     final appState = ref.watch(appStateProvider);
     final instituteId = appState.instituteId.isNotEmpty ? appState.instituteId : null;
     final runtimeCfg = ref.watch(appConfigProvider);
-    // Show all active announcements for this institute in the Notification Center
-    // (even if dismissed from the home top banner).
-    final visibleAnnouncements = runtimeCfg.announcements
-        .where((a) => a.isActiveForInstitute(instituteId))
-        .toList();
+    final localNotificationsAsync = ref.watch(notificationsProvider);
+    final localNotifications = localNotificationsAsync.valueOrNull ?? const [];
 
-    void refreshAction() => ref.read(appConfigProvider.notifier).refresh(
-          instituteId: instituteId,
-          forceRefresh: true,
-        );
+    final visibleAnnouncements = runtimeCfg.visibleAnnouncements(instituteId);
+    final items = <_NotificationDisplayItem>[
+      ...visibleAnnouncements.map(
+        (a) => _NotificationDisplayItem(
+          id: a.id,
+          title: a.title,
+          message: a.message,
+          priority: a.priority,
+          type: _typeToString(a.type),
+          timestamp: a.startsAt ?? a.endsAt ?? DateTime.now(),
+          isRead: runtimeCfg.readAnnouncementIds.contains(a.id),
+          isAnnouncement: true,
+        ),
+      ),
+      ...localNotifications.map(
+        (n) => _NotificationDisplayItem(
+          id: n.id,
+          title: n.title,
+          message: n.message,
+          priority: n.type == 'absence_alert' || n.type == 'fee_reminder' ? 'high' : 'normal',
+          type: _typeToString(n.type),
+          timestamp: n.createdAt,
+          isRead: n.isRead,
+          isAnnouncement: false,
+        ),
+      ),
+    ]..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+
+    final hasUnread = items.any((item) => !item.isRead);
+
+    Future<void> refreshAction() async {
+      await ref.read(appConfigProvider.notifier).refresh(
+            instituteId: instituteId,
+            forceRefresh: true,
+          );
+      await ref.read(notificationsProvider.notifier).refresh();
+    }
+
+    Future<void> clearAllAction() async {
+      if (visibleAnnouncements.isNotEmpty) {
+        await ref.read(appConfigProvider.notifier).clearAllAnnouncements(
+              instituteId,
+              visibleAnnouncements.map((a) => a.id),
+            );
+      }
+      if (localNotifications.isNotEmpty) {
+        await ref.read(notificationsProvider.notifier).clearAllNotifications(
+              localNotifications.map((n) => n.id),
+              instituteId: instituteId,
+            );
+      }
+    }
+
+    Future<void> markAllReadAction() async {
+      final unreadAnnIds = visibleAnnouncements
+          .where((a) => !runtimeCfg.readAnnouncementIds.contains(a.id))
+          .map((a) => a.id)
+          .toList();
+      if (unreadAnnIds.isNotEmpty) {
+        await ref
+            .read(appConfigProvider.notifier)
+            .markAllAnnouncementsAsRead(instituteId, unreadAnnIds);
+      }
+      await ref.read(notificationsProvider.notifier).markAllAsRead();
+    }
+
+    void dismissSingleAction(_NotificationDisplayItem item) {
+      if (item.isAnnouncement) {
+        ref.read(appConfigProvider.notifier).dismissAnnouncement(instituteId, item.id);
+      } else {
+        ref
+            .read(notificationsProvider.notifier)
+            .clearNotification(item.id, instituteId: instituteId);
+      }
+    }
+
+    void markSingleReadAction(_NotificationDisplayItem item) {
+      if (item.isRead) return;
+      if (item.isAnnouncement) {
+        ref.read(appConfigProvider.notifier).markAnnouncementAsRead(instituteId, item.id);
+      } else {
+        ref.read(notificationsProvider.notifier).markNotificationAsRead(item.id);
+      }
+    }
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -43,25 +142,46 @@ class NotificationsScreen extends ConsumerWidget {
           tooltip: 'Back',
           onPressed: () => context.canPop() ? context.pop() : context.go(AppRoutes.dashboard),
         ),
-        actions: const [],
+        actions: [
+          if (hasUnread)
+            IconButton(
+              onPressed: markAllReadAction,
+              icon: const Icon(Icons.done_all_rounded, size: 20),
+              tooltip: 'Mark all as read',
+            ),
+          if (items.isNotEmpty)
+            TextButton.icon(
+              onPressed: clearAllAction,
+              icon: const Icon(Icons.clear_all_rounded, size: 18),
+              label: const Text('Clear All'),
+            ),
+        ],
       ),
       body: RefreshIndicator(
-        onRefresh: () async {
-          refreshAction();
-        },
-        child: _buildBody(visibleAnnouncements, isDark, textPrimary, textSecondary, refreshAction),
+        onRefresh: refreshAction,
+        child: _buildBody(
+          items,
+          isDark,
+          textPrimary,
+          textSecondary,
+          refreshAction,
+          dismissSingleAction,
+          markSingleReadAction,
+        ),
       ),
     );
   }
 
   Widget _buildBody(
-    List<AppAnnouncement> announcements,
+    List<_NotificationDisplayItem> items,
     bool isDark,
     Color textPrimary,
     Color textSecondary,
     VoidCallback refreshAction,
+    ValueChanged<_NotificationDisplayItem> onDismiss,
+    ValueChanged<_NotificationDisplayItem> onTap,
   ) {
-    if (announcements.isEmpty) {
+    if (items.isEmpty) {
       return EmptyView(
         icon: Icons.notifications_outlined,
         title: 'No Notifications',
@@ -74,31 +194,31 @@ class NotificationsScreen extends ConsumerWidget {
 
     return ListView.builder(
       padding: const EdgeInsets.all(16),
-      itemCount: announcements.length,
+      itemCount: items.length,
       itemBuilder: (context, index) {
-        final ann = announcements[index];
-        final typeDisplay = _typeToString(ann.type);
-        final priorityColor = _priorityColor(ann.priority, isDark);
-        final badgeBgColor = _badgeBackgroundColor(ann.priority, isDark);
-
-        // Format timestamp
-        final formattedDate = _formatDate(ann.startsAt ?? ann.endsAt ?? DateTime.now());
+        final item = items[index];
+        final priorityColor = _priorityColor(item.priority, isDark);
+        final badgeBgColor = _badgeBackgroundColor(item.priority, isDark);
+        final formattedDate = _formatDate(item.timestamp);
 
         return _NotificationCard(
-          title: ann.title,
-          message: ann.message,
+          title: item.title,
+          message: item.message,
           timestamp: formattedDate,
-          priority: ann.priority,
-          type: typeDisplay,
+          priority: item.priority,
+          type: item.type,
           priorityColor: priorityColor,
           badgeBgColor: badgeBgColor,
-          isUrgent: ann.priority == 'high',
+          isUrgent: item.priority == 'high',
+          isRead: item.isRead,
+          onTap: () => onTap(item),
+          onDismiss: () => onDismiss(item),
         );
       },
     );
   }
 
-  String _typeToString(String type) {
+  static String _typeToString(String type) {
     switch (type) {
       case 'announcement':
         return 'Announcement';
@@ -106,8 +226,18 @@ class NotificationsScreen extends ConsumerWidget {
         return 'Maintenance';
       case 'subscription_reminder':
         return 'Subscription Reminder';
+      case 'fee_reminder':
+        return 'Fee Reminder';
+      case 'absence_alert':
+        return 'Absence Alert';
+      case 'homework_reminder':
+        return 'Homework';
+      case 'test_notification':
+        return 'Test Alert';
+      case 'custom':
+        return 'Alert';
       default:
-        return type;
+        return type.isEmpty ? 'Notification' : type;
     }
   }
 
@@ -167,6 +297,9 @@ class _NotificationCard extends StatelessWidget {
   final Color priorityColor;
   final Color badgeBgColor;
   final bool isUrgent;
+  final bool isRead;
+  final VoidCallback? onTap;
+  final VoidCallback? onDismiss;
 
   const _NotificationCard({
     required this.title,
@@ -177,6 +310,9 @@ class _NotificationCard extends StatelessWidget {
     required this.priorityColor,
     required this.badgeBgColor,
     required this.isUrgent,
+    required this.isRead,
+    this.onTap,
+    this.onDismiss,
   });
 
   @override
@@ -192,93 +328,120 @@ class _NotificationCard extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-          width: 1.0,
+          color: !isRead
+              ? AppColors.accent.withValues(alpha: 0.45)
+              : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+          width: !isRead ? 1.4 : 1.0,
         ),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Header with priority badge and type tag
-            Row(
-              children: [
-                // Priority badge
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: badgeBgColor,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    priority.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.bold,
-                      color: priorityColor,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Header with priority badge and type tag
+              Row(
+                children: [
+                  if (!isRead) ...[
+                    Container(
+                      width: 8,
+                      height: 8,
+                      margin: const EdgeInsets.only(right: 8),
+                      decoration: const BoxDecoration(
+                        color: AppColors.accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ],
+                  // Priority badge
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: badgeBgColor,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      priority.toUpperCase(),
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                        color: priorityColor,
+                      ),
                     ),
                   ),
-                ),
-                const Spacer(),
-                // Type tag
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    type,
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.accent : AppColors.accent,
+                  const Spacer(),
+                  // Type tag
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      type,
+                      style: const TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.accent,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-
-            // Title
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: textPrimary,
+                  if (onDismiss != null) ...[
+                    const SizedBox(width: 4),
+                    IconButton(
+                      icon: Icon(Icons.close_rounded, size: 16, color: textSecondary),
+                      tooltip: 'Clear notification',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      onPressed: onDismiss,
+                    ),
+                  ],
+                ],
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 4),
+              const SizedBox(height: 8),
 
-            // Message
-            Text(
-              message,
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.4,
-                color: textSecondary,
-              ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 8),
-
-            // Timestamp
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: Text(
-                timestamp,
+              // Title
+              Text(
+                title,
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 15,
+                  fontWeight: isRead ? FontWeight.w500 : FontWeight.w700,
+                  color: textPrimary,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 4),
+
+              // Message
+              Text(
+                message,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.4,
                   color: textSecondary,
                 ),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
               ),
-            ),
-          ],
+              const SizedBox(height: 8),
+
+              // Timestamp
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Text(
+                  timestamp,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
